@@ -9,9 +9,10 @@ class APIManager:
     def __init__(self):
         self.session = requests.Session()
         self.session.headers.update({
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
             "Accept": "application/json",
-            "Accept-Encoding": "gzip, deflate"
+            "Accept-Encoding": "gzip, deflate, br",
+            "Accept-Language": "es-ES,es;q=0.9,en;q=0.8"
         })
 
     def get_crypto_prices(self, coin_symbols):
@@ -52,9 +53,13 @@ class APIManager:
         return {}
 
     def get_skinport_prices(self):
-        url = "https://api.skinport.com/v1/items?app_id=730&currency=EUR"
+        url = "https://api.skinport.com/v1/items"
+        params = {
+            "app_id": 730,
+            "currency": "EUR"
+        }
         try:
-            response = self.session.get(url, timeout=20)
+            response = self.session.get(url, params=params, timeout=20)
             if response.status_code == 200:
                 data = response.json()
                 print("[Skinport] Base de datos de precios descargada con éxito.")
@@ -62,10 +67,16 @@ class APIManager:
                 precios = {}
                 for item in data:
                     nombre = item.get("market_hash_name")
-                    precios[nombre] = {
-                        "precio_real": item.get("min_price"),       
-                        "precio_steam": item.get("suggested_price") 
-                    }
+                    if not nombre:
+                        continue
+                    
+                    min_price = item.get("min_price")
+                    suggested_price = item.get("suggested_price")
+                    
+                    # Usa min_price o suggested_price si min_price es None
+                    precio_final = min_price if min_price is not None else suggested_price
+                    precios[nombre] = float(precio_final) if precio_final is not None else 0.0
+                    
                 return precios
             else:
                 print(f"[Skinport] Error HTTP: {response.status_code}")
