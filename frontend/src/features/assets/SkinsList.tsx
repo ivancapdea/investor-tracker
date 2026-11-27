@@ -1,18 +1,30 @@
 import React, { useState, useMemo } from 'react';
 import { Search, TrendingUp, TrendingDown, Crosshair, ShieldAlert } from 'lucide-react';
 import type { SkinInvestment } from '../../types/investments';
+import { MarketplacesPopover } from '../../components/MarketplacesPopover';
+import { InvestmentActionMenu } from '../../components/InvestmentActionMenu';
 import {
   formatCurrency,
   formatMaskedCurrency,
   formatMaskedPercentage,
+  getEffectiveSkinPrice,
 } from '../../utils/formatters';
 
 interface SkinsListProps {
   skins: SkinInvestment[];
   isAnonymized: boolean;
+  onEdit?: (skin: SkinInvestment) => void;
+  onSell?: (skin: SkinInvestment) => void;
+  onDelete?: (skin: SkinInvestment) => void;
 }
 
-export const SkinsList: React.FC<SkinsListProps> = ({ skins, isAnonymized }) => {
+export const SkinsList: React.FC<SkinsListProps> = ({
+  skins,
+  isAnonymized,
+  onEdit,
+  onSell,
+  onDelete,
+}) => {
   const [searchTerm, setSearchTerm] = useState('');
 
   const filteredSkins = useMemo(() => {
@@ -25,14 +37,17 @@ export const SkinsList: React.FC<SkinsListProps> = ({ skins, isAnonymized }) => 
     );
   }, [skins, searchTerm]);
 
+  // Cálculos de totales ponderados utilizando como prioridad el precio de CSFloat
   const totalInvested = useMemo(
-    () => skins.reduce((acc, s) => acc + s.total_invested_eur, 0),
+    () => skins.reduce((acc, s) => acc + (s.total_invested_eur || s.buy_price_eur * s.amount), 0),
     [skins]
   );
+
   const totalValue = useMemo(
-    () => skins.reduce((acc, s) => acc + s.total_value_eur, 0),
+    () => skins.reduce((acc, s) => acc + getEffectiveSkinPrice(s) * s.amount, 0),
     [skins]
   );
+
   const totalPnL = totalValue - totalInvested;
   const totalPnLPct = totalInvested > 0 ? (totalPnL / totalInvested) * 100 : 0;
 
@@ -53,7 +68,7 @@ export const SkinsList: React.FC<SkinsListProps> = ({ skins, isAnonymized }) => 
               <span className={`font-semibold text-zinc-200 ${maskClass}`}>
                 {formatMaskedCurrency(totalInvested, isAnonymized)}
               </span>{' '}
-              • Valor Real:{' '}
+              • Valor Real (CSFloat / Steam):{' '}
               <span className={`font-semibold text-zinc-200 ${maskClass}`}>
                 {formatMaskedCurrency(totalValue, isAnonymized)}
               </span>{' '}
@@ -84,7 +99,7 @@ export const SkinsList: React.FC<SkinsListProps> = ({ skins, isAnonymized }) => 
         </div>
       </div>
 
-      {/* Tabla de CS Skins */}
+      {/* Tabla de CS Skins con CSFloat y Steam Market */}
       <div className="overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-900/60 shadow-lg">
         <table className="w-full text-left text-xs sm:text-sm text-zinc-300">
           <thead className="bg-zinc-950/80 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 border-b border-zinc-800">
@@ -93,17 +108,19 @@ export const SkinsList: React.FC<SkinsListProps> = ({ skins, isAnonymized }) => 
               <th className="py-3 px-4">Desgaste / Float</th>
               <th className="py-3 px-4 text-right">Cantidad</th>
               <th className="py-3 px-4 text-right">P. Compra (€)</th>
-              <th className="py-3 px-4 text-right">P. Skinport (€)</th>
-              <th className="py-3 px-4 text-right">P. Steam (€)</th>
+              <th className="py-3 px-4 text-right text-purple-300 bg-purple-950/20">P. CSFloat (€)</th>
+              <th className="py-3 px-4 text-right text-sky-300 bg-sky-950/20">P. Steam (€)</th>
+              <th className="py-3 px-4 text-center">Otros Mercados</th>
               <th className="py-3 px-4 text-right">Inversión (€)</th>
-              <th className="py-3 px-4 text-right">Valor Real (€)</th>
+              <th className="py-3 px-4 text-right font-bold text-zinc-100">Valor Real (€)</th>
               <th className="py-3 px-4 text-right">Rentabilidad</th>
+              <th className="py-3 px-3 text-center w-10"></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-800/60 font-mono">
             {filteredSkins.length === 0 ? (
               <tr>
-                <td colSpan={9} className="py-12 text-center text-zinc-500 font-sans text-xs">
+                <td colSpan={11} className="py-12 text-center text-zinc-500 font-sans text-xs">
                   {searchTerm
                     ? `No se encontraron skins para "${searchTerm}".`
                     : 'No hay CS Skins registradas en la cartera.'}
@@ -111,7 +128,16 @@ export const SkinsList: React.FC<SkinsListProps> = ({ skins, isAnonymized }) => 
               </tr>
             ) : (
               filteredSkins.map((item) => {
-                const isPositive = item.pnl_eur >= 0;
+                // Cálculo de valor real con prioridad: CSFloat > Steam > Skinport
+                const effectivePrice = getEffectiveSkinPrice(item);
+                const itemTotalValue = effectivePrice * item.amount;
+                const itemTotalInvested = item.buy_price_eur * item.amount;
+                const itemPnL = itemTotalValue - itemTotalInvested;
+                const itemPnLPct = itemTotalInvested > 0 ? (itemPnL / itemTotalInvested) * 100 : 0;
+                const isPositive = itemPnL >= 0;
+
+                const pSteam = item.precio_steam ?? (item.price_steam_eur > 0 ? item.price_steam_eur : null);
+
                 return (
                   <tr
                     key={item.id}
@@ -125,18 +151,22 @@ export const SkinsList: React.FC<SkinsListProps> = ({ skins, isAnonymized }) => 
                     </td>
 
                     {/* Desgaste / Float */}
-                    <td className="py-3.5 px-4 text-zinc-400 text-xs">
-                      {item.wear ? (
-                        <span className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700/60 text-[11px]">
-                          {item.wear}
-                        </span>
+                    <td className="py-3.5 px-4 text-xs font-sans">
+                      {item.wear || item.float_value !== null ? (
+                        <div className="space-y-0.5">
+                          {item.wear && (
+                            <span className="text-zinc-200 font-medium block">
+                              {item.wear}
+                            </span>
+                          )}
+                          {item.float_value !== null && (
+                            <span className="text-zinc-400 font-mono text-[11px] block">
+                              Float: {item.float_value.toFixed(4)}
+                            </span>
+                          )}
+                        </div>
                       ) : (
                         <span className="text-zinc-600">—</span>
-                      )}
-                      {item.float_value !== null && (
-                        <div className="text-[10px] text-zinc-500 font-mono mt-0.5">
-                          Float: {item.float_value.toFixed(4)}
-                        </div>
                       )}
                     </td>
 
@@ -150,36 +180,49 @@ export const SkinsList: React.FC<SkinsListProps> = ({ skins, isAnonymized }) => 
                       {formatMaskedCurrency(item.buy_price_eur, isAnonymized, 'EUR')}
                     </td>
 
-                    {/* Precio Skinport (Real) */}
-                    <td className={`py-3.5 px-4 text-right font-mono text-zinc-200 ${maskClass}`}>
+                    {/* Nueva Columna: P. CSFloat (€) */}
+                    <td className={`py-3.5 px-4 text-right font-mono bg-purple-950/10 ${maskClass}`}>
                       {isAnonymized ? (
-                        formatMaskedCurrency(item.price_real_eur, true, 'EUR')
-                      ) : item.price_real_eur > 0 ? (
-                        formatCurrency(item.price_real_eur, 'EUR')
+                        formatMaskedCurrency(item.precio_csfloat, true, 'EUR')
+                      ) : item.precio_csfloat !== undefined && item.precio_csfloat !== null && item.precio_csfloat > 0 ? (
+                        <span className="text-purple-300 font-medium">
+                          {formatCurrency(item.precio_csfloat, 'EUR')}
+                        </span>
                       ) : (
-                        <span className="text-zinc-500 italic text-xs">Sin oferta</span>
+                        <span className="text-zinc-500 italic text-xs">N/A</span>
                       )}
                     </td>
 
-                    {/* Precio Steam */}
-                    <td className={`py-3.5 px-4 text-right font-mono text-zinc-400 ${maskClass}`}>
+                    {/* Nueva Columna: P. Steam (€) */}
+                    <td className={`py-3.5 px-4 text-right font-mono bg-sky-950/10 ${maskClass}`}>
                       {isAnonymized ? (
-                        formatMaskedCurrency(item.price_steam_eur, true, 'EUR')
-                      ) : item.price_steam_eur > 0 ? (
-                        formatCurrency(item.price_steam_eur, 'EUR')
+                        formatMaskedCurrency(pSteam, true, 'EUR')
+                      ) : pSteam !== null && pSteam > 0 ? (
+                        <span className="text-sky-300">
+                          {formatCurrency(pSteam, 'EUR')}
+                        </span>
                       ) : (
-                        <span className="text-zinc-600">—</span>
+                        <span className="text-zinc-500 italic text-xs">N/A</span>
                       )}
+                    </td>
+
+                    {/* Otros Mercados (Popover interactivo con Radix UI) */}
+                    <td className="py-3.5 px-4 text-center font-sans">
+                      <MarketplacesPopover
+                        externalPrices={item.external_prices}
+                        csfloatPrice={item.precio_csfloat}
+                        isAnonymized={isAnonymized}
+                      />
                     </td>
 
                     {/* Inversión Total (€) */}
                     <td className={`py-3.5 px-4 text-right font-mono text-zinc-300 ${maskClass}`}>
-                      {formatMaskedCurrency(item.total_invested_eur, isAnonymized, 'EUR')}
+                      {formatMaskedCurrency(itemTotalInvested, isAnonymized, 'EUR')}
                     </td>
 
-                    {/* Valor Total Actual (€) */}
+                    {/* Valor Real Total (€) - Prioridad CSFloat */}
                     <td className={`py-3.5 px-4 text-right font-mono font-semibold text-zinc-100 ${maskClass}`}>
-                      {formatMaskedCurrency(item.total_value_eur, isAnonymized, 'EUR')}
+                      {formatMaskedCurrency(itemTotalValue, isAnonymized, 'EUR')}
                     </td>
 
                     {/* Rentabilidad */}
@@ -194,7 +237,7 @@ export const SkinsList: React.FC<SkinsListProps> = ({ skins, isAnonymized }) => 
                         ) : (
                           <TrendingDown className="w-3.5 h-3.5" />
                         )}
-                        <span>{formatMaskedPercentage(item.pnl_percentage, isAnonymized)}</span>
+                        <span>{formatMaskedPercentage(itemPnLPct, isAnonymized)}</span>
                       </div>
                       <div
                         className={`text-[11px] font-mono ${maskClass} ${
@@ -202,8 +245,18 @@ export const SkinsList: React.FC<SkinsListProps> = ({ skins, isAnonymized }) => 
                         }`}
                       >
                         {isPositive && !isAnonymized ? '+' : ''}
-                        {formatMaskedCurrency(item.pnl_eur, isAnonymized, 'EUR')}
+                        {formatMaskedCurrency(itemPnL, isAnonymized, 'EUR')}
                       </div>
+                    </td>
+
+                    {/* Menú de Acciones */}
+                    <td className="py-3.5 px-3 text-center font-sans">
+                      <InvestmentActionMenu
+                        itemName={item.market_hash_name}
+                        onSell={() => onSell?.(item)}
+                        onEdit={() => onEdit?.(item)}
+                        onDelete={() => onDelete?.(item)}
+                      />
                     </td>
                   </tr>
                 );
@@ -213,11 +266,11 @@ export const SkinsList: React.FC<SkinsListProps> = ({ skins, isAnonymized }) => 
         </table>
       </div>
 
-      {skins.some((s) => s.price_real_eur === 0) && (
+      {skins.some((s) => getEffectiveSkinPrice(s) === 0) && (
         <div className="flex items-center gap-2 p-3 rounded-lg bg-amber-950/20 border border-amber-800/40 text-amber-300 text-xs">
           <ShieldAlert className="w-4 h-4 shrink-0" />
           <span>
-            Nota: Algunos items no tienen cotización activa en Skinport en este momento; se valoran temporalmente a 0,00 € hasta la próxima actualización del mercado.
+            Nota: Algunos items no disponen de cotización activa en CSFloat, Steam o Skinport en este momento; se valoran provisionalmente a 0,00 € hasta la próxima sincronización del mercado.
           </span>
         </div>
       )}

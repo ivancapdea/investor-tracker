@@ -1,3 +1,5 @@
+import type { SkinInvestment } from '../types/investments';
+
 /**
  * Formatea un valor numérico como divisa (EUR por defecto, o USD).
  */
@@ -10,14 +12,23 @@ export function formatCurrency(
     return currency === 'EUR' ? '0,00 €' : '$0.00';
   }
 
+  // Ajustar decimales según la magnitud para no mostrar $0.00 en micro-precios (ej: VRA)
+  let maxFractionDigits = minimumFractionDigits;
+  if (value !== 0 && Math.abs(value) < 1) {
+    if (Math.abs(value) < 0.0001) {
+      maxFractionDigits = 8;
+    } else if (Math.abs(value) < 0.01) {
+      maxFractionDigits = 6;
+    } else {
+      maxFractionDigits = 4;
+    }
+  }
+
   return new Intl.NumberFormat(currency === 'EUR' ? 'es-ES' : 'en-US', {
     style: 'currency',
     currency,
     minimumFractionDigits,
-    maximumFractionDigits:
-      minimumFractionDigits < 4 && Math.abs(value) < 1 && value !== 0
-        ? 4
-        : minimumFractionDigits,
+    maximumFractionDigits: maxFractionDigits,
   }).format(value);
 }
 
@@ -73,4 +84,32 @@ export function formatAmount(
   return new Intl.NumberFormat('es-ES', {
     maximumFractionDigits: maxDecimals,
   }).format(value);
+}
+
+/**
+ * Obtiene el precio real de mercado con prioridad: CSFloat > Steam > Mejor Mercado Externo > Skinport.
+ */
+export function getEffectiveSkinPrice(item: SkinInvestment): number {
+  if (item.precio_csfloat !== undefined && item.precio_csfloat !== null && item.precio_csfloat > 0) {
+    return item.precio_csfloat;
+  }
+  if (item.precio_steam !== undefined && item.precio_steam !== null && item.precio_steam > 0) {
+    return item.precio_steam;
+  }
+  if (item.price_steam_eur !== undefined && item.price_steam_eur !== null && item.price_steam_eur > 0) {
+    return item.price_steam_eur;
+  }
+  if (item.external_prices && typeof item.external_prices === 'object') {
+    const extValues = Object.values(item.external_prices).filter((v) => typeof v === 'number' && v > 0);
+    if (extValues.length > 0) {
+      return Math.max(...extValues);
+    }
+  }
+  if (item.precio_skinport !== undefined && item.precio_skinport !== null && item.precio_skinport > 0) {
+    return item.precio_skinport;
+  }
+  if (item.price_real_eur > 0) {
+    return item.price_real_eur;
+  }
+  return 0;
 }

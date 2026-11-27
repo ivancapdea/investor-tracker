@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Search, TrendingUp, TrendingDown, Coins } from 'lucide-react';
 import type { CryptoInvestment } from '../../types/investments';
+import { InvestmentActionMenu } from '../../components/InvestmentActionMenu';
 import {
   formatAmount,
   formatMaskedCurrency,
@@ -10,9 +11,18 @@ import {
 interface CryptoListProps {
   cryptos: CryptoInvestment[];
   isAnonymized: boolean;
+  onEdit?: (crypto: CryptoInvestment) => void;
+  onSell?: (crypto: CryptoInvestment) => void;
+  onDelete?: (crypto: CryptoInvestment) => void;
 }
 
-export const CryptoList: React.FC<CryptoListProps> = ({ cryptos, isAnonymized }) => {
+export const CryptoList: React.FC<CryptoListProps> = ({
+  cryptos,
+  isAnonymized,
+  onEdit,
+  onSell,
+  onDelete,
+}) => {
   const [searchTerm, setSearchTerm] = useState('');
 
   const filteredCryptos = useMemo(() => {
@@ -92,12 +102,13 @@ export const CryptoList: React.FC<CryptoListProps> = ({ cryptos, isAnonymized })
               <th className="py-3 px-4 text-right">Inversión (€)</th>
               <th className="py-3 px-4 text-right">Valor Actual (€)</th>
               <th className="py-3 px-4 text-right">Rentabilidad</th>
+              <th className="py-3 px-3 text-center w-10"></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-800/60 font-mono">
             {filteredCryptos.length === 0 ? (
               <tr>
-                <td colSpan={7} className="py-12 text-center text-zinc-500 font-sans text-xs">
+                <td colSpan={8} className="py-12 text-center text-zinc-500 font-sans text-xs">
                   {searchTerm
                     ? `No se encontraron criptomonedas para "${searchTerm}".`
                     : 'No hay criptomonedas registradas en la cartera.'}
@@ -181,6 +192,16 @@ export const CryptoList: React.FC<CryptoListProps> = ({ cryptos, isAnonymized })
                         {isPositive && !isAnonymized ? '+' : ''}
                         {formatMaskedCurrency(item.pnl_eur, isAnonymized, 'EUR')}
                       </div>
+                    </td>
+
+                    {/* Menú de Acciones */}
+                    <td className="py-3.5 px-3 text-center font-sans">
+                      <InvestmentActionMenu
+                        itemName={item.symbol}
+                        onSell={() => onSell?.(item)}
+                        onEdit={() => onEdit?.(item)}
+                        onDelete={() => onDelete?.(item)}
+                      />
                     </td>
                   </tr>
                 );

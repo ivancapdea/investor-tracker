@@ -5,15 +5,20 @@ import { TabSelector } from './components/TabSelector';
 import { LoadingState } from './components/LoadingState';
 import { ErrorState } from './components/ErrorState';
 import { AddInvestmentModal } from './components/AddInvestmentModal';
+import { EditInvestmentModal, type EditableItem } from './components/EditInvestmentModal';
+import { SellInvestmentModal, type SellableItem } from './components/SellInvestmentModal';
 import { PortfolioOverview } from './features/portfolio/PortfolioOverview';
 import { CryptoList } from './features/assets/CryptoList';
 import { SkinsList } from './features/assets/SkinsList';
-import { getInversiones } from './services/api';
+import { getInversiones, deleteInversion } from './services/api';
+import { getEffectiveSkinPrice } from './utils/formatters';
 import type {
   InversionesResponse,
   PortfolioSummary,
   ServerStatus,
   TabId,
+  CryptoInvestment,
+  SkinInvestment,
 } from './types/investments';
 
 function App() {
@@ -26,6 +31,10 @@ function App() {
 
   // Estado del Modal de Nueva Inversión
   const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
+
+  // Estados de Modales de Edición y Venta
+  const [editingItem, setEditingItem] = useState<EditableItem | null>(null);
+  const [sellingItem, setSellingItem] = useState<SellableItem | null>(null);
 
   // Estado del Modo Privacidad / Anonimización (persistido en localStorage)
   const [isAnonymized, setIsAnonymized] = useState<boolean>(() => {
@@ -95,11 +104,11 @@ function App() {
     };
   }, []);
 
-  // Función de refresco (manual o tras alta de inversión)
-  const handleRefresh = useCallback(async () => {
+  // Función de refresco (fuerza actualización en APIs externas al pulsar el botón Refrescar)
+  const handleRefresh = useCallback(async (force: boolean = true) => {
     setIsLoading(true);
     try {
-      const response = await getInversiones();
+      const response = await getInversiones(force);
       setData(response);
       setServerStatus('online');
       setErrorMessage(null);
@@ -126,6 +135,10 @@ function App() {
     }
   }, []);
 
+  const handleManualRefresh = useCallback(() => {
+    handleRefresh(true);
+  }, [handleRefresh]);
+
   // Cálculo memoizado del resumen financiero del portafolio
   const summary: PortfolioSummary = useMemo(() => {
     const cryptos = data?.cryptos || [];
@@ -136,8 +149,8 @@ function App() {
     const cryptoPnL = cryptoValue - cryptoInvested;
     const cryptoPnLPct = cryptoInvested > 0 ? (cryptoPnL / cryptoInvested) * 100 : 0;
 
-    const skinsInvested = skins.reduce((acc, s) => acc + s.total_invested_eur, 0);
-    const skinsValue = skins.reduce((acc, s) => acc + s.total_value_eur, 0);
+    const skinsInvested = skins.reduce((acc, s) => acc + (s.total_invested_eur || s.buy_price_eur * s.amount), 0);
+    const skinsValue = skins.reduce((acc, s) => acc + getEffectiveSkinPrice(s) * s.amount, 0);
     const skinsPnL = skinsValue - skinsInvested;
     const skinsPnLPct = skinsInvested > 0 ? (skinsPnL / skinsInvested) * 100 : 0;
 
@@ -145,6 +158,11 @@ function App() {
     const totalValue = cryptoValue + skinsValue;
     const totalPnL = totalValue - totalInvested;
     const totalPnLPct = totalInvested > 0 ? (totalPnL / totalInvested) * 100 : 0;
+
+    const totalRealizedPnL = (data?.realized_trades || []).reduce(
+      (acc, t) => acc + (t.pnl_eur || 0),
+      0
+    );
 
     const cryptoAlloc = totalValue > 0 ? (cryptoValue / totalValue) * 100 : 0;
     const skinsAlloc = totalValue > 0 ? (skinsValue / totalValue) * 100 : 0;
@@ -154,6 +172,7 @@ function App() {
       total_invested_eur: totalInvested,
       total_pnl_eur: totalPnL,
       total_pnl_percentage: totalPnLPct,
+      total_realized_pnl_eur: totalRealizedPnL,
       crypto: {
         total_value_eur: cryptoValue,
         total_invested_eur: cryptoInvested,
@@ -173,13 +192,99 @@ function App() {
     };
   }, [data]);
 
+  // Manejadores de acciones para Crypto
+  const handleEditCrypto = useCallback((c: CryptoInvestment) => {
+    setEditingItem({
+      id: c.id,
+      tipo: 'crypto',
+      symbol: c.symbol,
+      coin_id: c.coin_id,
+      amount: c.amount,
+      buy_price: c.buy_price,
+      buy_price_eur: c.buy_price_eur,
+    });
+  }, []);
+
+  const handleSellCrypto = useCallback((c: CryptoInvestment) => {
+    setSellingItem({
+      id: c.id,
+      tipo: 'crypto',
+      name: c.symbol,
+      detail: c.coin_id,
+      amount: c.amount,
+      buy_price: c.buy_price,
+      buy_price_eur: c.buy_price_eur,
+      current_price: c.current_price_usd,
+      current_price_eur: c.current_price_eur,
+      fx_rate:
+        c.current_price_eur && c.current_price_usd
+          ? c.current_price_eur / c.current_price_usd
+          : 0.925,
+    });
+  }, []);
+
+  const handleDeleteCrypto = useCallback(
+    async (c: CryptoInvestment) => {
+      try {
+        await deleteInversion('crypto', c.id);
+        handleRefresh(false);
+      } catch (err) {
+        console.error('Error al eliminar inversión crypto:', err);
+        alert('No se pudo eliminar la inversión de criptomoneda.');
+      }
+    },
+    [handleRefresh]
+  );
+
+  // Manejadores de acciones para Skins
+  const handleEditSkin = useCallback((s: SkinInvestment) => {
+    setEditingItem({
+      id: s.id,
+      tipo: 'skin',
+      market_hash_name: s.market_hash_name,
+      wear: s.wear,
+      float_value: s.float_value,
+      amount: s.amount,
+      buy_price: s.buy_price_eur,
+      buy_price_eur: s.buy_price_eur,
+    });
+  }, []);
+
+  const handleSellSkin = useCallback((s: SkinInvestment) => {
+    const effectivePrice = getEffectiveSkinPrice(s);
+    setSellingItem({
+      id: s.id,
+      tipo: 'skin',
+      name: s.market_hash_name,
+      detail: s.wear,
+      amount: s.amount,
+      buy_price: s.buy_price_eur,
+      buy_price_eur: s.buy_price_eur,
+      current_price: effectivePrice,
+      current_price_eur: effectivePrice,
+    });
+  }, []);
+
+  const handleDeleteSkin = useCallback(
+    async (s: SkinInvestment) => {
+      try {
+        await deleteInversion('skin', s.id);
+        handleRefresh(false);
+      } catch (err) {
+        console.error('Error al eliminar inversión skin:', err);
+        alert('No se pudo eliminar la inversión de CS Skin.');
+      }
+    },
+    [handleRefresh]
+  );
+
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans selection:bg-emerald-500/20 selection:text-emerald-300">
       {/* Header Superior con control de privacidad y botón de alta */}
       <Header
         serverStatus={serverStatus}
         isLoading={isLoading}
-        onRefresh={handleRefresh}
+        onRefresh={handleManualRefresh}
         lastUpdated={lastUpdated}
         isAnonymized={isAnonymized}
         onToggleAnonymized={handleToggleAnonymized}
@@ -208,7 +313,7 @@ function App() {
               Aviso: Mostrando los últimos datos conocidos. {errorMessage}
             </span>
             <button
-              onClick={handleRefresh}
+              onClick={handleManualRefresh}
               className="px-2.5 py-1 rounded bg-rose-900/60 hover:bg-rose-800 text-rose-200 font-medium transition-colors cursor-pointer"
             >
               Reintentar
@@ -236,6 +341,7 @@ function App() {
                 summary={summary}
                 cryptos={data.cryptos}
                 skins={data.skins}
+                realizedTrades={data.realized_trades}
                 onSelectTab={(tab) => setActiveTab(tab)}
                 isAnonymized={isAnonymized}
               />
@@ -245,6 +351,9 @@ function App() {
               <CryptoList
                 cryptos={data.cryptos}
                 isAnonymized={isAnonymized}
+                onEdit={handleEditCrypto}
+                onSell={handleSellCrypto}
+                onDelete={handleDeleteCrypto}
               />
             )}
 
@@ -252,6 +361,9 @@ function App() {
               <SkinsList
                 skins={data.skins}
                 isAnonymized={isAnonymized}
+                onEdit={handleEditSkin}
+                onSell={handleSellSkin}
+                onDelete={handleDeleteSkin}
               />
             )}
           </>
@@ -263,6 +375,22 @@ function App() {
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
         onSuccess={handleRefresh}
+      />
+
+      {/* Modal para Editar Inversión */}
+      <EditInvestmentModal
+        isOpen={!!editingItem}
+        item={editingItem}
+        onClose={() => setEditingItem(null)}
+        onSuccess={() => handleRefresh(false)}
+      />
+
+      {/* Modal para Registrar Venta */}
+      <SellInvestmentModal
+        isOpen={!!sellingItem}
+        item={sellingItem}
+        onClose={() => setSellingItem(null)}
+        onSuccess={() => handleRefresh(false)}
       />
 
       {/* Footer Minimalista */}

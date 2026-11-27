@@ -20,6 +20,10 @@ export interface SkinInvestment {
   float_value: number | null;
   amount: number;
   buy_price_eur: number;
+  precio_csfloat?: number | null;
+  precio_steam?: number | null;
+  precio_skinport?: number | null;
+  external_prices?: Record<string, number>;
   price_steam_eur: number;
   price_real_eur: number;
   total_invested_eur: number;
@@ -31,6 +35,20 @@ export interface SkinInvestment {
 export interface InversionesResponse {
   cryptos: CryptoInvestment[];
   skins: SkinInvestment[];
+  realized_trades?: RealizedTrade[];
+}
+
+export interface RealizedTrade {
+  id: number;
+  asset_type: 'crypto' | 'skin';
+  asset_name: string;
+  detail: string | null;
+  amount_sold: number;
+  buy_price_eur: number;
+  sell_price_eur: number;
+  pnl_eur: number;
+  pnl_percentage: number;
+  sold_at: string | null;
 }
 
 export interface PortfolioSummary {
@@ -38,6 +56,7 @@ export interface PortfolioSummary {
   total_invested_eur: number;
   total_pnl_eur: number;
   total_pnl_percentage: number;
+  total_realized_pnl_eur?: number;
   crypto: {
     total_value_eur: number;
     total_invested_eur: number;
@@ -83,4 +102,27 @@ export interface NuevaInversionResponse {
   message: string;
   id: number;
   tipo: 'crypto' | 'skin';
+}
+
+export interface EditarInversionPayload {
+  amount: number;
+  buy_price: number;
+  symbol?: string;
+  coin_id?: string;
+  market_hash_name?: string;
+  wear?: string | null;
+  float_value?: number | null;
+}
+
+export interface RegistrarVentaPayload {
+  amount_sold: number;
+  sell_price: number;
+}
+
+export interface RegistrarVentaResponse {
+  message: string;
+  trade_id: number;
+  pnl_eur: number;
+  pnl_percentage: number;
+  remaining_amount: number;
 }

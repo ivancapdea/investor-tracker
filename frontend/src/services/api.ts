@@ -3,13 +3,16 @@ import type {
   InversionesResponse,
   NuevaInversionPayload,
   NuevaInversionResponse,
+  EditarInversionPayload,
+  RegistrarVentaPayload,
+  RegistrarVentaResponse,
 } from '../types/investments';
 
 export const API_BASE_URL = 'http://127.0.0.1:8000';
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 10000,
+  timeout: 15000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -17,9 +20,13 @@ export const apiClient = axios.create({
 
 /**
  * Consulta la lista completa de inversiones (cryptos y skins) calculadas con precios de mercado.
+ * @param force Si es true, fuerza la actualización en las APIs ignorando la caché TTL de SQLite.
+ *              Usa un timeout extendido de 60s para no cortar la conexión mientras se consultan APIs externas.
  */
-export async function getInversiones(): Promise<InversionesResponse> {
-  const response = await apiClient.get<InversionesResponse>('/api/inversiones');
+export async function getInversiones(force: boolean = false): Promise<InversionesResponse> {
+  const url = force ? '/api/inversiones?force=true' : '/api/inversiones';
+  const timeout = force ? 60000 : 15000;
+  const response = await apiClient.get<InversionesResponse>(url, { timeout });
   return response.data;
 }
 
@@ -31,6 +38,49 @@ export async function createInversion(
 ): Promise<NuevaInversionResponse> {
   const response = await apiClient.post<NuevaInversionResponse>(
     '/api/inversiones',
+    payload
+  );
+  return response.data;
+}
+
+/**
+ * Actualiza una inversión existente (crypto o skin).
+ */
+export async function updateInversion(
+  tipo: 'crypto' | 'skin',
+  id: number,
+  payload: EditarInversionPayload
+): Promise<{ message: string; id: number; tipo: string }> {
+  const response = await apiClient.put<{ message: string; id: number; tipo: string }>(
+    `/api/inversiones/${tipo}/${id}`,
+    payload
+  );
+  return response.data;
+}
+
+/**
+ * Elimina una inversión existente (sin registrar venta en realized_trades).
+ */
+export async function deleteInversion(
+  tipo: 'crypto' | 'skin',
+  id: number
+): Promise<{ message: string; id: number; tipo: string }> {
+  const response = await apiClient.delete<{ message: string; id: number; tipo: string }>(
+    `/api/inversiones/${tipo}/${id}`
+  );
+  return response.data;
+}
+
+/**
+ * Registra una venta parcial o total de una inversión activa y genera un registro en realized_trades.
+ */
+export async function sellInversion(
+  tipo: 'crypto' | 'skin',
+  id: number,
+  payload: RegistrarVentaPayload
+): Promise<RegistrarVentaResponse> {
+  const response = await apiClient.post<RegistrarVentaResponse>(
+    `/api/inversiones/${tipo}/${id}/vender`,
     payload
   );
   return response.data;
