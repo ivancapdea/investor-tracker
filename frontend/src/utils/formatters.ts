@@ -113,3 +113,71 @@ export function getEffectiveSkinPrice(item: SkinInvestment): number {
   }
   return 0;
 }
+
+/**
+ * Retorna la fuente del precio efectivo de una skin ('csfloat', 'steam', 'external', 'none').
+ */
+export function getSkinPriceSource(item: SkinInvestment): 'csfloat' | 'steam' | 'external' | 'none' {
+  if (item.precio_csfloat !== undefined && item.precio_csfloat !== null && item.precio_csfloat > 0) {
+    return 'csfloat';
+  }
+  if (
+    (item.precio_steam !== undefined && item.precio_steam !== null && item.precio_steam > 0) ||
+    (item.price_steam_eur !== undefined && item.price_steam_eur !== null && item.price_steam_eur > 0)
+  ) {
+    return 'steam';
+  }
+  if (item.external_prices && typeof item.external_prices === 'object') {
+    const extValues = Object.values(item.external_prices).filter((v) => typeof v === 'number' && v > 0);
+    if (extValues.length > 0) {
+      return 'external';
+    }
+  }
+  if (item.precio_skinport !== undefined && item.precio_skinport !== null && item.precio_skinport > 0) {
+    return 'external';
+  }
+  if (item.price_real_eur > 0) {
+    return 'external';
+  }
+  return 'none';
+}
+
+/**
+ * Retorna el precio unitario neto en EUR tras deducir la comisión del marketplace correspondiente:
+ * - CSFloat: -2% (precio * 0.98)
+ * - Steam: -13.04% (comisión oficial Steam Market: precio / 1.15)
+ * - Otros mercados externos: -5% (precio * 0.95)
+ */
+export function getSkinNetPrice(item: SkinInvestment): number {
+  const grossPrice = getEffectiveSkinPrice(item);
+  if (grossPrice <= 0) return 0;
+
+  const source = getSkinPriceSource(item);
+  if (source === 'csfloat') {
+    return grossPrice * 0.98;
+  }
+  if (source === 'steam') {
+    return grossPrice / 1.15;
+  }
+  if (source === 'external') {
+    return grossPrice * 0.95;
+  }
+  return grossPrice;
+}
+
+/**
+ * Retorna el precio unitario según el modo de valoración ('gross' | 'net').
+ */
+export function getSkinValuationPrice(item: SkinInvestment, mode: 'gross' | 'net'): number {
+  return mode === 'net' ? getSkinNetPrice(item) : getEffectiveSkinPrice(item);
+}
+
+/**
+ * Para Criptomonedas:
+ * Retorna el precio unitario en EUR descontando la comisión estimada del 0.2% en modo Neto.
+ */
+export function getCryptoValuationPriceEur(currentPriceEur: number, mode: 'gross' | 'net'): number {
+  if (currentPriceEur <= 0) return 0;
+  return mode === 'net' ? currentPriceEur * 0.998 : currentPriceEur;
+}
+

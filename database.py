@@ -91,6 +91,13 @@ class RealizedTrade(Base):
     pnl_percentage = Column(Float, nullable=False)
     sold_at = Column(DateTime, default=datetime.utcnow)
 
+class AppSetting(Base):
+    __tablename__ = 'app_settings'
+
+    key = Column(String, primary_key=True)
+    value = Column(String, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
 # Crear las tablas en la base de datos si no existen y realizar migraciones automáticas
 def init_db():
     Base.metadata.create_all(engine)

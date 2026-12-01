@@ -10,8 +10,12 @@ import { SellInvestmentModal, type SellableItem } from './components/SellInvestm
 import { PortfolioOverview } from './features/portfolio/PortfolioOverview';
 import { CryptoList } from './features/assets/CryptoList';
 import { SkinsList } from './features/assets/SkinsList';
-import { getInversiones, deleteInversion } from './services/api';
-import { getEffectiveSkinPrice } from './utils/formatters';
+import { getInversiones, deleteInversion, deleteRealizedTrade } from './services/api';
+import {
+  getEffectiveSkinPrice,
+  getCryptoValuationPriceEur,
+  getSkinValuationPrice,
+} from './utils/formatters';
 import type {
   InversionesResponse,
   PortfolioSummary,
@@ -19,6 +23,7 @@ import type {
   TabId,
   CryptoInvestment,
   SkinInvestment,
+  ValuationMode,
 } from './types/investments';
 
 function App() {
@@ -56,6 +61,25 @@ function App() {
       }
       return next;
     });
+  }, []);
+
+  // Estado del Modo de Valoración: Bruto vs Neto (descontando comisiones de mercado)
+  const [valuationMode, setValuationMode] = useState<ValuationMode>(() => {
+    try {
+      const saved = localStorage.getItem('investor_app_valuation_mode');
+      return saved === 'net' ? 'net' : 'gross';
+    } catch {
+      return 'gross';
+    }
+  });
+
+  const handleToggleValuationMode = useCallback((mode: ValuationMode) => {
+    setValuationMode(mode);
+    try {
+      localStorage.setItem('investor_app_valuation_mode', mode);
+    } catch {
+      // Ignorar restricciones locales
+    }
   }, []);
 
   // Carga inicial al montar el componente con soporte para cleanup y prevención de race conditions
@@ -139,18 +163,24 @@ function App() {
     handleRefresh(true);
   }, [handleRefresh]);
 
-  // Cálculo memoizado del resumen financiero del portafolio
+  // Cálculo memoizado del resumen financiero del portafolio (responde a valuationMode)
   const summary: PortfolioSummary = useMemo(() => {
     const cryptos = data?.cryptos || [];
     const skins = data?.skins || [];
 
     const cryptoInvested = cryptos.reduce((acc, c) => acc + c.total_invested_eur, 0);
-    const cryptoValue = cryptos.reduce((acc, c) => acc + c.total_value_eur, 0);
+    const cryptoValue = cryptos.reduce(
+      (acc, c) => acc + getCryptoValuationPriceEur(c.current_price_eur, valuationMode) * c.amount,
+      0
+    );
     const cryptoPnL = cryptoValue - cryptoInvested;
     const cryptoPnLPct = cryptoInvested > 0 ? (cryptoPnL / cryptoInvested) * 100 : 0;
 
     const skinsInvested = skins.reduce((acc, s) => acc + (s.total_invested_eur || s.buy_price_eur * s.amount), 0);
-    const skinsValue = skins.reduce((acc, s) => acc + getEffectiveSkinPrice(s) * s.amount, 0);
+    const skinsValue = skins.reduce(
+      (acc, s) => acc + getSkinValuationPrice(s, valuationMode) * s.amount,
+      0
+    );
     const skinsPnL = skinsValue - skinsInvested;
     const skinsPnLPct = skinsInvested > 0 ? (skinsPnL / skinsInvested) * 100 : 0;
 
@@ -173,6 +203,7 @@ function App() {
       total_pnl_eur: totalPnL,
       total_pnl_percentage: totalPnLPct,
       total_realized_pnl_eur: totalRealizedPnL,
+      usd_eur_rate: data?.usd_eur_rate,
       crypto: {
         total_value_eur: cryptoValue,
         total_invested_eur: cryptoInvested,
@@ -190,7 +221,7 @@ function App() {
         count: skins.length,
       },
     };
-  }, [data]);
+  }, [data, valuationMode]);
 
   // Manejadores de acciones para Crypto
   const handleEditCrypto = useCallback((c: CryptoInvestment) => {
@@ -278,6 +309,19 @@ function App() {
     [handleRefresh]
   );
 
+  const handleDeleteTrade = useCallback(
+    async (tradeId: number) => {
+      try {
+        await deleteRealizedTrade(tradeId);
+        handleRefresh(false);
+      } catch (err) {
+        console.error('Error al eliminar operación cerrada:', err);
+        alert('No se pudo eliminar el registro de venta.');
+      }
+    },
+    [handleRefresh]
+  );
+
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans selection:bg-emerald-500/20 selection:text-emerald-300">
       {/* Header Superior con control de privacidad y botón de alta */}
@@ -289,6 +333,8 @@ function App() {
         isAnonymized={isAnonymized}
         onToggleAnonymized={handleToggleAnonymized}
         onOpenAddModal={() => setIsAddModalOpen(true)}
+        valuationMode={valuationMode}
+        onToggleValuationMode={handleToggleValuationMode}
       />
 
       {/* Contenido Principal */}
@@ -344,6 +390,8 @@ function App() {
                 realizedTrades={data.realized_trades}
                 onSelectTab={(tab) => setActiveTab(tab)}
                 isAnonymized={isAnonymized}
+                valuationMode={valuationMode}
+                onDeleteTrade={handleDeleteTrade}
               />
             )}
 
@@ -351,6 +399,7 @@ function App() {
               <CryptoList
                 cryptos={data.cryptos}
                 isAnonymized={isAnonymized}
+                valuationMode={valuationMode}
                 onEdit={handleEditCrypto}
                 onSell={handleSellCrypto}
                 onDelete={handleDeleteCrypto}
@@ -361,6 +410,7 @@ function App() {
               <SkinsList
                 skins={data.skins}
                 isAnonymized={isAnonymized}
+                valuationMode={valuationMode}
                 onEdit={handleEditSkin}
                 onSell={handleSellSkin}
                 onDelete={handleDeleteSkin}

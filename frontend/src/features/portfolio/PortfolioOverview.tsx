@@ -10,12 +10,21 @@ import {
   Receipt,
   ChevronDown,
   ChevronUp,
+  Trash2,
+  Scale,
 } from 'lucide-react';
-import type { CryptoInvestment, SkinInvestment, PortfolioSummary, RealizedTrade } from '../../types/investments';
+import type {
+  CryptoInvestment,
+  SkinInvestment,
+  PortfolioSummary,
+  RealizedTrade,
+  ValuationMode,
+} from '../../types/investments';
 import {
   formatMaskedCurrency,
   formatMaskedPercentage,
-  getEffectiveSkinPrice,
+  getSkinValuationPrice,
+  getCryptoValuationPriceEur,
 } from '../../utils/formatters';
 
 interface PortfolioOverviewProps {
@@ -25,6 +34,8 @@ interface PortfolioOverviewProps {
   realizedTrades?: RealizedTrade[];
   onSelectTab: (tab: 'crypto' | 'skins') => void;
   isAnonymized: boolean;
+  valuationMode?: ValuationMode;
+  onDeleteTrade?: (tradeId: number) => void;
 }
 
 export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
@@ -34,6 +45,8 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   realizedTrades = [],
   onSelectTab,
   isAnonymized,
+  valuationMode = 'gross',
+  onDeleteTrade,
 }) => {
   const [isTradesExpanded, setIsTradesExpanded] = useState(true);
   const isPositivePnL = summary.total_pnl_eur >= 0;
@@ -42,18 +55,25 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   const realizedPnL = summary.total_realized_pnl_eur ?? 0;
   const isPositiveRealized = realizedPnL >= 0;
 
-  // Encontrar el mejor y peor activo por rentabilidad
+  // Encontrar el mejor y peor activo por rentabilidad según el modo de valoración activo
   const allAssets = [
-    ...cryptos.map((c) => ({
-      name: `${c.symbol} (${c.coin_id.toUpperCase()})`,
-      type: 'Crypto',
-      pnlPct: c.pnl_percentage,
-      pnlEur: c.pnl_eur,
-      value: c.total_value_eur,
-    })),
+    ...cryptos.map((c) => {
+      const valEurUnit = getCryptoValuationPriceEur(c.current_price_eur, valuationMode);
+      const valTotal = valEurUnit * c.amount;
+      const pnl = valTotal - c.total_invested_eur;
+      const pct = c.total_invested_eur > 0 ? (pnl / c.total_invested_eur) * 100 : 0;
+      return {
+        name: `${c.symbol} (${c.coin_id.toUpperCase()})`,
+        type: 'Crypto',
+        pnlPct: pct,
+        pnlEur: pnl,
+        value: valTotal,
+      };
+    }),
     ...skins.map((s) => {
-      const effVal = getEffectiveSkinPrice(s) * s.amount;
-      const inv = (s.total_invested_eur || s.buy_price_eur * s.amount);
+      const valEurUnit = getSkinValuationPrice(s, valuationMode);
+      const effVal = valEurUnit * s.amount;
+      const inv = s.total_invested_eur || s.buy_price_eur * s.amount;
       const pnl = effVal - inv;
       const pct = inv > 0 ? (pnl / inv) * 100 : 0;
       return {
@@ -74,6 +94,15 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
 
   return (
     <div className="space-y-6 sm:space-y-8">
+      {/* Banner Informativo si Valoración Neta está activa */}
+      {valuationMode === 'net' && (
+        <div className="flex items-center gap-2.5 p-3 rounded-xl bg-emerald-950/30 border border-emerald-800/40 text-emerald-300 text-xs shadow-sm">
+          <Scale className="w-4 h-4 shrink-0 text-emerald-400" />
+          <span>
+            <strong>Valoración Neta activa:</strong> Valores de mercado y rentabilidades calculados tras descontar comisiones de liquidación (-2% CSFloat, -13.04% Steam Market [precio / 1.15], -5% mercados externos, -0.2% criptomonedas).
+          </span>
+        </div>
+      )}
       
       {/* Tarjetas Principales de KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
@@ -81,7 +110,14 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
         {/* Valor Total Actual */}
         <div className="p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 shadow-lg relative overflow-hidden">
           <div className="flex items-center justify-between text-zinc-400 mb-2">
-            <span className="text-[11px] font-medium uppercase tracking-wider">Valor Actual Cartera</span>
+            <span className="text-[11px] font-medium uppercase tracking-wider flex items-center gap-1.5">
+              <span>Valor Actual</span>
+              {valuationMode === 'net' && (
+                <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-950 text-emerald-400 border border-emerald-800/60">
+                  NETO
+                </span>
+              )}
+            </span>
             <div className="p-1.5 rounded-lg bg-zinc-800 text-emerald-400">
               <Wallet className="w-4 h-4" />
             </div>
@@ -495,6 +531,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                     <th className="py-3 px-4 text-right">P. Venta (€)</th>
                     <th className="py-3 px-4 text-right">Total Percibido</th>
                     <th className="py-3 px-4 text-right">PnL Realizado</th>
+                    <th className="py-3 px-3 text-center w-10"></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-800/60 font-mono">
@@ -570,6 +607,27 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                             {isPositive && !isAnonymized ? '+' : ''}
                             {formatMaskedCurrency(t.pnl_eur, isAnonymized)}
                           </div>
+                        </td>
+
+                        {/* Botón Eliminar Registro de Venta */}
+                        <td className="py-3 px-3 text-center font-sans">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `¿Estás seguro de que deseas eliminar la operación cerrada de "${t.asset_name}" (${t.amount_sold} u.) del historial de ventas?`
+                                )
+                              ) {
+                                onDeleteTrade?.(t.id);
+                              }
+                            }}
+                            className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-950/40 transition-colors cursor-pointer"
+                            title="Eliminar este registro del historial"
+                            aria-label={`Eliminar registro de ${t.asset_name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </td>
                       </tr>
                     );

@@ -1,16 +1,18 @@
 import React, { useState, useMemo } from 'react';
-import { Search, TrendingUp, TrendingDown, Coins } from 'lucide-react';
-import type { CryptoInvestment } from '../../types/investments';
+import { Search, TrendingUp, TrendingDown, Coins, Scale } from 'lucide-react';
+import type { CryptoInvestment, ValuationMode } from '../../types/investments';
 import { InvestmentActionMenu } from '../../components/InvestmentActionMenu';
 import {
   formatAmount,
   formatMaskedCurrency,
   formatMaskedPercentage,
+  getCryptoValuationPriceEur,
 } from '../../utils/formatters';
 
 interface CryptoListProps {
   cryptos: CryptoInvestment[];
   isAnonymized: boolean;
+  valuationMode?: ValuationMode;
   onEdit?: (crypto: CryptoInvestment) => void;
   onSell?: (crypto: CryptoInvestment) => void;
   onDelete?: (crypto: CryptoInvestment) => void;
@@ -19,6 +21,7 @@ interface CryptoListProps {
 export const CryptoList: React.FC<CryptoListProps> = ({
   cryptos,
   isAnonymized,
+  valuationMode = 'gross',
   onEdit,
   onSell,
   onDelete,
@@ -40,8 +43,12 @@ export const CryptoList: React.FC<CryptoListProps> = ({
     [cryptos]
   );
   const totalValue = useMemo(
-    () => cryptos.reduce((acc, c) => acc + c.total_value_eur, 0),
-    [cryptos]
+    () =>
+      cryptos.reduce(
+        (acc, c) => acc + getCryptoValuationPriceEur(c.current_price_eur, valuationMode) * c.amount,
+        0
+      ),
+    [cryptos, valuationMode]
   );
   const totalPnL = totalValue - totalInvested;
   const totalPnLPct = totalInvested > 0 ? (totalPnL / totalInvested) * 100 : 0;
@@ -57,7 +64,18 @@ export const CryptoList: React.FC<CryptoListProps> = ({
             <Coins className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-zinc-100">Cartera Cripto</h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-bold text-zinc-100">Cartera Cripto</h2>
+              {valuationMode === 'net' && (
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-950/80 text-emerald-300 border border-emerald-800/60"
+                  title="Modo Neto: descuenta -0.2% estimado de comisión/spread en la valoración"
+                >
+                  <Scale className="w-3 h-3 text-emerald-400" />
+                  <span>Valoración Neta (-0.2%)</span>
+                </span>
+              )}
+            </div>
             <p className="text-xs text-zinc-400">
               {cryptos.length} activos • Valor:{' '}
               <span className={`font-semibold text-zinc-200 ${maskClass}`}>
@@ -98,9 +116,13 @@ export const CryptoList: React.FC<CryptoListProps> = ({
               <th className="py-3 px-4">Activo</th>
               <th className="py-3 px-4 text-right">Cantidad</th>
               <th className="py-3 px-4 text-right">P. Compra (USD/EUR)</th>
-              <th className="py-3 px-4 text-right">P. Actual (USD/EUR)</th>
+              <th className="py-3 px-4 text-right">
+                {valuationMode === 'net' ? 'P. Actual Neto (USD/EUR)' : 'P. Actual (USD/EUR)'}
+              </th>
               <th className="py-3 px-4 text-right">Inversión (€)</th>
-              <th className="py-3 px-4 text-right">Valor Actual (€)</th>
+              <th className="py-3 px-4 text-right font-bold text-zinc-100">
+                {valuationMode === 'net' ? 'Valor Neto (€)' : 'Valor Actual (€)'}
+              </th>
               <th className="py-3 px-4 text-right">Rentabilidad</th>
               <th className="py-3 px-3 text-center w-10"></th>
             </tr>
@@ -116,7 +138,13 @@ export const CryptoList: React.FC<CryptoListProps> = ({
               </tr>
             ) : (
               filteredCryptos.map((item) => {
-                const isPositive = item.pnl_eur >= 0;
+                const effPriceEur = getCryptoValuationPriceEur(item.current_price_eur, valuationMode);
+                const effPriceUsd = valuationMode === 'net' ? item.current_price_usd * 0.998 : item.current_price_usd;
+                const effTotalValueEur = effPriceEur * item.amount;
+                const effPnLEur = effTotalValueEur - item.total_invested_eur;
+                const effPnLPct = item.total_invested_eur > 0 ? (effPnLEur / item.total_invested_eur) * 100 : 0;
+                const isPositive = effPnLEur >= 0;
+
                 return (
                   <tr
                     key={item.id}
@@ -150,13 +178,13 @@ export const CryptoList: React.FC<CryptoListProps> = ({
                       </div>
                     </td>
 
-                    {/* Precio Actual */}
+                    {/* Precio Actual (Neto / Bruto) */}
                     <td className="py-3.5 px-4 text-right font-mono text-zinc-200">
                       <div className={maskClass}>
-                        {formatMaskedCurrency(item.current_price_usd, isAnonymized, 'USD')}
+                        {formatMaskedCurrency(effPriceUsd, isAnonymized, 'USD')}
                       </div>
                       <div className={`text-[10px] text-zinc-400 ${maskClass}`}>
-                        {formatMaskedCurrency(item.current_price_eur, isAnonymized, 'EUR')}
+                        {formatMaskedCurrency(effPriceEur, isAnonymized, 'EUR')}
                       </div>
                     </td>
 
@@ -165,9 +193,9 @@ export const CryptoList: React.FC<CryptoListProps> = ({
                       {formatMaskedCurrency(item.total_invested_eur, isAnonymized, 'EUR')}
                     </td>
 
-                    {/* Valor Actual (€) */}
+                    {/* Valor Actual / Neto (€) */}
                     <td className={`py-3.5 px-4 text-right font-mono font-semibold text-zinc-100 ${maskClass}`}>
-                      {formatMaskedCurrency(item.total_value_eur, isAnonymized, 'EUR')}
+                      {formatMaskedCurrency(effTotalValueEur, isAnonymized, 'EUR')}
                     </td>
 
                     {/* Rentabilidad (€ y %) */}
@@ -182,7 +210,7 @@ export const CryptoList: React.FC<CryptoListProps> = ({
                         ) : (
                           <TrendingDown className="w-3.5 h-3.5" />
                         )}
-                        <span>{formatMaskedPercentage(item.pnl_percentage, isAnonymized)}</span>
+                        <span>{formatMaskedPercentage(effPnLPct, isAnonymized)}</span>
                       </div>
                       <div
                         className={`text-[11px] font-mono ${maskClass} ${
@@ -190,7 +218,7 @@ export const CryptoList: React.FC<CryptoListProps> = ({
                         }`}
                       >
                         {isPositive && !isAnonymized ? '+' : ''}
-                        {formatMaskedCurrency(item.pnl_eur, isAnonymized, 'EUR')}
+                        {formatMaskedCurrency(effPnLEur, isAnonymized, 'EUR')}
                       </div>
                     </td>
 

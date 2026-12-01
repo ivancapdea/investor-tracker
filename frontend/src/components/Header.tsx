@@ -7,8 +7,9 @@ import {
   Eye,
   EyeOff,
   Plus,
+  Scale,
 } from 'lucide-react';
-import type { ServerStatus } from '../types/investments';
+import type { ServerStatus, ValuationMode } from '../types/investments';
 
 interface HeaderProps {
   serverStatus: ServerStatus;
@@ -18,6 +19,8 @@ interface HeaderProps {
   isAnonymized: boolean;
   onToggleAnonymized: () => void;
   onOpenAddModal: () => void;
+  valuationMode: ValuationMode;
+  onToggleValuationMode: (mode: ValuationMode) => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -28,6 +31,8 @@ export const Header: React.FC<HeaderProps> = ({
   isAnonymized,
   onToggleAnonymized,
   onOpenAddModal,
+  valuationMode,
+  onToggleValuationMode,
 }) => {
   return (
     <header className="sticky top-0 z-30 border-b border-zinc-800 bg-zinc-900/90 backdrop-blur-md">
@@ -57,6 +62,36 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Acciones del Header */}
           <div className="flex items-center gap-2 sm:gap-3">
             
+            {/* Selector Segmentado Global: Bruto vs Neto */}
+            <div
+              className="inline-flex items-center p-0.5 rounded-lg bg-zinc-950/80 border border-zinc-800 text-xs font-medium"
+              title="Modo Neto: descuenta comisiones de venta de mercado (-2% CSFloat, -13.04% Steam Market [precio / 1.15], -5% otros mercados externos, -0.2% criptomonedas)"
+            >
+              <button
+                type="button"
+                onClick={() => onToggleValuationMode('gross')}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md transition-all cursor-pointer ${
+                  valuationMode === 'gross'
+                    ? 'bg-zinc-800 text-zinc-100 shadow-sm font-semibold'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <span>Bruto</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleValuationMode('net')}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md transition-all cursor-pointer ${
+                  valuationMode === 'net'
+                    ? 'bg-emerald-600 text-white shadow-sm font-semibold'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Scale className="w-3 h-3" />
+                <span>Neto</span>
+              </button>
+            </div>
+
             {/* Botón de Modo Privacidad (Anonimización de datos) */}
             <button
               onClick={onToggleAnonymized}

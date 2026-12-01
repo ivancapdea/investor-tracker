@@ -16,8 +16,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 import uvicorn
 
-from database import init_db, SessionLocal, CryptoInvestment, SkinInvestment, RealizedTrade
-from api_manager import APIManager, VERIFIED_CG_MAP
+from database import init_db, SessionLocal, CryptoInvestment, SkinInvestment, RealizedTrade, AppSetting
+from api_manager import APIManager, VERIFIED_CG_MAP, get_usd_to_eur_rate
 
 # Diccionario oficial de mapeo de nombres base y paquetes para Skins CS
 CSGO_MAP = {
@@ -216,6 +216,7 @@ def refresh_crypto_prices(force: bool = False):
             # Consulta en lote de todas las criptos a CoinGecko
             symbols_to_fetch = list(set([c.symbol.strip().upper() for c in cryptos] + [c.coin_id.strip().lower() for c in cryptos]))
             fetched = api_client.get_crypto_prices(symbols_to_fetch, force=force, custom_map=custom_map)
+            fx_rate = get_usd_to_eur_rate(session)
 
             now_dt = datetime.utcnow()
             for c in cryptos:
@@ -251,7 +252,7 @@ def refresh_crypto_prices(force: bool = False):
                 if p_info and usd_val > 0:
                     eur_val = float(p_info.get("eur", 0.0) or 0.0)
                     if eur_val <= 0:
-                        eur_val = round(usd_val * TIPO_CAMBIO_USD_EUR, 6)
+                        eur_val = round(usd_val * fx_rate, 6)
 
                     c.last_price_usd = usd_val
                     c.last_price_eur = eur_val
@@ -269,7 +270,7 @@ def refresh_crypto_prices(force: bool = False):
                     if c.last_price_usd and c.last_price_usd > 0:
                         price_entry = {
                             "usd": c.last_price_usd,
-                            "eur": c.last_price_eur or round(c.last_price_usd * TIPO_CAMBIO_USD_EUR, 6)
+                            "eur": c.last_price_eur or round(c.last_price_usd * fx_rate, 6)
                         }
                         prices_cache["crypto"][c.coin_id] = price_entry
                         prices_cache["crypto"][c.symbol] = price_entry
@@ -485,6 +486,7 @@ def get_inversiones(background_tasks: BackgroundTasks, force: bool = False):
 
     session = SessionLocal()
     try:
+        fx_rate = get_usd_to_eur_rate(session, force=force)
         cryptos = session.query(CryptoInvestment).all()
         skins = session.query(SkinInvestment).all()
 
@@ -494,15 +496,15 @@ def get_inversiones(background_tasks: BackgroundTasks, force: bool = False):
             cached_c = prices_cache["crypto"].get(c.coin_id) or prices_cache["crypto"].get(c.symbol) or {}
             if isinstance(cached_c, dict):
                 current_price_usd = cached_c.get("usd") or c.last_price_usd or 0.0
-                current_price_eur = cached_c.get("eur") or c.last_price_eur or (current_price_usd * TIPO_CAMBIO_USD_EUR if current_price_usd else 0.0)
+                current_price_eur = cached_c.get("eur") or c.last_price_eur or (current_price_usd * fx_rate if current_price_usd else 0.0)
             elif isinstance(cached_c, (float, int)) and cached_c > 0:
                 current_price_usd = float(cached_c)
-                current_price_eur = c.last_price_eur or (current_price_usd * TIPO_CAMBIO_USD_EUR)
+                current_price_eur = c.last_price_eur or (current_price_usd * fx_rate)
             else:
                 current_price_usd = c.last_price_usd or 0.0
-                current_price_eur = c.last_price_eur or (current_price_usd * TIPO_CAMBIO_USD_EUR if current_price_usd else 0.0)
+                current_price_eur = c.last_price_eur or (current_price_usd * fx_rate if current_price_usd else 0.0)
 
-            buy_price_eur = c.buy_price * TIPO_CAMBIO_USD_EUR
+            buy_price_eur = c.buy_price * fx_rate
 
             total_value_eur = current_price_eur * c.amount
             total_invested_eur = buy_price_eur * c.amount
@@ -600,7 +602,8 @@ def get_inversiones(background_tasks: BackgroundTasks, force: bool = False):
         return {
             "cryptos": crypto_list,
             "skins": skin_list,
-            "realized_trades": trades_list
+            "realized_trades": trades_list,
+            "usd_eur_rate": round(fx_rate, 6)
         }
     finally:
         session.close()
@@ -687,23 +690,24 @@ def get_resumen(background_tasks: BackgroundTasks, force: bool = False):
 
     session = SessionLocal()
     try:
+        fx_rate = get_usd_to_eur_rate(session, force=force)
         cryptos = session.query(CryptoInvestment).all()
         skins = session.query(SkinInvestment).all()
 
         crypto_invested = 0.0
         crypto_value = 0.0
         for c in cryptos:
-            buy_eur = c.buy_price * TIPO_CAMBIO_USD_EUR
+            buy_eur = c.buy_price * fx_rate
             cached_c = prices_cache["crypto"].get(c.coin_id) or prices_cache["crypto"].get(c.symbol) or {}
             if isinstance(cached_c, dict):
                 cur_usd = cached_c.get("usd") or c.last_price_usd or 0.0
-                cur_eur = cached_c.get("eur") or c.last_price_eur or (cur_usd * TIPO_CAMBIO_USD_EUR if cur_usd else 0.0)
+                cur_eur = cached_c.get("eur") or c.last_price_eur or (cur_usd * fx_rate if cur_usd else 0.0)
             elif isinstance(cached_c, (float, int)) and cached_c > 0:
                 cur_usd = float(cached_c)
-                cur_eur = c.last_price_eur or (cur_usd * TIPO_CAMBIO_USD_EUR)
+                cur_eur = c.last_price_eur or (cur_usd * fx_rate)
             else:
                 cur_usd = c.last_price_usd or 0.0
-                cur_eur = c.last_price_eur or (cur_usd * TIPO_CAMBIO_USD_EUR if cur_usd else 0.0)
+                cur_eur = c.last_price_eur or (cur_usd * fx_rate if cur_usd else 0.0)
 
             crypto_invested += buy_eur * c.amount
             crypto_value += cur_eur * c.amount
@@ -765,6 +769,7 @@ def get_resumen(background_tasks: BackgroundTasks, force: bool = False):
             "total_pnl_eur": round(total_profit, 2),
             "total_pnl_percentage": round(total_profit_pct, 2),
             "total_realized_pnl_eur": round(total_realized_pnl, 2),
+            "usd_eur_rate": round(fx_rate, 6),
             "breakdown": {
                 "crypto": {
                     "total_value_eur": round(crypto_value, 2),
@@ -973,7 +978,7 @@ def registrar_venta(tipo: str, item_id: int, payload: RegistrarVenta):
             if record.last_price_eur and record.last_price_usd and record.last_price_usd > 0:
                 fx_rate = record.last_price_eur / record.last_price_usd
             else:
-                fx_rate = TIPO_CAMBIO_USD_EUR
+                fx_rate = get_usd_to_eur_rate(session)
 
             buy_price_eur = record.buy_price * fx_rate
             sell_price_eur = payload.sell_price * fx_rate
@@ -1078,6 +1083,23 @@ def registrar_venta(tipo: str, item_id: int, payload: RegistrarVenta):
                 "pnl_percentage": round(pnl_percentage, 2),
                 "remaining_amount": remaining_amount
             }
+    finally:
+        session.close()
+
+
+@app.delete("/api/realized-trades/{trade_id}")
+def delete_realized_trade(trade_id: int):
+    session = SessionLocal()
+    try:
+        trade = session.query(RealizedTrade).filter(RealizedTrade.id == trade_id).first()
+        if not trade:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Operación con ID {trade_id} no encontrada."
+            )
+        session.delete(trade)
+        session.commit()
+        return {"status": "deleted", "id": trade_id}
     finally:
         session.close()
 

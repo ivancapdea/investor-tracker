@@ -36,6 +36,7 @@ export interface InversionesResponse {
   cryptos: CryptoInvestment[];
   skins: SkinInvestment[];
   realized_trades?: RealizedTrade[];
+  usd_eur_rate?: number;
 }
 
 export interface RealizedTrade {
@@ -57,6 +58,7 @@ export interface PortfolioSummary {
   total_pnl_eur: number;
   total_pnl_percentage: number;
   total_realized_pnl_eur?: number;
+  usd_eur_rate?: number;
   crypto: {
     total_value_eur: number;
     total_invested_eur: number;
@@ -78,6 +80,8 @@ export interface PortfolioSummary {
 export type TabId = 'overview' | 'crypto' | 'skins';
 
 export type ServerStatus = 'checking' | 'online' | 'offline';
+
+export type ValuationMode = 'gross' | 'net';
 
 export interface NuevaCryptoPayload {
   tipo: 'crypto';

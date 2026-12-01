@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
-import { Search, TrendingUp, TrendingDown, Crosshair, ShieldAlert } from 'lucide-react';
-import type { SkinInvestment } from '../../types/investments';
+import { Search, TrendingUp, TrendingDown, Crosshair, ShieldAlert, Scale } from 'lucide-react';
+import type { SkinInvestment, ValuationMode } from '../../types/investments';
 import { MarketplacesPopover } from '../../components/MarketplacesPopover';
 import { InvestmentActionMenu } from '../../components/InvestmentActionMenu';
 import {
@@ -8,11 +8,13 @@ import {
   formatMaskedCurrency,
   formatMaskedPercentage,
   getEffectiveSkinPrice,
+  getSkinValuationPrice,
 } from '../../utils/formatters';
 
 interface SkinsListProps {
   skins: SkinInvestment[];
   isAnonymized: boolean;
+  valuationMode?: ValuationMode;
   onEdit?: (skin: SkinInvestment) => void;
   onSell?: (skin: SkinInvestment) => void;
   onDelete?: (skin: SkinInvestment) => void;
@@ -21,6 +23,7 @@ interface SkinsListProps {
 export const SkinsList: React.FC<SkinsListProps> = ({
   skins,
   isAnonymized,
+  valuationMode = 'gross',
   onEdit,
   onSell,
   onDelete,
@@ -37,15 +40,15 @@ export const SkinsList: React.FC<SkinsListProps> = ({
     );
   }, [skins, searchTerm]);
 
-  // Cálculos de totales ponderados utilizando como prioridad el precio de CSFloat
+  // Cálculos de totales ponderados utilizando el modo de valoración activo
   const totalInvested = useMemo(
     () => skins.reduce((acc, s) => acc + (s.total_invested_eur || s.buy_price_eur * s.amount), 0),
     [skins]
   );
 
   const totalValue = useMemo(
-    () => skins.reduce((acc, s) => acc + getEffectiveSkinPrice(s) * s.amount, 0),
-    [skins]
+    () => skins.reduce((acc, s) => acc + getSkinValuationPrice(s, valuationMode) * s.amount, 0),
+    [skins, valuationMode]
   );
 
   const totalPnL = totalValue - totalInvested;
@@ -62,13 +65,24 @@ export const SkinsList: React.FC<SkinsListProps> = ({
             <Crosshair className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-zinc-100">Cartera Counter-Strike Skins</h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-bold text-zinc-100">Cartera Counter-Strike Skins</h2>
+              {valuationMode === 'net' && (
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-950/80 text-emerald-300 border border-emerald-800/60"
+                  title="Modo Neto: descuenta comisión (-2% CSFloat, -13.04% Steam Market [precio / 1.15], -5% otros mercados)"
+                >
+                  <Scale className="w-3 h-3 text-emerald-400" />
+                  <span>Valoración Neta</span>
+                </span>
+              )}
+            </div>
             <p className="text-xs text-zinc-400">
               {skins.length} items • Inversión:{' '}
               <span className={`font-semibold text-zinc-200 ${maskClass}`}>
                 {formatMaskedCurrency(totalInvested, isAnonymized)}
               </span>{' '}
-              • Valor Real (CSFloat / Steam):{' '}
+              • {valuationMode === 'net' ? 'Valor Neto Real' : 'Valor Real (CSFloat / Steam)'}:{' '}
               <span className={`font-semibold text-zinc-200 ${maskClass}`}>
                 {formatMaskedCurrency(totalValue, isAnonymized)}
               </span>{' '}
@@ -112,7 +126,9 @@ export const SkinsList: React.FC<SkinsListProps> = ({
               <th className="py-3 px-4 text-right text-sky-300 bg-sky-950/20">P. Steam (€)</th>
               <th className="py-3 px-4 text-center">Otros Mercados</th>
               <th className="py-3 px-4 text-right">Inversión (€)</th>
-              <th className="py-3 px-4 text-right font-bold text-zinc-100">Valor Real (€)</th>
+              <th className="py-3 px-4 text-right font-bold text-zinc-100">
+                {valuationMode === 'net' ? 'Valor Neto Real (€)' : 'Valor Real (€)'}
+              </th>
               <th className="py-3 px-4 text-right">Rentabilidad</th>
               <th className="py-3 px-3 text-center w-10"></th>
             </tr>
@@ -128,8 +144,8 @@ export const SkinsList: React.FC<SkinsListProps> = ({
               </tr>
             ) : (
               filteredSkins.map((item) => {
-                // Cálculo de valor real con prioridad: CSFloat > Steam > Skinport
-                const effectivePrice = getEffectiveSkinPrice(item);
+                // Cálculo de valor real o neto con prioridad: CSFloat > Steam > Skinport
+                const effectivePrice = getSkinValuationPrice(item, valuationMode);
                 const itemTotalValue = effectivePrice * item.amount;
                 const itemTotalInvested = item.buy_price_eur * item.amount;
                 const itemPnL = itemTotalValue - itemTotalInvested;

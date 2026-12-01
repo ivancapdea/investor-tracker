@@ -5,8 +5,11 @@ import json
 import threading
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from typing import Optional, Dict, List
 from dotenv import load_dotenv
+
+from database import SessionLocal, AppSetting
 
 # Intentar usar curl_cffi para bypass de Cloudflare TLS; caer a requests estándar si no está instalado
 try:
@@ -19,8 +22,102 @@ except ImportError:
 
 load_dotenv()
 
-# Tasa estándar de conversión USD a EUR para cotizaciones en dólares
-TIPO_CAMBIO_USD_EUR = 0.925
+# Tasa estándar de conversión USD a EUR como fallback estático
+TIPO_CAMBIO_USD_EUR = 0.92
+
+_fx_lock = threading.Lock()
+FX_CACHE_TTL_HOURS = 12
+
+
+def fetch_fresh_usd_to_eur_rate() -> Optional[float]:
+    """
+    Consulta la API de Frankfurter con fallback a Open ER-API.
+    """
+    # 1. Frankfurter API
+    try:
+        url = "https://api.frankfurter.app/latest?from=USD&to=EUR"
+        res = cf_requests.get(url, timeout=6)
+        if res.status_code == 200:
+            data = res.json()
+            rate = float(data.get("rates", {}).get("EUR", 0.0))
+            if rate > 0:
+                return round(rate, 6)
+    except Exception as e:
+        print(f"[FX Rate] Error consultando Frankfurter API: {e}")
+
+    # 2. Fallback a Open ER-API
+    try:
+        url = "https://open.er-api.com/v6/latest/USD"
+        res = cf_requests.get(url, timeout=6)
+        if res.status_code == 200:
+            data = res.json()
+            rate = float(data.get("rates", {}).get("EUR", 0.0))
+            if rate > 0:
+                return round(rate, 6)
+    except Exception as e:
+        print(f"[FX Rate] Error consultando Open ER-API: {e}")
+
+    return None
+
+
+def get_usd_to_eur_rate(db=None, force: bool = False) -> float:
+    """
+    Devuelve la tasa de cambio dinámica USD -> EUR protegida con threading.Lock() y cacheada en SQLite (app_settings) con TTL de 12h.
+    """
+    with _fx_lock:
+        close_session = False
+        session = db
+        if session is None:
+            session = SessionLocal()
+            close_session = True
+
+        try:
+            setting = session.query(AppSetting).filter(AppSetting.key == "usd_eur_rate").first()
+
+            # Comprobar si la caché en BD sigue vigente (< 12 horas)
+            if setting and not force and setting.updated_at:
+                now = datetime.now(timezone.utc) if setting.updated_at.tzinfo else datetime.utcnow()
+                elapsed_hours = (now - setting.updated_at).total_seconds() / 3600.0
+                if elapsed_hours < FX_CACHE_TTL_HOURS:
+                    try:
+                        cached_val = float(setting.value)
+                        if cached_val > 0:
+                            return cached_val
+                    except ValueError:
+                        pass
+
+            # Si expiró o force=True, consultar APIs externas
+            fresh_rate = fetch_fresh_usd_to_eur_rate()
+            now_dt = datetime.utcnow()
+
+            if fresh_rate and fresh_rate > 0:
+                if setting:
+                    setting.value = str(fresh_rate)
+                    setting.updated_at = now_dt
+                else:
+                    setting = AppSetting(key="usd_eur_rate", value=str(fresh_rate), updated_at=now_dt)
+                    session.add(setting)
+                session.commit()
+                print(f"[FX Rate] Tasa USD -> EUR actualizada: {fresh_rate} (guardada en app_settings)")
+                return fresh_rate
+
+            # Fallback al valor cacheado si existe
+            if setting:
+                try:
+                    val = float(setting.value)
+                    if val > 0:
+                        return val
+                except ValueError:
+                    pass
+
+            # Fallback final a 0.92
+            return TIPO_CAMBIO_USD_EUR
+        except Exception as e:
+            print(f"[FX Rate] Error al obtener tipo de cambio: {e}")
+            return TIPO_CAMBIO_USD_EUR
+        finally:
+            if close_session and session:
+                session.close()
 
 
 # Mapeo verificado de tickers a IDs de CoinGecko (incluyendo ASTER -> aster-2, VRA -> verasity)
@@ -371,10 +468,11 @@ class APIManager:
                             if coin_data and isinstance(coin_data, dict):
                                 u = float(coin_data.get("usd", 0.0) or 0.0)
                                 e = float(coin_data.get("eur", 0.0) or 0.0)
+                                fx_rate = get_usd_to_eur_rate()
                                 if e <= 0 and u > 0:
-                                    e = round(u * TIPO_CAMBIO_USD_EUR, 6)
+                                    e = round(u * fx_rate, 6)
                                 if u <= 0 and e > 0:
-                                    u = round(e / TIPO_CAMBIO_USD_EUR, 6)
+                                    u = round(e / fx_rate, 6)
 
                                 price_dict = {"usd": u, "eur": e}
                                 result[clean_sym] = price_dict
@@ -474,7 +572,7 @@ class APIManager:
                         if name and min_millidollars and min_millidollars > 0:
                             # min viene en milésimas de USD ($0.001)
                             usd_val = min_millidollars / 1000.0
-                            eur_val = round(usd_val * TIPO_CAMBIO_USD_EUR, 2)
+                            eur_val = round(usd_val * get_usd_to_eur_rate(), 2)
                             precios[name] = eur_val
 
                     self.waxpeer_cache = {"data": precios, "timestamp": now}
@@ -553,7 +651,7 @@ class APIManager:
                         if price_cents is not None:
                             # CSFloat almacena el precio en céntimos de USD
                             price_usd = float(price_cents) / 100.0
-                            price_eur = round(price_usd * TIPO_CAMBIO_USD_EUR, 2)
+                            price_eur = round(price_usd * get_usd_to_eur_rate(), 2)
                             self.csfloat_cache[market_hash_name] = {"price": price_eur, "timestamp": now}
                             return price_eur
                     else:
@@ -672,7 +770,7 @@ class APIManager:
                 try:
                     data = response.json()
                     is_usd = data.get("currency", "USD").upper() == "USD"
-                    fx_rate = TIPO_CAMBIO_USD_EUR if is_usd else 1.0
+                    fx_rate = get_usd_to_eur_rate() if is_usd else 1.0
 
                     # 1. Precio oficial de Steam Market
                     steam_price: Optional[float] = None

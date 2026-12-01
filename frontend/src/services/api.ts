@@ -87,6 +87,18 @@ export async function sellInversion(
 }
 
 /**
+ * Elimina un registro individual del historial de operaciones cerradas (realized_trades).
+ */
+export async function deleteRealizedTrade(
+  tradeId: number
+): Promise<{ status: string; id: number }> {
+  const response = await apiClient.delete<{ status: string; id: number }>(
+    `/api/realized-trades/${tradeId}`
+  );
+  return response.data;
+}
+
+/**
  * Comprueba si el servidor FastAPI se encuentra accesible.
  */
 export async function checkServerHealth(): Promise<boolean> {
