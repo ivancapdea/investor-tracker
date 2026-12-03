@@ -6,6 +6,7 @@ import type {
   EditarInversionPayload,
   RegistrarVentaPayload,
   RegistrarVentaResponse,
+  PortfolioSnapshot,
 } from '../types/investments';
 
 export const API_BASE_URL = 'http://127.0.0.1:8000';
@@ -95,6 +96,16 @@ export async function deleteRealizedTrade(
   const response = await apiClient.delete<{ status: string; id: number }>(
     `/api/realized-trades/${tradeId}`
   );
+  return response.data;
+}
+
+/**
+ * Consulta la serie histórica de snapshots diarios del patrimonio.
+ */
+export async function getSnapshots(limit: number = 365): Promise<PortfolioSnapshot[]> {
+  const response = await apiClient.get<PortfolioSnapshot[]>('/api/snapshots', {
+    params: { limit },
+  });
   return response.data;
 }
 

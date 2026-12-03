@@ -130,3 +130,13 @@ export interface RegistrarVentaResponse {
   pnl_percentage: number;
   remaining_amount: number;
 }
+
+export interface PortfolioSnapshot {
+  id?: number;
+  date: string;
+  total_value_eur: number;
+  total_invested_eur: number;
+  crypto_value_eur: number;
+  skins_value_eur: number;
+  realized_pnl_eur: number;
+}

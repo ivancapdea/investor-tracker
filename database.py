@@ -98,6 +98,19 @@ class AppSetting(Base):
     value = Column(String, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow)
 
+
+class PortfolioSnapshot(Base):
+    __tablename__ = 'portfolio_snapshots'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    date = Column(String, unique=True, index=True, nullable=False)  # formato ISO 'YYYY-MM-DD'
+    total_value_eur = Column(Float, nullable=False)                 # valoración bruta total en EUR
+    total_invested_eur = Column(Float, nullable=False)              # capital invertido total en EUR
+    crypto_value_eur = Column(Float, nullable=False)                # valoración bruta de criptos en EUR
+    skins_value_eur = Column(Float, nullable=False)                 # valoración bruta de CS2 skins en EUR
+    realized_pnl_eur = Column(Float, nullable=False, default=0.0)   # PnL realizado acumulado hasta esa fecha
+    created_at = Column(DateTime, default=datetime.utcnow)
+
 # Crear las tablas en la base de datos si no existen y realizar migraciones automáticas
 def init_db():
     Base.metadata.create_all(engine)

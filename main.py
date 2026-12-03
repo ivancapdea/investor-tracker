@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 import uvicorn
 
-from database import init_db, SessionLocal, CryptoInvestment, SkinInvestment, RealizedTrade, AppSetting
+from database import init_db, SessionLocal, CryptoInvestment, SkinInvestment, RealizedTrade, AppSetting, PortfolioSnapshot
 from api_manager import APIManager, VERIFIED_CG_MAP, get_usd_to_eur_rate
 
 # Diccionario oficial de mapeo de nombres base y paquetes para Skins CS
@@ -49,6 +49,7 @@ CACHE_TTL_SECONDS = SKINS_CACHE_TTL_SECONDS
 # Candados independientes para patrón Single-Flight (evitan peticiones simultáneas y bloqueos SQLite)
 crypto_refresh_lock = threading.Lock()
 skins_refresh_lock = threading.Lock()
+snapshot_lock = threading.Lock()
 prices_lock = skins_refresh_lock  # Retrocompatibilidad
 
 # Cache de precios en memoria
@@ -375,6 +376,136 @@ def refresh_skin_prices(force: bool = False):
             session.close()
 
 
+def compute_portfolio_metrics(session, fx_rate: float) -> dict:
+    """
+    Calcula los totales brutos en EUR a partir de CryptoInvestment, SkinInvestment y RealizedTrade.
+    """
+    cryptos = session.query(CryptoInvestment).all()
+    skins = session.query(SkinInvestment).all()
+
+    crypto_invested = 0.0
+    crypto_value = 0.0
+    for c in cryptos:
+        buy_eur = c.buy_price * fx_rate
+        cached_c = (
+            prices_cache["crypto"].get(c.coin_id)
+            or prices_cache["crypto"].get(c.symbol)
+            or (prices_cache["crypto"].get(c.coingecko_id) if c.coingecko_id else None)
+            or {}
+        )
+        if isinstance(cached_c, dict):
+            cur_usd = cached_c.get("usd") or c.last_price_usd or 0.0
+            cur_eur = cached_c.get("eur") or c.last_price_eur or (cur_usd * fx_rate if cur_usd else 0.0)
+        elif isinstance(cached_c, (float, int)) and cached_c > 0:
+            cur_usd = float(cached_c)
+            cur_eur = c.last_price_eur or (cur_usd * fx_rate)
+        else:
+            cur_usd = c.last_price_usd or 0.0
+            cur_eur = c.last_price_eur or (cur_usd * fx_rate if cur_usd else 0.0)
+
+        crypto_invested += buy_eur * c.amount
+        crypto_value += cur_eur * c.amount
+
+    skins_invested = 0.0
+    skins_value = 0.0
+    for s in skins:
+        exact_name = resolve_exact_market_hash_name(s)
+        market_data = (
+            prices_cache["skins"].get(exact_name)
+            or prices_cache["skins"].get(s.market_hash_name)
+            or {}
+        )
+        raw_csfloat = market_data.get("csfloat")
+        raw_steam = market_data.get("steam")
+        raw_skinport = market_data.get("skinport")
+        raw_external = market_data.get("external_prices")
+
+        precio_csfloat = raw_csfloat if (raw_csfloat is not None and raw_csfloat > 0) else s.last_csfloat_price
+        precio_steam = raw_steam if (raw_steam is not None and raw_steam > 0) else s.last_steam_price
+        precio_skinport = raw_skinport if (raw_skinport is not None and raw_skinport > 0) else s.last_skinport_price
+        external_prices = raw_external if (raw_external is not None and len(raw_external) > 0) else s.external_prices
+
+        best_external = max(external_prices.values()) if external_prices else 0.0
+
+        if precio_csfloat is not None and precio_csfloat > 0:
+            real_price = precio_csfloat
+        elif precio_steam is not None and precio_steam > 0:
+            real_price = precio_steam
+        elif best_external > 0:
+            real_price = best_external
+        elif precio_skinport is not None and precio_skinport > 0:
+            real_price = precio_skinport
+        else:
+            real_price = 0.0
+
+        skins_invested += s.buy_price * s.amount
+        skins_value += real_price * s.amount
+
+    total_invested = crypto_invested + skins_invested
+    total_value = crypto_value + skins_value
+    realized_pnl = session.query(func.sum(RealizedTrade.pnl_eur)).scalar() or 0.0
+
+    return {
+        "crypto_invested": crypto_invested,
+        "crypto_value": crypto_value,
+        "skins_invested": skins_invested,
+        "skins_value": skins_value,
+        "total_invested": total_invested,
+        "total_value": total_value,
+        "realized_pnl": realized_pnl,
+    }
+
+
+def record_daily_snapshot(db=None):
+    """
+    Registra o actualiza el snapshot diario del patrimonio en SQLite (portfolio_snapshots).
+    Protegido con snapshot_lock para evitar escrituras concurrentes.
+    Si total_value_eur <= 0, no guarda ni sobrescribe el snapshot (regla de integridad).
+    """
+    with snapshot_lock:
+        own_session = db is None
+        session = SessionLocal() if own_session else db
+        try:
+            fx_rate = get_usd_to_eur_rate(session)
+            metrics = compute_portfolio_metrics(session, fx_rate)
+
+            total_value_eur = round(metrics["total_value"], 2)
+            if total_value_eur <= 0:
+                return
+
+            total_invested_eur = round(metrics["total_invested"], 2)
+            crypto_value_eur = round(metrics["crypto_value"], 2)
+            skins_value_eur = round(metrics["skins_value"], 2)
+            realized_pnl_eur = round(metrics["realized_pnl"], 2)
+
+            today_str = datetime.utcnow().strftime("%Y-%m-%d")
+            existing = session.query(PortfolioSnapshot).filter(PortfolioSnapshot.date == today_str).first()
+            if existing:
+                existing.total_value_eur = total_value_eur
+                existing.total_invested_eur = total_invested_eur
+                existing.crypto_value_eur = crypto_value_eur
+                existing.skins_value_eur = skins_value_eur
+                existing.realized_pnl_eur = realized_pnl_eur
+                session.add(existing)
+            else:
+                snapshot = PortfolioSnapshot(
+                    date=today_str,
+                    total_value_eur=total_value_eur,
+                    total_invested_eur=total_invested_eur,
+                    crypto_value_eur=crypto_value_eur,
+                    skins_value_eur=skins_value_eur,
+                    realized_pnl_eur=realized_pnl_eur,
+                )
+                session.add(snapshot)
+            session.commit()
+        except Exception as e:
+            session.rollback()
+            print(f"[Snapshot] Error al registrar snapshot diario: {e}")
+        finally:
+            if own_session:
+                session.close()
+
+
 def refresh_market_prices(force: bool = False):
     """
     Función unificada que refresca tanto criptomonedas como skins en paralelo
@@ -385,6 +516,11 @@ def refresh_market_prices(force: bool = False):
         f_skins = executor.submit(refresh_skin_prices, force)
         f_crypto.result()
         f_skins.result()
+
+    try:
+        record_daily_snapshot()
+    except Exception:
+        pass
 
 
 @asynccontextmanager
@@ -599,6 +735,11 @@ def get_inversiones(background_tasks: BackgroundTasks, force: bool = False):
                 "sold_at": t.sold_at.isoformat() if t.sold_at else None
             })
 
+        try:
+            record_daily_snapshot(session)
+        except Exception:
+            pass
+
         return {
             "cryptos": crypto_list,
             "skins": skin_list,
@@ -691,61 +832,15 @@ def get_resumen(background_tasks: BackgroundTasks, force: bool = False):
     session = SessionLocal()
     try:
         fx_rate = get_usd_to_eur_rate(session, force=force)
-        cryptos = session.query(CryptoInvestment).all()
-        skins = session.query(SkinInvestment).all()
+        metrics = compute_portfolio_metrics(session, fx_rate)
 
-        crypto_invested = 0.0
-        crypto_value = 0.0
-        for c in cryptos:
-            buy_eur = c.buy_price * fx_rate
-            cached_c = prices_cache["crypto"].get(c.coin_id) or prices_cache["crypto"].get(c.symbol) or {}
-            if isinstance(cached_c, dict):
-                cur_usd = cached_c.get("usd") or c.last_price_usd or 0.0
-                cur_eur = cached_c.get("eur") or c.last_price_eur or (cur_usd * fx_rate if cur_usd else 0.0)
-            elif isinstance(cached_c, (float, int)) and cached_c > 0:
-                cur_usd = float(cached_c)
-                cur_eur = c.last_price_eur or (cur_usd * fx_rate)
-            else:
-                cur_usd = c.last_price_usd or 0.0
-                cur_eur = c.last_price_eur or (cur_usd * fx_rate if cur_usd else 0.0)
-
-            crypto_invested += buy_eur * c.amount
-            crypto_value += cur_eur * c.amount
-
-        skins_invested = 0.0
-        skins_value = 0.0
-        for s in skins:
-            exact_name = resolve_exact_market_hash_name(s)
-            market_data = (
-                prices_cache["skins"].get(exact_name) or
-                prices_cache["skins"].get(s.market_hash_name) or
-                {}
-            )
-            raw_csfloat = market_data.get("csfloat")
-            raw_steam = market_data.get("steam")
-            raw_skinport = market_data.get("skinport")
-            raw_external = market_data.get("external_prices")
-
-            precio_csfloat = raw_csfloat if (raw_csfloat is not None and raw_csfloat > 0) else s.last_csfloat_price
-            precio_steam = raw_steam if (raw_steam is not None and raw_steam > 0) else s.last_steam_price
-            precio_skinport = raw_skinport if (raw_skinport is not None and raw_skinport > 0) else s.last_skinport_price
-            external_prices = raw_external if (raw_external is not None and len(raw_external) > 0) else s.external_prices
-
-            best_external = max(external_prices.values()) if external_prices else 0.0
-
-            if precio_csfloat is not None and precio_csfloat > 0:
-                real_price = precio_csfloat
-            elif precio_steam is not None and precio_steam > 0:
-                real_price = precio_steam
-            elif best_external > 0:
-                real_price = best_external
-            elif precio_skinport is not None and precio_skinport > 0:
-                real_price = precio_skinport
-            else:
-                real_price = 0.0
-
-            skins_invested += s.buy_price * s.amount
-            skins_value += real_price * s.amount
+        crypto_invested = metrics["crypto_invested"]
+        crypto_value = metrics["crypto_value"]
+        skins_invested = metrics["skins_invested"]
+        skins_value = metrics["skins_value"]
+        total_portfolio_invested = metrics["total_invested"]
+        total_portfolio_value = metrics["total_value"]
+        total_realized_pnl = metrics["realized_pnl"]
 
         crypto_profit = crypto_value - crypto_invested
         crypto_profit_pct = (crypto_profit / crypto_invested * 100.0) if crypto_invested > 0 else 0.0
@@ -753,15 +848,16 @@ def get_resumen(background_tasks: BackgroundTasks, force: bool = False):
         skins_profit = skins_value - skins_invested
         skins_profit_pct = (skins_profit / skins_invested * 100.0) if skins_invested > 0 else 0.0
 
-        total_portfolio_invested = crypto_invested + skins_invested
-        total_portfolio_value = crypto_value + skins_value
         total_profit = total_portfolio_value - total_portfolio_invested
         total_profit_pct = (total_profit / total_portfolio_invested * 100.0) if total_portfolio_invested > 0 else 0.0
 
         pct_crypto_balance = (crypto_value / total_portfolio_value * 100.0) if total_portfolio_value > 0 else 0.0
         pct_skins_balance = (skins_value / total_portfolio_value * 100.0) if total_portfolio_value > 0 else 0.0
 
-        total_realized_pnl = session.query(func.sum(RealizedTrade.pnl_eur)).scalar() or 0.0
+        try:
+            record_daily_snapshot(session)
+        except Exception:
+            pass
 
         return {
             "total_value_eur": round(total_portfolio_value, 2),
@@ -1100,6 +1196,34 @@ def delete_realized_trade(trade_id: int):
         session.delete(trade)
         session.commit()
         return {"status": "deleted", "id": trade_id}
+    finally:
+        session.close()
+
+
+@app.get("/api/snapshots")
+def get_snapshots(limit: int = 365):
+    session = SessionLocal()
+    try:
+        safe_limit = max(1, min(limit, 3650))
+        rows = (
+            session.query(PortfolioSnapshot)
+            .order_by(PortfolioSnapshot.date.desc())
+            .limit(safe_limit)
+            .all()
+        )
+        rows.reverse()  # Orden cronológico ascendente (date ASC)
+        return [
+            {
+                "id": row.id,
+                "date": row.date,
+                "total_value_eur": round(row.total_value_eur, 2),
+                "total_invested_eur": round(row.total_invested_eur, 2),
+                "crypto_value_eur": round(row.crypto_value_eur, 2),
+                "skins_value_eur": round(row.skins_value_eur, 2),
+                "realized_pnl_eur": round(row.realized_pnl_eur, 2),
+            }
+            for row in rows
+        ]
     finally:
         session.close()
 

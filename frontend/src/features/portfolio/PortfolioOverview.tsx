@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   TrendingUp,
   TrendingDown,
@@ -19,7 +19,10 @@ import type {
   PortfolioSummary,
   RealizedTrade,
   ValuationMode,
+  PortfolioSnapshot,
 } from '../../types/investments';
+import { getSnapshots } from '../../services/api';
+import { PortfolioCharts } from './PortfolioCharts';
 import {
   formatMaskedCurrency,
   formatMaskedPercentage,
@@ -49,6 +52,32 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   onDeleteTrade,
 }) => {
   const [isTradesExpanded, setIsTradesExpanded] = useState(true);
+  const [snapshots, setSnapshots] = useState<PortfolioSnapshot[]>([]);
+  const [isSnapshotsLoading, setIsSnapshotsLoading] = useState<boolean>(false);
+
+  useEffect(() => {
+    let ignore = false;
+    async function loadSnapshots() {
+      setIsSnapshotsLoading(true);
+      try {
+        const res = await getSnapshots(365);
+        if (!ignore) {
+          setSnapshots(res);
+        }
+      } catch (err) {
+        console.error('Error al cargar snapshots históricos:', err);
+      } finally {
+        if (!ignore) {
+          setIsSnapshotsLoading(false);
+        }
+      }
+    }
+    loadSnapshots();
+    return () => {
+      ignore = true;
+    };
+  }, [cryptos, skins, summary.total_value_eur]);
+
   const isPositivePnL = summary.total_pnl_eur >= 0;
   const cryptoPositive = summary.crypto.pnl_eur >= 0;
   const skinsPositive = summary.skins.pnl_eur >= 0;
@@ -231,6 +260,16 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
         </div>
 
       </div>
+
+      {/* Gráficos de Evolución Temporal y Distribución por Activo (Recharts) */}
+      <PortfolioCharts
+        snapshots={snapshots}
+        isSnapshotsLoading={isSnapshotsLoading}
+        cryptos={cryptos}
+        skins={skins}
+        isAnonymized={isAnonymized}
+        valuationMode={valuationMode}
+      />
 
       {/* Desglose por Clase de Activo (Criptomonedas vs CS Skins) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
