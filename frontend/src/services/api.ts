@@ -9,7 +9,8 @@ import type {
   PortfolioSnapshot,
 } from '../types/investments';
 
-export const API_BASE_URL = 'http://127.0.0.1:8000';
+export const API_BASE_URL =
+  import.meta.env.VITE_API_URL || `http://${window.location.hostname}:8000`;
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -107,6 +108,42 @@ export async function getSnapshots(limit: number = 365): Promise<PortfolioSnapsh
     params: { limit },
   });
   return response.data;
+}
+
+/**
+ * Descarga un archivo de exportación (JSON o CSV) desde el backend vía Axios y dispara la descarga en el navegador.
+ */
+export async function downloadExportFile(
+  endpoint: string,
+  fallbackFilename: string
+): Promise<void> {
+  const response = await apiClient.get<Blob>(endpoint, {
+    responseType: 'blob',
+    timeout: 30000,
+  });
+
+  let filename = fallbackFilename;
+  const disposition = response.headers?.['content-disposition'] as string | undefined;
+  if (disposition) {
+    const match = disposition.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
+    if (match?.[1]) {
+      filename = decodeURIComponent(match[1].trim());
+    }
+  }
+
+  const rawContentType = response.headers?.['content-type'];
+  const contentType =
+    typeof rawContentType === 'string' ? rawContentType : 'application/octet-stream';
+
+  const blob = new Blob([response.data], { type: contentType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }
 
 /**

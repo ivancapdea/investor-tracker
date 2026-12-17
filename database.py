@@ -105,6 +105,8 @@ class PortfolioSnapshot(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     date = Column(String, unique=True, index=True, nullable=False)  # formato ISO 'YYYY-MM-DD'
     total_value_eur = Column(Float, nullable=False)                 # valoración bruta total en EUR
+    min_value_eur = Column(Float, nullable=True)                    # mínimo intradía en EUR
+    max_value_eur = Column(Float, nullable=True)                    # máximo intradía en EUR
     total_invested_eur = Column(Float, nullable=False)              # capital invertido total en EUR
     crypto_value_eur = Column(Float, nullable=False)                # valoración bruta de criptos en EUR
     skins_value_eur = Column(Float, nullable=False)                 # valoración bruta de CS2 skins en EUR
@@ -145,6 +147,18 @@ def init_db():
                 if col_name not in existing_crypto_cols:
                     conn.execute(text(f"ALTER TABLE crypto_investments ADD COLUMN {col_name} {col_type};"))
                     print(f"[DB] Columna '{col_name}' añadida a 'crypto_investments'.")
+
+            # 3. Columnas de rango intradía para portfolio_snapshots
+            cursor_snaps = conn.execute(text("PRAGMA table_info(portfolio_snapshots);")).fetchall()
+            existing_snap_cols = [row[1] for row in cursor_snaps]
+            new_snap_columns = [
+                ("min_value_eur", "FLOAT"),
+                ("max_value_eur", "FLOAT"),
+            ]
+            for col_name, col_type in new_snap_columns:
+                if col_name not in existing_snap_cols:
+                    conn.execute(text(f"ALTER TABLE portfolio_snapshots ADD COLUMN {col_name} {col_type};"))
+                    print(f"[DB] Columna '{col_name}' añadida a 'portfolio_snapshots'.")
 
             conn.commit()
     except Exception as e:

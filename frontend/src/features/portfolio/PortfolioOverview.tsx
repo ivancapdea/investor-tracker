@@ -27,6 +27,7 @@ import {
   formatMaskedCurrency,
   formatMaskedPercentage,
   getSkinValuationPrice,
+  getSkinSteamValuationPrice,
   getCryptoValuationPriceEur,
 } from '../../utils/formatters';
 
@@ -83,6 +84,10 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   const skinsPositive = summary.skins.pnl_eur >= 0;
   const realizedPnL = summary.total_realized_pnl_eur ?? 0;
   const isPositiveRealized = realizedPnL >= 0;
+  const skinsSteamTotalValue = skins.reduce(
+    (acc, s) => acc + getSkinSteamValuationPrice(s, valuationMode) * s.amount,
+    0
+  );
 
   // Encontrar el mejor y peor activo por rentabilidad según el modo de valoración activo
   const allAssets = [
@@ -361,9 +366,12 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
 
           <div className="grid grid-cols-2 gap-4 pt-3 border-t border-zinc-800/80">
             <div>
-              <span className="text-xs text-zinc-400 block">Valor Actual (Skinport)</span>
-              <span className={`text-lg font-bold text-zinc-100 ${maskClass}`}>
+              <span className="text-xs text-zinc-400 block">Valor Actual (CSFloat)</span>
+              <span className={`text-lg font-bold text-zinc-100 block ${maskClass}`}>
                 {formatMaskedCurrency(summary.skins.total_value_eur, isAnonymized)}
+              </span>
+              <span className={`text-xs text-zinc-400 block mt-0.5 ${maskClass}`}>
+                Steam: {formatMaskedCurrency(skinsSteamTotalValue, isAnonymized)}
               </span>
             </div>
             <div>

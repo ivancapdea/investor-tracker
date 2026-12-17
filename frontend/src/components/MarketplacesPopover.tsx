@@ -24,27 +24,27 @@ export const MarketplacesPopover: React.FC<MarketplacesPopoverProps> = ({
 
   const count = sortedMarkets.length;
 
-  // Si no hay mercados externos registrados, mostrar guión atenuado
-  if (count === 0) {
-    return <span className="text-zinc-600 font-mono text-xs select-none">—</span>;
-  }
-
   // Detectar si algún mercado externo supera en al menos un +15% el precio de CSFloat
   const hasArbitrageOpportunity = useMemo(() => {
     if (!csfloatPrice || csfloatPrice <= 0) return false;
     return sortedMarkets.some(([, price]) => price >= csfloatPrice * 1.15);
   }, [sortedMarkets, csfloatPrice]);
 
+  // Si no hay mercados externos registrados, no renderizar nada para no añadir ruido visual
+  if (count === 0) {
+    return null;
+  }
+
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
         <button
           type="button"
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-medium whitespace-nowrap transition-all bg-zinc-800/90 hover:bg-zinc-700/90 text-zinc-300 border border-zinc-700/60 hover:border-zinc-500 shadow-sm cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500/40"
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-mono font-semibold whitespace-nowrap transition-all bg-zinc-800/90 hover:bg-zinc-700/90 text-zinc-300 border border-zinc-700/60 hover:border-zinc-500 shadow-sm cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500/40"
           title={
             hasArbitrageOpportunity
-              ? 'Oportunidad: mercado externo con precio ≥ +15% vs CSFloat'
-              : 'Ver comparativa de marketplaces externos'
+              ? `${count} mercados externos disponibles (oportunidad ≥ +15% vs CSFloat)`
+              : `Ver ${count} ${count === 1 ? 'marketplace externo' : 'marketplaces externos'}`
           }
         >
           {hasArbitrageOpportunity && (
@@ -53,9 +53,7 @@ export const MarketplacesPopover: React.FC<MarketplacesPopoverProps> = ({
               aria-label="Oportunidad +15%"
             />
           )}
-          <span className="whitespace-nowrap">
-            +{count} {count === 1 ? 'mercado' : 'mercados'}
-          </span>
+          <span className="whitespace-nowrap">{count}</span>
           <ChevronDown className="w-3 h-3 text-zinc-400 shrink-0" />
         </button>
       </Popover.Trigger>

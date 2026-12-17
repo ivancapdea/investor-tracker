@@ -1,0 +1,228 @@
+import io
+import csv
+import json
+from datetime import datetime, timezone
+from typing import Literal
+
+from fastapi import APIRouter, Response
+
+from database import (
+    SessionLocal,
+    CryptoInvestment,
+    SkinInvestment,
+    RealizedTrade,
+    PortfolioSnapshot,
+)
+from api_manager import get_usd_to_eur_rate
+from services.portfolio_service import _build_active_positions
+
+router = APIRouter(prefix="/api/export", tags=["Exports"])
+
+
+@router.get("/json")
+def export_backup_json():
+    session = SessionLocal()
+    try:
+        fx_rate = get_usd_to_eur_rate(session)
+        cryptos = session.query(CryptoInvestment).all()
+        skins = session.query(SkinInvestment).all()
+        trades = (
+            session.query(RealizedTrade)
+            .order_by(RealizedTrade.sold_at.desc(), RealizedTrade.id.desc())
+            .all()
+        )
+        snapshots = session.query(PortfolioSnapshot).order_by(PortfolioSnapshot.date.asc()).all()
+
+        today_str = datetime.utcnow().strftime("%Y-%m-%d")
+        payload = {
+            "exported_at": datetime.utcnow().replace(tzinfo=timezone.utc).isoformat(),
+            "usd_eur_rate": round(fx_rate, 6),
+            "crypto_investments": [
+                {
+                    "id": c.id,
+                    "coin_id": c.coin_id,
+                    "symbol": c.symbol,
+                    "coingecko_id": c.coingecko_id,
+                    "amount": c.amount,
+                    "buy_price": c.buy_price,
+                    "last_price_usd": c.last_price_usd,
+                    "last_price_eur": c.last_price_eur,
+                    "prices_updated_at": c.prices_updated_at.isoformat() if c.prices_updated_at else None,
+                }
+                for c in cryptos
+            ],
+            "skin_investments": [
+                {
+                    "id": s.id,
+                    "market_hash_name": s.market_hash_name,
+                    "wear": s.wear,
+                    "float_value": s.float_value,
+                    "amount": s.amount,
+                    "buy_price": s.buy_price,
+                    "last_csfloat_price": s.last_csfloat_price,
+                    "last_steam_price": s.last_steam_price,
+                    "last_skinport_price": s.last_skinport_price,
+                    "external_prices": s.external_prices,
+                    "prices_updated_at": s.prices_updated_at.isoformat() if s.prices_updated_at else None,
+                }
+                for s in skins
+            ],
+            "realized_trades": [
+                {
+                    "id": t.id,
+                    "asset_type": t.asset_type,
+                    "asset_name": t.asset_name,
+                    "detail": t.detail,
+                    "amount_sold": t.amount_sold,
+                    "buy_price_eur": t.buy_price_eur,
+                    "sell_price_eur": t.sell_price_eur,
+                    "pnl_eur": t.pnl_eur,
+                    "pnl_percentage": t.pnl_percentage,
+                    "sold_at": t.sold_at.isoformat() if t.sold_at else None,
+                }
+                for t in trades
+            ],
+            "portfolio_snapshots": [
+                {
+                    "id": snap.id,
+                    "date": snap.date,
+                    "total_value_eur": snap.total_value_eur,
+                    "min_value_eur": snap.min_value_eur,
+                    "max_value_eur": snap.max_value_eur,
+                    "total_invested_eur": snap.total_invested_eur,
+                    "crypto_value_eur": snap.crypto_value_eur,
+                    "skins_value_eur": snap.skins_value_eur,
+                    "realized_pnl_eur": snap.realized_pnl_eur,
+                    "created_at": snap.created_at.isoformat() if snap.created_at else None,
+                }
+                for snap in snapshots
+            ],
+        }
+
+        filename = f"investment_tracker_backup_{today_str}.json"
+        content = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
+        return Response(
+            content=content,
+            media_type="application/json; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Access-Control-Expose-Headers": "Content-Disposition",
+            },
+        )
+    finally:
+        session.close()
+
+
+@router.get("/csv")
+def export_csv(scope: Literal["active", "trades"] = "active"):
+    session = SessionLocal()
+    try:
+        today_str = datetime.utcnow().strftime("%Y-%m-%d")
+        output = io.StringIO()
+        writer = csv.writer(output)
+
+        if scope == "active":
+            fx_rate = get_usd_to_eur_rate(session)
+            crypto_list, skin_list = _build_active_positions(session, fx_rate)
+
+            writer.writerow([
+                "Tipo",
+                "Activo",
+                "Detalle",
+                "Cantidad",
+                "Precio_Compra_Original",
+                "Moneda_Compra",
+                "Coste_Total_EUR",
+                "Precio_Actual_EUR",
+                "Valor_Actual_EUR",
+                "PnL_EUR",
+                "PnL_Porcentaje",
+            ])
+
+            for c in crypto_list:
+                writer.writerow([
+                    "crypto",
+                    c["symbol"],
+                    c["coin_id"],
+                    c["amount"],
+                    c["buy_price"],
+                    "USD",
+                    c["total_invested_eur"],
+                    c["current_price_eur"],
+                    c["total_value_eur"],
+                    c["pnl_eur"],
+                    c["pnl_percentage"],
+                ])
+
+            for s in skin_list:
+                detail_parts = []
+                if s["wear"]:
+                    detail_parts.append(s["wear"])
+                if s["float_value"] is not None:
+                    detail_parts.append(f"Float {s['float_value']:.4f}")
+                detail_str = " | ".join(detail_parts) if detail_parts else ""
+
+                writer.writerow([
+                    "skin",
+                    s["market_hash_name"],
+                    detail_str,
+                    s["amount"],
+                    s["buy_price_eur"],
+                    "EUR",
+                    s["total_invested_eur"],
+                    s["price_real_eur"],
+                    s["total_value_eur"],
+                    s["pnl_eur"],
+                    s["pnl_percentage"],
+                ])
+
+            filename = f"cartera_activa_{today_str}.csv"
+        else:
+            trades = (
+                session.query(RealizedTrade)
+                .order_by(RealizedTrade.sold_at.desc(), RealizedTrade.id.desc())
+                .all()
+            )
+            writer.writerow([
+                "ID",
+                "Fecha",
+                "Tipo",
+                "Activo",
+                "Detalle",
+                "Cantidad_Vendida",
+                "Precio_Compra_EUR",
+                "Precio_Venta_EUR",
+                "Total_Percibido_EUR",
+                "PnL_EUR",
+                "PnL_Porcentaje",
+            ])
+
+            for t in trades:
+                total_received = round(t.sell_price_eur * t.amount_sold, 2)
+                writer.writerow([
+                    t.id,
+                    t.sold_at.isoformat() if t.sold_at else "",
+                    t.asset_type,
+                    t.asset_name,
+                    t.detail or "",
+                    t.amount_sold,
+                    round(t.buy_price_eur, 4),
+                    round(t.sell_price_eur, 4),
+                    total_received,
+                    round(t.pnl_eur, 2),
+                    round(t.pnl_percentage, 2),
+                ])
+
+            filename = f"operaciones_cerradas_{today_str}.csv"
+
+        csv_bytes = output.getvalue().encode("utf-8-sig")
+        return Response(
+            content=csv_bytes,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Access-Control-Expose-Headers": "Content-Disposition",
+            },
+        )
+    finally:
+        session.close()

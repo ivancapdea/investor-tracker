@@ -87,6 +87,29 @@ export function formatAmount(
 }
 
 /**
+ * Construye el nombre completo de una skin concatenando el desgaste si no está incluido ya.
+ */
+export function getFullSkinName(
+  item: Pick<SkinInvestment, 'market_hash_name' | 'wear'>
+): string {
+  const name = item.market_hash_name.trim();
+  const wear = item.wear?.trim();
+  if (wear) {
+    const wears = [
+      '(Factory New)',
+      '(Minimal Wear)',
+      '(Field-Tested)',
+      '(Well-Worn)',
+      '(Battle-Scarred)',
+    ];
+    if (!wears.some((w) => name.includes(w))) {
+      return `${name} (${wear})`;
+    }
+  }
+  return name;
+}
+
+/**
  * Obtiene el precio real de mercado con prioridad: CSFloat > Steam > Mejor Mercado Externo > Skinport.
  */
 export function getEffectiveSkinPrice(item: SkinInvestment): number {
@@ -170,6 +193,27 @@ export function getSkinNetPrice(item: SkinInvestment): number {
  */
 export function getSkinValuationPrice(item: SkinInvestment, mode: 'gross' | 'net'): number {
   return mode === 'net' ? getSkinNetPrice(item) : getEffectiveSkinPrice(item);
+}
+
+/**
+ * Retorna el precio unitario equivalente en Steam Market (con fallback al precio efectivo si no tiene Steam),
+ * respetando el modo de valoración Bruto o Neto (precio / 1.15 en Steam Neto).
+ */
+export function getSkinSteamValuationPrice(
+  item: SkinInvestment,
+  mode: 'gross' | 'net'
+): number {
+  const pSteam =
+    item.precio_steam !== undefined && item.precio_steam !== null && item.precio_steam > 0
+      ? item.precio_steam
+      : item.price_steam_eur > 0
+      ? item.price_steam_eur
+      : 0;
+
+  if (pSteam > 0) {
+    return mode === 'net' ? pSteam / 1.15 : pSteam;
+  }
+  return getSkinValuationPrice(item, mode);
 }
 
 /**

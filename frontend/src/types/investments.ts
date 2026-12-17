@@ -135,6 +135,8 @@ export interface PortfolioSnapshot {
   id?: number;
   date: string;
   total_value_eur: number;
+  min_value_eur?: number | null;
+  max_value_eur?: number | null;
   total_invested_eur: number;
   crypto_value_eur: number;
   skins_value_eur: number;

@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import * as Popover from '@radix-ui/react-popover';
 import {
   RefreshCw,
   TrendingUp,
@@ -8,8 +9,14 @@ import {
   EyeOff,
   Plus,
   Scale,
+  Download,
+  FileJson,
+  FileSpreadsheet,
+  History,
+  ChevronDown,
 } from 'lucide-react';
 import type { ServerStatus, ValuationMode } from '../types/investments';
+import { downloadExportFile } from '../services/api';
 
 interface HeaderProps {
   serverStatus: ServerStatus;
@@ -34,6 +41,23 @@ export const Header: React.FC<HeaderProps> = ({
   valuationMode,
   onToggleValuationMode,
 }) => {
+  const [isExportOpen, setIsExportOpen] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+
+  const handleExport = async (endpoint: string, fallbackPrefix: string, ext: string) => {
+    const today = new Date().toISOString().slice(0, 10);
+    setIsExporting(true);
+    try {
+      await downloadExportFile(endpoint, `${fallbackPrefix}_${today}.${ext}`);
+      setIsExportOpen(false);
+    } catch (err) {
+      console.error('Error al exportar datos:', err);
+      alert('No se pudo descargar el archivo de exportación. Verifica que el backend esté activo.');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   return (
     <header className="sticky top-0 z-30 border-b border-zinc-800 bg-zinc-900/90 backdrop-blur-md">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -123,6 +147,81 @@ export const Header: React.FC<HeaderProps> = ({
                 </>
               )}
             </button>
+
+            {/* Menú flotante de Exportación / Backups */}
+            <Popover.Root open={isExportOpen} onOpenChange={setIsExportOpen}>
+              <Popover.Trigger asChild>
+                <button
+                  type="button"
+                  disabled={isExporting}
+                  aria-label="Exportar datos y backups"
+                  title="Exportar backup JSON o CSV para Excel"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg text-xs sm:text-sm font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700/80 hover:border-zinc-600 transition-all cursor-pointer disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-400" />
+                  <span className="hidden lg:inline">Exportar</span>
+                  <ChevronDown className="w-3 h-3 text-zinc-400 hidden sm:inline" />
+                </button>
+              </Popover.Trigger>
+
+              <Popover.Portal>
+                <Popover.Content
+                  sideOffset={8}
+                  align="end"
+                  collisionPadding={12}
+                  className="w-64 rounded-xl bg-zinc-900 border border-zinc-800 shadow-2xl p-1.5 z-50 text-xs text-zinc-200 animate-in fade-in-0 zoom-in-95"
+                >
+                  <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 border-b border-zinc-800/80 mb-1">
+                    Exportar Cartera y Backups
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isExporting}
+                    onClick={() => handleExport('/api/export/json', 'investment_tracker_backup', 'json')}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left hover:bg-zinc-800/80 text-zinc-200 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <FileJson className="w-4 h-4 text-amber-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-medium text-zinc-100">Backup Completo (.JSON)</div>
+                      <div className="text-[10px] text-zinc-500 truncate">
+                        Posiciones, ventas e histórico
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isExporting}
+                    onClick={() => handleExport('/api/export/csv?scope=active', 'cartera_activa', 'csv')}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left hover:bg-zinc-800/80 text-zinc-200 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-medium text-zinc-100">Cartera Activa (.CSV)</div>
+                      <div className="text-[10px] text-zinc-500 truncate">
+                        Cripto y CS Skins (UTF-8 Excel)
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isExporting}
+                    onClick={() => handleExport('/api/export/csv?scope=trades', 'operaciones_cerradas', 'csv')}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left hover:bg-zinc-800/80 text-zinc-200 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <History className="w-4 h-4 text-purple-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-medium text-zinc-100">Historial de Ventas (.CSV)</div>
+                      <div className="text-[10px] text-zinc-500 truncate">
+                        Operaciones y PnL realizado
+                      </div>
+                    </div>
+                  </button>
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
 
             {/* Botón Destacado: "+ Nueva Inversión" */}
             <button

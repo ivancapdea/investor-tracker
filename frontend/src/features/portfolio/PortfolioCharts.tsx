@@ -43,6 +43,8 @@ interface EvolutionPoint {
   shortDate: string;
   fullDate: string;
   value: number;
+  minValueEur: number | null;
+  maxValueEur: number | null;
   invested: number;
   pnlEur: number;
   pnlPct: number;
@@ -140,6 +142,16 @@ const EvolutionTooltip: React.FC<
             </span>
           </div>
 
+          {(point.minValueEur !== null || point.maxValueEur !== null) && (
+            <div className="flex items-center justify-between gap-4 text-[11px]">
+              <span className="text-zinc-500">Mín / Máx día</span>
+              <span className="font-mono text-zinc-300">
+                {formatMaskedCurrency(point.minValueEur ?? point.value, isAnonymized)} /{' '}
+                {formatMaskedCurrency(point.maxValueEur ?? point.value, isAnonymized)}
+              </span>
+            </div>
+          )}
+
           <div className="flex items-center justify-between gap-4 pt-1 border-t border-zinc-800">
             <span className="text-zinc-400">PnL Latente</span>
             <span
@@ -232,6 +244,8 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
         shortDate: formatIsoDate(s.date, 'short'),
         fullDate: formatIsoDate(s.date, 'full'),
         value,
+        minValueEur: s.min_value_eur ?? null,
+        maxValueEur: s.max_value_eur ?? null,
         invested,
         pnlEur,
         pnlPct,
