@@ -44,7 +44,7 @@ export const InvestmentActionMenu: React.FC<InvestmentActionMenuProps> = ({
         <button
           type="button"
           aria-label={`Opciones de ${itemName}`}
-          className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+          className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
         >
           <MoreVertical className="w-4 h-4" />
         </button>
@@ -65,7 +65,7 @@ export const InvestmentActionMenu: React.FC<InvestmentActionMenuProps> = ({
               className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-emerald-400 hover:text-emerald-300 hover:bg-emerald-950/40 transition-colors"
             >
               <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
-              <span>Registrar Venta</span>
+              <span>Registrar venta</span>
             </button>
 
             <button
@@ -73,8 +73,8 @@ export const InvestmentActionMenu: React.FC<InvestmentActionMenuProps> = ({
               onClick={handleEditClick}
               className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800/70 transition-colors"
             >
-              <Edit3 className="w-3.5 h-3.5 shrink-0 text-blue-400" />
-              <span>Editar Posición</span>
+              <Edit3 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+              <span>Editar posición</span>
             </button>
 
             <div className="h-px bg-zinc-800 my-1" />

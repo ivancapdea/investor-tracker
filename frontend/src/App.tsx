@@ -1,19 +1,27 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import axios from 'axios';
 import { Header } from './components/Header';
 import { TabSelector } from './components/TabSelector';
 import { LoadingState } from './components/LoadingState';
 import { ErrorState } from './components/ErrorState';
+import { AccessTokenForm } from './components/AccessTokenForm';
 import { AddInvestmentModal } from './components/AddInvestmentModal';
 import { EditInvestmentModal, type EditableItem } from './components/EditInvestmentModal';
 import { SellInvestmentModal, type SellableItem } from './components/SellInvestmentModal';
 import { PortfolioOverview } from './features/portfolio/PortfolioOverview';
 import { CryptoList } from './features/assets/CryptoList';
 import { SkinsList } from './features/assets/SkinsList';
-import { getInversiones, deleteInversion, deleteRealizedTrade } from './services/api';
+import {
+  getInversiones,
+  deleteInversion,
+  deleteRealizedTrade,
+  getErrorMessage,
+  isTokenRequired,
+  saveAccessToken,
+} from './services/api';
 import {
   getEffectiveSkinPrice,
-  getCryptoValuationPriceEur,
+  getCryptoValuationPrice,
+  getDayChange,
   getSkinValuationPrice,
 } from './utils/formatters';
 import type {
@@ -26,12 +34,15 @@ import type {
   ValuationMode,
 } from './types/investments';
 
+// Frecuencia de consulta mientras el servidor actualiza cotizaciones en segundo plano
+const REFRESH_POLL_MS = 3000;
+
 function App() {
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const [serverStatus, setServerStatus] = useState<ServerStatus>('checking');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [needsToken, setNeedsToken] = useState<boolean>(false);
   const [data, setData] = useState<InversionesResponse | null>(null);
 
   // Estado del Modal de Nueva Inversión
@@ -82,86 +93,64 @@ function App() {
     }
   }, []);
 
-  // Carga inicial al montar el componente con soporte para cleanup y prevención de race conditions
-  useEffect(() => {
-    let ignore = false;
-
-    async function loadInitial() {
-      try {
-        const response = await getInversiones();
-        if (!ignore) {
-          setData(response);
-          setServerStatus('online');
-          setErrorMessage(null);
-          setLastUpdated(new Date());
-        }
-      } catch (err: unknown) {
-        if (!ignore) {
-          setServerStatus('offline');
-          if (axios.isAxiosError(err)) {
-            if (err.code === 'ERR_NETWORK' || !err.response) {
-              setErrorMessage(
-                'No se pudo establecer conexión con el servidor FastAPI (http://127.0.0.1:8000). Comprueba que el backend esté activo.'
-              );
-            } else {
-              setErrorMessage(
-                `Error ${err.response.status}: ${err.response.data?.detail || err.message}`
-              );
-            }
-          } else if (err instanceof Error) {
-            setErrorMessage(err.message);
-          } else {
-            setErrorMessage('Ocurrió un error inesperado al consultar los datos.');
-          }
-        }
-      } finally {
-        if (!ignore) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    loadInitial();
-
-    return () => {
-      ignore = true;
-    };
-  }, []);
-
-  // Función de refresco (fuerza actualización en APIs externas al pulsar el botón Refrescar)
-  const handleRefresh = useCallback(async (force: boolean = true) => {
-    setIsLoading(true);
+  const loadData = useCallback(async (force: boolean = false) => {
     try {
       const response = await getInversiones(force);
       setData(response);
       setServerStatus('online');
       setErrorMessage(null);
-      setLastUpdated(new Date());
+      setNeedsToken(false);
     } catch (err: unknown) {
       setServerStatus('offline');
-      if (axios.isAxiosError(err)) {
-        if (err.code === 'ERR_NETWORK' || !err.response) {
-          setErrorMessage(
-            'No se pudo establecer conexión con el servidor FastAPI (http://127.0.0.1:8000). Comprueba que el backend esté activo.'
-          );
-        } else {
-          setErrorMessage(
-            `Error ${err.response.status}: ${err.response.data?.detail || err.message}`
-          );
-        }
-      } else if (err instanceof Error) {
-        setErrorMessage(err.message);
-      } else {
-        setErrorMessage('Ocurrió un error inesperado al consultar los datos.');
-      }
+      setNeedsToken(isTokenRequired(err));
+      setErrorMessage(getErrorMessage(err, 'no se pudieron consultar los datos.'));
     } finally {
       setIsLoading(false);
     }
   }, []);
 
+  // Carga inicial
+  useEffect(() => {
+    const timer = setTimeout(() => loadData());
+    return () => clearTimeout(timer);
+  }, [loadData]);
+
+  // Mientras el servidor refresca cotizaciones, volver a consultar hasta que termine
+  useEffect(() => {
+    if (!data?.refreshing) return;
+    const timer = setInterval(() => loadData(), REFRESH_POLL_MS);
+    return () => clearInterval(timer);
+  }, [data?.refreshing, loadData]);
+
+  // Recarga los datos; con force inicia además un refresco de cotizaciones en el servidor
+  const handleRefresh = useCallback(
+    (force: boolean = false) => {
+      setIsLoading(true);
+      return loadData(force);
+    },
+    [loadData]
+  );
+
+  const handleSubmitToken = useCallback(
+    (token: string) => {
+      saveAccessToken(token);
+      handleRefresh();
+    },
+    [handleRefresh]
+  );
+
   const handleManualRefresh = useCallback(() => {
     handleRefresh(true);
   }, [handleRefresh]);
+
+  // Antigüedad real de los precios: la cotización menos reciente de la cartera
+  const pricesAsOf = useMemo(() => {
+    const times = [...(data?.cryptos || []), ...(data?.skins || [])]
+      .map((item) => item.prices_updated_at)
+      .filter((value): value is string => value !== null)
+      .map((value) => new Date(value).getTime());
+    return times.length > 0 ? new Date(Math.min(...times)) : null;
+  }, [data]);
 
   // Cálculo memoizado del resumen financiero del portafolio (responde a valuationMode)
   const summary: PortfolioSummary = useMemo(() => {
@@ -170,7 +159,7 @@ function App() {
 
     const cryptoInvested = cryptos.reduce((acc, c) => acc + c.total_invested_eur, 0);
     const cryptoValue = cryptos.reduce(
-      (acc, c) => acc + getCryptoValuationPriceEur(c.current_price_eur, valuationMode) * c.amount,
+      (acc, c) => acc + getCryptoValuationPrice(c.current_price_eur, valuationMode) * c.amount,
       0
     );
     const cryptoPnL = cryptoValue - cryptoInvested;
@@ -203,6 +192,7 @@ function App() {
       total_pnl_eur: totalPnL,
       total_pnl_percentage: totalPnLPct,
       total_realized_pnl_eur: totalRealizedPnL,
+      day_change: getDayChange(cryptos, skins, data?.previous_day, valuationMode),
       usd_eur_rate: data?.usd_eur_rate,
       crypto: {
         total_value_eur: cryptoValue,
@@ -233,6 +223,9 @@ function App() {
       amount: c.amount,
       buy_price: c.buy_price,
       buy_price_eur: c.buy_price_eur,
+      buy_fx_estimated: c.buy_fx_estimated,
+      buy_date: c.buy_date,
+      fee_eur: c.fee_eur,
     });
   }, []);
 
@@ -246,11 +239,8 @@ function App() {
       buy_price: c.buy_price,
       buy_price_eur: c.buy_price_eur,
       current_price: c.current_price_usd,
-      current_price_eur: c.current_price_eur,
-      fx_rate:
-        c.current_price_eur && c.current_price_usd
-          ? c.current_price_eur / c.current_price_usd
-          : 0.925,
+      buy_date: c.buy_date,
+      fee_eur: c.fee_eur,
     });
   }, []);
 
@@ -258,7 +248,7 @@ function App() {
     async (c: CryptoInvestment) => {
       try {
         await deleteInversion('crypto', c.id);
-        handleRefresh(false);
+        handleRefresh();
       } catch (err) {
         console.error('Error al eliminar inversión crypto:', err);
         alert('No se pudo eliminar la inversión de criptomoneda.');
@@ -278,6 +268,8 @@ function App() {
       amount: s.amount,
       buy_price: s.buy_price_eur,
       buy_price_eur: s.buy_price_eur,
+      buy_date: s.buy_date,
+      fee_eur: s.fee_eur,
     });
   }, []);
 
@@ -292,7 +284,8 @@ function App() {
       buy_price: s.buy_price_eur,
       buy_price_eur: s.buy_price_eur,
       current_price: effectivePrice,
-      current_price_eur: effectivePrice,
+      buy_date: s.buy_date,
+      fee_eur: s.fee_eur,
     });
   }, []);
 
@@ -300,7 +293,7 @@ function App() {
     async (s: SkinInvestment) => {
       try {
         await deleteInversion('skin', s.id);
-        handleRefresh(false);
+        handleRefresh();
       } catch (err) {
         console.error('Error al eliminar inversión skin:', err);
         alert('No se pudo eliminar la inversión de CS Skin.');
@@ -313,7 +306,7 @@ function App() {
     async (tradeId: number) => {
       try {
         await deleteRealizedTrade(tradeId);
-        handleRefresh(false);
+        handleRefresh();
       } catch (err) {
         console.error('Error al eliminar operación cerrada:', err);
         alert('No se pudo eliminar el registro de venta.');
@@ -327,9 +320,10 @@ function App() {
       {/* Header Superior con control de privacidad y botón de alta */}
       <Header
         serverStatus={serverStatus}
-        isLoading={isLoading}
+        isLoading={isLoading || !!data?.refreshing}
         onRefresh={handleManualRefresh}
-        lastUpdated={lastUpdated}
+        onRestored={() => handleRefresh()}
+        pricesAsOf={pricesAsOf}
         isAnonymized={isAnonymized}
         onToggleAnonymized={handleToggleAnonymized}
         onOpenAddModal={() => setIsAddModalOpen(true)}
@@ -338,7 +332,7 @@ function App() {
       />
 
       {/* Contenido Principal */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 sm:space-y-8">
+      <main className="flex-1 max-w-page w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 sm:space-y-8">
         
         {/* Barra superior de pestañas (visible si no hay error bloqueante o si ya hay datos previos) */}
         {(!errorMessage || data) && (
@@ -371,13 +365,16 @@ function App() {
         {isLoading && !data && <LoadingState />}
 
         {/* Estado de Error si no hay datos */}
-        {errorMessage && !data && !isLoading && (
+        {errorMessage && !data && !isLoading && !needsToken && (
           <ErrorState
             message={errorMessage}
-            onRetry={handleRefresh}
+            onRetry={() => handleRefresh()}
             isRetrying={isLoading}
           />
         )}
+
+        {/* Acceso desde otro dispositivo: el servidor pide la clave */}
+        {needsToken && !isLoading && <AccessTokenForm onSubmit={handleSubmitToken} />}
 
         {/* Vistas según pestaña activa cuando hay datos */}
         {data && (
@@ -424,30 +421,36 @@ function App() {
       <AddInvestmentModal
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
-        onSuccess={handleRefresh}
+        onSuccess={() => handleRefresh()}
+        usdEurRate={data?.usd_eur_rate}
       />
 
       {/* Modal para Editar Inversión */}
-      <EditInvestmentModal
-        isOpen={!!editingItem}
-        item={editingItem}
-        onClose={() => setEditingItem(null)}
-        onSuccess={() => handleRefresh(false)}
-      />
+      {editingItem && (
+        <EditInvestmentModal
+          key={`${editingItem.tipo}-${editingItem.id}`}
+          item={editingItem}
+          onClose={() => setEditingItem(null)}
+          onSuccess={() => handleRefresh()}
+        />
+      )}
 
       {/* Modal para Registrar Venta */}
-      <SellInvestmentModal
-        isOpen={!!sellingItem}
-        item={sellingItem}
-        onClose={() => setSellingItem(null)}
-        onSuccess={() => handleRefresh(false)}
-      />
+      {sellingItem && (
+        <SellInvestmentModal
+          key={`${sellingItem.tipo}-${sellingItem.id}`}
+          item={sellingItem}
+          usdEurRate={data?.usd_eur_rate}
+          onClose={() => setSellingItem(null)}
+          onSuccess={() => handleRefresh()}
+        />
+      )}
 
       {/* Footer Minimalista */}
       <footer className="border-t border-zinc-800/80 bg-zinc-950/60 py-6 text-center text-xs text-zinc-500">
-        <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>Investment Tracker &copy; 2026 • React + Vite + Tailwind CSS</span>
-          <span>FastAPI Backend • CoinGecko & Skinport Market Data</span>
+        <div className="max-w-page mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2">
+          <span>Investment Tracker &copy; 2026</span>
+          <span>Precios de CoinGecko, CSFloat, Steam y otros mercados de skins</span>
         </div>
       </footer>
     </div>

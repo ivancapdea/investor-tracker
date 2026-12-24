@@ -7,10 +7,20 @@ import type {
   RegistrarVentaPayload,
   RegistrarVentaResponse,
   PortfolioSnapshot,
+  RestoreResponse,
 } from '../types/investments';
 
+// En producción FastAPI sirve el frontend, así que la API está en el mismo origen
 export const API_BASE_URL =
-  import.meta.env.VITE_API_URL || `http://${window.location.hostname}:8000`;
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.PROD ? '' : `http://${window.location.hostname}:8000`);
+
+const REQUIRED_API_VERSION = 3;
+const RELOADED_FOR_KEY = 'investor_app_reloaded_for';
+// Guardar puede esperar a la consulta del cambio USD/EUR. Un corte prematuro mostraría un error
+// aunque la operación se haya registrado.
+const WRITE_TIMEOUT_MS = 60000;
+const TOKEN_STORAGE_KEY = 'investor_app_access_token';
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -20,16 +30,79 @@ export const apiClient = axios.create({
   },
 });
 
+// Clave de acceso para usar la app desde otro dispositivo (APP_ACCESS_TOKEN en el servidor)
+apiClient.interceptors.request.use((config) => {
+  const token = getAccessToken();
+  if (token) config.headers.set('X-Access-Token', encodeURIComponent(token));
+  return config;
+});
+
+export function getAccessToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveAccessToken(token: string): void {
+  try {
+    localStorage.setItem(TOKEN_STORAGE_KEY, token.trim());
+  } catch {
+    // Almacenamiento bloqueado: habrá que introducirla de nuevo
+  }
+}
+
+/** True si el servidor rechazó la petición por falta de clave o clave incorrecta. */
+export function isTokenRequired(err: unknown): boolean {
+  return axios.isAxiosError(err) && err.response?.data?.code === 'token_required';
+}
+
+/** Convierte cualquier error de la API en un mensaje legible. */
+export function getErrorMessage(err: unknown, fallback: string): string {
+  if (axios.isAxiosError(err)) {
+    if (!err.response) {
+      return 'No se pudo conectar con el servidor. Comprueba que la aplicación esté iniciada.';
+    }
+    const detail: unknown = err.response.data?.detail;
+    if (typeof detail === 'string') return detail;
+    // Los errores de validación de FastAPI llegan como lista de objetos
+    if (Array.isArray(detail) && typeof detail[0]?.msg === 'string') {
+      return detail[0].msg.replace(/^Value error, /, '');
+    }
+    return `Error ${err.response.status}: ${fallback}`;
+  }
+  return err instanceof Error ? err.message : fallback;
+}
+
 /**
- * Consulta la lista completa de inversiones (cryptos y skins) calculadas con precios de mercado.
- * @param force Si es true, fuerza la actualización en las APIs ignorando la caché TTL de SQLite.
- *              Usa un timeout extendido de 60s para no cortar la conexión mientras se consultan APIs externas.
+ * Consulta la lista completa de inversiones con los últimos precios guardados.
+ * @param force Si es true, el servidor inicia además un refresco de cotizaciones en segundo plano
+ *              (la respuesta llega con refreshing=true).
  */
 export async function getInversiones(force: boolean = false): Promise<InversionesResponse> {
   const url = force ? '/api/inversiones?force=true' : '/api/inversiones';
-  const timeout = force ? 60000 : 15000;
-  const response = await apiClient.get<InversionesResponse>(url, { timeout });
+  const response = await apiClient.get<InversionesResponse>(url);
+  checkApiVersion(response.data.api_version);
   return response.data;
+}
+
+/** La página y el servidor se actualizan por separado: comprueba que sean compatibles. */
+function checkApiVersion(serverVersion: number | undefined): void {
+  if (serverVersion === REQUIRED_API_VERSION) return;
+
+  if (serverVersion !== undefined && serverVersion > REQUIRED_API_VERSION) {
+    // La antigua es esta página: se recarga sola, una vez por versión para no entrar en bucle
+    if (sessionStorage.getItem(RELOADED_FOR_KEY) !== String(serverVersion)) {
+      sessionStorage.setItem(RELOADED_FOR_KEY, String(serverVersion));
+      window.location.reload();
+    }
+    throw new Error('Esta página es de una versión anterior. Recárgala con Ctrl+F5.');
+  }
+
+  throw new Error(
+    'El servidor en marcha es de una versión anterior. Ejecuta detener_app.bat y vuelve a iniciar la aplicación.'
+  );
 }
 
 /**
@@ -40,7 +113,8 @@ export async function createInversion(
 ): Promise<NuevaInversionResponse> {
   const response = await apiClient.post<NuevaInversionResponse>(
     '/api/inversiones',
-    payload
+    payload,
+    { timeout: WRITE_TIMEOUT_MS }
   );
   return response.data;
 }
@@ -52,10 +126,11 @@ export async function updateInversion(
   tipo: 'crypto' | 'skin',
   id: number,
   payload: EditarInversionPayload
-): Promise<{ message: string; id: number; tipo: string }> {
-  const response = await apiClient.put<{ message: string; id: number; tipo: string }>(
+): Promise<NuevaInversionResponse> {
+  const response = await apiClient.put<NuevaInversionResponse>(
     `/api/inversiones/${tipo}/${id}`,
-    payload
+    payload,
+    { timeout: WRITE_TIMEOUT_MS }
   );
   return response.data;
 }
@@ -83,7 +158,8 @@ export async function sellInversion(
 ): Promise<RegistrarVentaResponse> {
   const response = await apiClient.post<RegistrarVentaResponse>(
     `/api/inversiones/${tipo}/${id}/vender`,
-    payload
+    payload,
+    { timeout: WRITE_TIMEOUT_MS }
   );
   return response.data;
 }
@@ -147,14 +223,17 @@ export async function downloadExportFile(
 }
 
 /**
- * Comprueba si el servidor FastAPI se encuentra accesible.
+ * Sustituye toda la cartera por el contenido de una copia JSON exportada desde la aplicación.
  */
-export async function checkServerHealth(): Promise<boolean> {
+export async function restoreBackup(file: File): Promise<RestoreResponse> {
+  let backup: unknown;
   try {
-    // Si /api/inversiones responde, el backend y la base de datos están operativos
-    await apiClient.get('/api/inversiones', { timeout: 3000 });
-    return true;
+    backup = JSON.parse(await file.text());
   } catch {
-    return false;
+    throw new Error('El archivo no es un JSON válido.');
   }
+  const response = await apiClient.post<RestoreResponse>('/api/import/json', backup, {
+    timeout: 30000,
+  });
+  return response.data;
 }

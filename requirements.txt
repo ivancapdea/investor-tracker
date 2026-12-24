@@ -1,0 +1,10 @@
+# Versiones con las que se ha probado la aplicación (Python 3.14)
+curl_cffi==0.17.0
+fastapi==0.152.0
+pydantic==2.14.1
+python-dotenv==1.2.4
+SQLAlchemy==2.1.5
+uvicorn==0.54.0
+
+# Solo para los tests
+httpx2==2.18.1

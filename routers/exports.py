@@ -12,9 +12,10 @@ from database import (
     SkinInvestment,
     RealizedTrade,
     PortfolioSnapshot,
+    PriceHistory,
 )
 from api_manager import get_usd_to_eur_rate
-from services.portfolio_service import _build_active_positions
+from services.portfolio_service import build_active_positions
 
 router = APIRouter(prefix="/api/export", tags=["Exports"])
 
@@ -45,6 +46,10 @@ def export_backup_json():
                     "coingecko_id": c.coingecko_id,
                     "amount": c.amount,
                     "buy_price": c.buy_price,
+                    "buy_fx_rate": c.buy_fx_rate,
+                    "buy_fx_estimated": c.buy_fx_estimated,
+                    "buy_date": c.buy_date,
+                    "fee_eur": c.fee_eur,
                     "last_price_usd": c.last_price_usd,
                     "last_price_eur": c.last_price_eur,
                     "prices_updated_at": c.prices_updated_at.isoformat() if c.prices_updated_at else None,
@@ -59,6 +64,8 @@ def export_backup_json():
                     "float_value": s.float_value,
                     "amount": s.amount,
                     "buy_price": s.buy_price,
+                    "buy_date": s.buy_date,
+                    "fee_eur": s.fee_eur,
                     "last_csfloat_price": s.last_csfloat_price,
                     "last_steam_price": s.last_steam_price,
                     "last_skinport_price": s.last_skinport_price,
@@ -78,6 +85,8 @@ def export_backup_json():
                     "sell_price_eur": t.sell_price_eur,
                     "pnl_eur": t.pnl_eur,
                     "pnl_percentage": t.pnl_percentage,
+                    "buy_date": t.buy_date,
+                    "fees_eur": t.fees_eur,
                     "sold_at": t.sold_at.isoformat() if t.sold_at else None,
                 }
                 for t in trades
@@ -96,6 +105,18 @@ def export_backup_json():
                     "created_at": snap.created_at.isoformat() if snap.created_at else None,
                 }
                 for snap in snapshots
+            ],
+            "price_history": [
+                {
+                    "asset_type": p.asset_type,
+                    "asset_key": p.asset_key,
+                    "day": p.day,
+                    "price_eur": p.price_eur,
+                    "price_usd": p.price_usd,
+                    "steam_price_eur": p.steam_price_eur,
+                    "source": p.source,
+                }
+                for p in session.query(PriceHistory).order_by(PriceHistory.day, PriceHistory.asset_key)
             ],
         }
 
@@ -123,7 +144,7 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
 
         if scope == "active":
             fx_rate = get_usd_to_eur_rate(session)
-            crypto_list, skin_list = _build_active_positions(session, fx_rate)
+            crypto_list, skin_list = build_active_positions(session, fx_rate)
 
             writer.writerow([
                 "Tipo",
@@ -132,6 +153,8 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
                 "Cantidad",
                 "Precio_Compra_Original",
                 "Moneda_Compra",
+                "Fecha_Compra",
+                "Comision_EUR",
                 "Coste_Total_EUR",
                 "Precio_Actual_EUR",
                 "Valor_Actual_EUR",
@@ -147,6 +170,8 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
                     c["amount"],
                     c["buy_price"],
                     "USD",
+                    c["buy_date"] or "",
+                    c["fee_eur"],
                     c["total_invested_eur"],
                     c["current_price_eur"],
                     c["total_value_eur"],
@@ -169,6 +194,8 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
                     s["amount"],
                     s["buy_price_eur"],
                     "EUR",
+                    s["buy_date"] or "",
+                    s["fee_eur"],
                     s["total_invested_eur"],
                     s["price_real_eur"],
                     s["total_value_eur"],
@@ -193,6 +220,8 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
                 "Precio_Compra_EUR",
                 "Precio_Venta_EUR",
                 "Total_Percibido_EUR",
+                "Comisiones_EUR",
+                "Fecha_Compra",
                 "PnL_EUR",
                 "PnL_Porcentaje",
             ])
@@ -206,9 +235,11 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
                     t.asset_name,
                     t.detail or "",
                     t.amount_sold,
-                    round(t.buy_price_eur, 4),
-                    round(t.sell_price_eur, 4),
+                    round(t.buy_price_eur, 10),
+                    round(t.sell_price_eur, 10),
                     total_received,
+                    t.fees_eur or 0.0,
+                    t.buy_date or "",
                     round(t.pnl_eur, 2),
                     round(t.pnl_percentage, 2),
                 ])

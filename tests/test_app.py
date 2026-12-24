@@ -1,0 +1,560 @@
+"""
+Tests del backend: python -m unittest
+Usan una base temporal y sustituyen las APIs externas; nunca tocan inversiones.db.
+"""
+import os
+import sqlite3
+import tempfile
+import threading
+import time
+import unittest
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from unittest import mock
+from urllib.parse import quote
+
+_tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+os.environ["INVESTOR_DB_PATH"] = str(Path(_tmp.name) / "test.db")
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+import api_manager  # noqa: E402
+import database  # noqa: E402
+import importar_datos  # noqa: E402
+import main  # noqa: E402
+from database import AppSetting, CryptoInvestment, PortfolioSnapshot, PriceHistory, RealizedTrade, SessionLocal, SkinInvestment  # noqa: E402
+from services import portfolio_service as ps  # noqa: E402
+
+assert Path(_tmp.name) in database.DB_PATH.parents
+
+MODELS = (CryptoInvestment, SkinInvestment, RealizedTrade, PortfolioSnapshot, PriceHistory, AppSetting)
+
+
+class FakeNetwork:
+    """Respuestas de las APIs externas. Por defecto, sin conexión."""
+
+    def __init__(self):
+        self.coins, self.search, self.csfloat, self.urls = None, [], None, []
+
+    def get(self, client, url, source, context="", headers=None, params=None, timeout=10):
+        self.urls.append((source, url))
+        if source == "CoinGecko" and isinstance(self.coins, int):
+            return self.coins, None, {}
+        if source == "CoinGecko" and self.coins is not None:
+            wanted = params["ids"].split(",")
+            return 200, {k: v for k, v in self.coins.items() if k in wanted}, {}
+        if source == "CoinGecko Search":
+            return 200, {"coins": self.search}, {}
+        if source == "CSFloat" and self.csfloat is not None:
+            return 200, {"data": [{"price": self.csfloat}]}, {}
+        return 0, None, None
+
+
+class AppTestCase(unittest.TestCase):
+    fx_history = {"2024-01-02": 0.80}
+
+    def setUp(self):
+        database.init_db()
+        with SessionLocal.begin() as s:
+            for model in MODELS:
+                s.query(model).delete()
+            s.add(AppSetting(key="usd_eur_rate", value="0.9", updated_at=datetime.utcnow()))
+        self.net = FakeNetwork()
+        ps.api_client = api_manager.APIManager()
+        for kind in ("crypto", "skins"):
+            ps._last_full_start[kind] = 0.0
+        patches = [
+            mock.patch.object(api_manager.APIManager, "_safe_json_get", lambda c, *a, **k: self.net.get(c, *a, **k)),
+            mock.patch.object(api_manager, "fetch_fresh_usd_to_eur_rate", lambda: None),
+            mock.patch("routers.investments.get_usd_to_eur_rate_on", self.fx_history.get),
+            mock.patch.object(api_manager.time, "sleep", lambda s: None),
+            mock.patch("builtins.print"),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(self.wait_idle)
+        self.client = TestClient(main.app, base_url="http://localhost:8000", client=("127.0.0.1", 5000))
+
+    def wait_idle(self):
+        deadline = time.monotonic() + 10
+        while ps.is_refreshing():
+            if time.monotonic() > deadline:
+                self.fail("El refresco no terminó")
+            threading.Event().wait(0.005)
+        with ps.snapshot_lock:
+            pass
+
+    def add(self, model, **values):
+        with SessionLocal.begin() as s:
+            row = model(**values)
+            s.add(row)
+            s.flush()
+            return row.id
+
+    def crypto(self, **values):
+        base = dict(coin_id="btc", symbol="BTC", amount=1, buy_price=100, buy_fx_rate=0.9)
+        return self.add(CryptoInvestment, **{**base, **values})
+
+    def skin(self, **values):
+        return self.add(SkinInvestment, **{**dict(market_hash_name="Caja", amount=1, buy_price=10), **values})
+
+    def get(self, model, item_id):
+        with SessionLocal() as s:
+            return s.get(model, item_id)
+
+    def post(self, **body):
+        r = self.client.post("/api/inversiones", json=body)
+        self.wait_idle()
+        return r
+
+    def portfolio(self):
+        r = self.client.get("/api/inversiones")
+        self.assertEqual(r.status_code, 200)
+        self.wait_idle()
+        return r.json()
+
+
+class CostTests(AppTestCase):
+    def test_precio_en_eur_se_conserva(self):
+        self.post(tipo="crypto", coin_id="btc", symbol="BTC", amount=1, buy_price=100, buy_currency="EUR")
+        self.assertAlmostEqual(self.portfolio()["cryptos"][0]["buy_price_eur"], 100, places=6)
+
+    def test_usa_el_cambio_del_dia_de_compra(self):
+        self.post(tipo="crypto", coin_id="btc", symbol="BTC", amount=2, buy_price=100,
+                  buy_date="2024-01-02", fee_eur=5)
+        c = self.portfolio()["cryptos"][0]
+        self.assertEqual((c["buy_fx_rate"], c["buy_fx_estimated"], c["buy_date"]), (0.8, False, "2024-01-02"))
+        self.assertEqual(c["total_invested_eur"], 165)
+
+    def test_avisa_si_no_hay_cambio_historico(self):
+        r = self.post(tipo="crypto", coin_id="btc", symbol="BTC", amount=1, buy_price=1, buy_date="2023-05-05")
+        self.assertIn("No se pudo consultar", r.json()["message"])
+        self.assertTrue(self.portfolio()["cryptos"][0]["buy_fx_estimated"])
+
+    def test_invertido_no_cambia_con_el_dolar(self):
+        self.crypto()
+        before = self.portfolio()["cryptos"][0]["total_invested_eur"]
+        with SessionLocal.begin() as s:
+            s.get(AppSetting, "usd_eur_rate").value = "0.5"
+        self.assertEqual(self.portfolio()["cryptos"][0]["total_invested_eur"], before)
+
+    def test_posiciones_antiguas_fijan_cambio_estimado(self):
+        item = self.crypto(buy_fx_rate=None)
+        ps.backfill_buy_fx_rates()
+        c = self.get(CryptoInvestment, item)
+        self.assertEqual((c.buy_fx_rate, c.buy_fx_estimated), (0.9, True))
+
+    def test_sin_cambio_real_no_fija_uno_inventado(self):
+        with SessionLocal.begin() as s:
+            s.query(AppSetting).delete()
+        item = self.crypto(buy_fx_rate=None)
+        with mock.patch.object(ps, "fetch_fresh_usd_to_eur_rate", lambda: None):
+            ps.backfill_buy_fx_rates()
+        self.assertIsNone(self.get(CryptoInvestment, item).buy_fx_rate)
+
+    def test_editar_fecha_recalcula_el_cambio(self):
+        item = self.crypto(buy_fx_estimated=True)
+        self.client.put(f"/api/inversiones/crypto/{item}", json=dict(amount=1, buy_price=100, buy_date="2024-01-02"))
+        c = self.get(CryptoInvestment, item)
+        self.assertEqual((c.buy_fx_rate, c.buy_fx_estimated), (0.8, False))
+
+    def test_editar_cantidad_conserva_fecha_y_cambio(self):
+        item = self.crypto(buy_date="2024-01-02", buy_fx_rate=0.8, buy_fx_estimated=False, fee_eur=3)
+        self.client.put(f"/api/inversiones/crypto/{item}", json=dict(amount=5, buy_price=100))
+        c = self.get(CryptoInvestment, item)
+        self.assertEqual((c.amount, c.buy_fx_rate, c.buy_date, c.fee_eur), (5, 0.8, "2024-01-02", 3))
+
+
+class SaleTests(AppTestCase):
+    def sell(self, tipo, item, **body):
+        return self.client.post(f"/api/inversiones/{tipo}/{item}/vender", json=body)
+
+    def test_micro_precios_conservan_decimales(self):
+        item = self.crypto(coin_id="pepe", symbol="PEPE", amount=10_000_000, buy_price=0.00001)
+        self.assertEqual(self.sell("crypto", item, amount_sold=10_000_000, sell_price=0.00002).json()["pnl_eur"], 90)
+        trade = self.portfolio()["realized_trades"][0]
+        self.assertAlmostEqual(trade["buy_price_eur"], 0.000009, places=10)
+        self.assertIn(",180.0,", self.client.get("/api/export/csv?scope=trades").text)
+
+    def test_pnl_usa_cambio_de_compra_y_de_venta(self):
+        item = self.crypto(buy_fx_rate=0.5)
+        self.assertEqual(self.sell("crypto", item, amount_sold=1, sell_price=100).json()["pnl_eur"], 40)
+
+    def test_comisiones_se_reparten(self):
+        item = self.skin(amount=4, fee_eur=8)
+        r = self.sell("skin", item, amount_sold=1, sell_price=20, fee_eur=1).json()
+        self.assertEqual(r["pnl_eur"], 7)  # 20 - 1 - (10 + 2)
+        self.assertEqual((self.get(SkinInvestment, item).amount, self.get(SkinInvestment, item).fee_eur), (3, 6))
+
+    def test_fecha_de_venta(self):
+        item = self.skin(amount=2, buy_date="2024-01-02")
+        self.assertEqual(self.sell("skin", item, amount_sold=1, sell_price=1, sold_on="2024-01-01").status_code, 400)
+        self.assertEqual(self.sell("skin", item, amount_sold=1, sell_price=1, sold_on="2024-02-01").status_code, 200)
+        self.assertEqual(self.portfolio()["realized_trades"][0]["sold_at"], "2024-02-01T12:00:00Z")
+
+    def test_no_vende_mas_de_lo_disponible(self):
+        self.assertEqual(self.sell("skin", self.skin(), amount_sold=2, sell_price=1).status_code, 400)
+        self.assertEqual(self.sell("skin", self.skin(), amount_sold=0.5, sell_price=1).status_code, 400)
+
+
+class ValidationTests(AppTestCase):
+    def test_skins_solo_enteras(self):
+        for amount in (0.5, 2.7):
+            self.assertEqual(self.post(tipo="skin", market_hash_name="X", amount=amount, buy_price=1).status_code, 400)
+        self.assertEqual(self.portfolio()["skins"], [])
+
+    def test_fecha_futura_rechazada(self):
+        day = (date.today() + timedelta(days=5)).isoformat()
+        self.assertEqual(
+            self.post(tipo="skin", market_hash_name="X", amount=1, buy_price=1, buy_date=day).status_code, 422)
+
+    def test_se_puede_quitar_desgaste_y_float(self):
+        item = self.skin(wear="Field-Tested", float_value=0.2)
+        self.client.put(f"/api/inversiones/skin/{item}",
+                        json=dict(amount=1, buy_price=1, wear=None, float_value=None))
+        s = self.get(SkinInvestment, item)
+        self.assertEqual((s.wear, s.float_value), (None, None))
+
+    def test_campos_ausentes_se_conservan(self):
+        item = self.skin(wear="Field-Tested", float_value=0.2)
+        self.client.put(f"/api/inversiones/skin/{item}", json=dict(amount=1, buy_price=1))
+        s = self.get(SkinInvestment, item)
+        self.assertEqual((s.wear, s.float_value), ("Field-Tested", 0.2))
+
+
+class PriceTests(AppTestCase):
+    def test_dos_altas_seguidas_tienen_precio(self):
+        self.net.csfloat = 1000
+        for name in ("A", "B"):
+            self.post(tipo="skin", market_hash_name=name, amount=1, buy_price=1)
+        self.assertEqual([s["price_real_eur"] for s in self.portfolio()["skins"]], [9.0, 9.0])
+
+    def test_alta_solo_consulta_la_skin_nueva(self):
+        self.skin(market_hash_name="Vieja")
+        self.post(tipo="skin", market_hash_name="Nueva", amount=1, buy_price=1)
+        self.assertEqual([u for s, u in self.net.urls if s == "CSFloat" and "Vieja" in u], [])
+
+    def test_csfloat_excluye_subastas(self):
+        self.post(tipo="skin", market_hash_name="A", amount=1, buy_price=1)
+        url = next(u for s, u in self.net.urls if s == "CSFloat")
+        self.assertIn("type=buy_now", url)
+        self.assertIn("sort_by=lowest_price", url)
+
+    def test_sin_red_no_se_marca_como_actualizado(self):
+        old = datetime(2020, 1, 1)
+        item = self.skin(last_csfloat_price=5, prices_updated_at=old)
+        ps.refresh_skin_prices(force=True)
+        s = self.get(SkinInvestment, item)
+        self.assertEqual((s.last_csfloat_price, s.prices_updated_at), (5, old))
+
+    def test_sin_red_no_insiste_en_cada_peticion(self):
+        self.skin()
+        self.portfolio()
+        self.net.urls.clear()
+        self.assertFalse(self.portfolio()["refreshing"])
+        self.assertEqual(self.net.urls, [])
+
+    def test_fallo_de_coingecko_no_cambia_ids(self):
+        self.net.search = [{"id": "otra", "symbol": "BTC"}, {"id": "otra", "symbol": "ZZZ"}]
+        known, unknown = self.crypto(coingecko_id="bitcoin"), self.crypto(coin_id="zzz", symbol="ZZZ")
+        for response in (429, 500, None):
+            self.net.coins = response
+            ps.api_client.crypto_blocked_until = 0
+            ps.refresh_crypto_prices(force=True)
+        self.assertEqual(self.get(CryptoInvestment, known).coingecko_id, "bitcoin")
+        self.assertIsNone(self.get(CryptoInvestment, unknown).coingecko_id)
+
+    def test_id_verificado_no_se_sustituye_aunque_falte(self):
+        self.net.coins, self.net.search = {}, [{"id": "otra", "symbol": "ZZZ"}]
+        item = self.crypto(coin_id="zzz", symbol="ZZZ", coingecko_id="zzz-original")
+        ps.refresh_crypto_prices(force=True)
+        self.assertEqual(self.get(CryptoInvestment, item).coingecko_id, "zzz-original")
+
+    def test_moneda_desconocida_solo_por_coincidencia_exacta(self):
+        self.net.coins = {"zzz-coin": {"usd": 2, "eur": 1.8}}
+        item = self.crypto(coin_id="zzz", symbol="ZZZ")
+        self.net.search = [{"id": "zzz-coin", "symbol": "ZZZINU", "name": "Zzz Inu"}]
+        ps.refresh_crypto_prices(force=True)
+        self.assertIsNone(self.get(CryptoInvestment, item).last_price_usd)
+        self.net.search = [{"id": "zzz-coin", "symbol": "zzz"}]
+        ps.refresh_crypto_prices(force=True)
+        self.assertEqual(self.get(CryptoInvestment, item).last_price_usd, 2)
+
+    def test_id_escrito_por_el_usuario_tiene_prioridad(self):
+        self.assertEqual(ps.resolve_coingecko_id(CryptoInvestment(symbol="SONIC", coin_id="sonic-svm")), "sonic-svm")
+        self.assertEqual(ps.resolve_coingecko_id(CryptoInvestment(symbol="BTC", coin_id="btc")), "bitcoin")
+
+    def test_caida_abrupta_se_acepta_al_confirmarse(self):
+        price, pending = api_manager.filter_anomaly(1, 10, "x", now=0)
+        self.assertEqual(price, 10)
+        price, pending = api_manager.filter_anomaly(1.1, 10, "x", pending=pending, now=60)
+        self.assertEqual(price, 10)
+        self.assertEqual(api_manager.filter_anomaly(1.1, 10, "x", pending=pending, now=1900), (1.1, None))
+
+    def test_lectura_pendiente_se_guarda(self):
+        self.net.csfloat = 100
+        item = self.skin(last_csfloat_price=50)
+        ps.refresh_skin_prices(force=True)
+        s = self.get(SkinInvestment, item)
+        self.assertEqual(s.last_csfloat_price, 50)
+        self.assertIn("csfloat", s.pending_prices_json)
+
+    def test_valoracion_externa_usa_la_mediana(self):
+        self.assertEqual(api_manager.pick_skin_price(None, None, {"a": 1, "b": 2, "c": 99}), (2, "external"))
+
+    def test_borrar_durante_el_refresco_no_pierde_el_resto(self):
+        gone, kept = self.skin(market_hash_name="A"), self.skin(market_hash_name="B")
+        real = ps.api_client.get_unified_skin_prices
+        self.net.csfloat = 1000
+
+        def fetch(*args, **kwargs):
+            self.client.delete(f"/api/inversiones/skin/{gone}")
+            return real(*args, **kwargs)
+
+        with mock.patch.object(ps.api_client, "get_unified_skin_prices", fetch):
+            ps.refresh_skin_prices(force=True)
+        self.assertEqual(self.get(SkinInvestment, kept).last_csfloat_price, 9)
+
+    def test_editar_durante_el_refresco_no_mezcla_precios(self):
+        item = self.skin(market_hash_name="A")
+        with mock.patch.object(ps.api_client, "get_unified_skin_prices") as fetch:
+            def rename(names, db_fallbacks):
+                with SessionLocal.begin() as s:
+                    s.get(SkinInvestment, item).market_hash_name = "B"
+                return {n: dict(precio_csfloat=7, precio_steam=None, precio_skinport=None,
+                                external_prices={}, pending={}, fresh=True) for n in names}
+            fetch.side_effect = rename
+            ps.refresh_skin_prices(force=True)
+        self.assertIsNone(self.get(SkinInvestment, item).last_csfloat_price)
+
+
+class PriceHistoryTests(AppTestCase):
+    def day(self, days_ago):
+        return (datetime.utcnow() - timedelta(days=days_ago)).strftime("%Y-%m-%d")
+
+    def history(self):
+        with SessionLocal() as s:
+            return {(h.asset_type, h.asset_key, h.day): h for h in s.query(PriceHistory)}
+
+    def past(self, kind, key, days_ago, price):
+        with SessionLocal.begin() as s:
+            s.add(PriceHistory(asset_type=kind, asset_key=key, day=self.day(days_ago), price_eur=price, source="x"))
+
+    def test_guarda_un_precio_por_activo_y_dia(self):
+        self.crypto(), self.crypto(amount=2), self.skin()
+        self.net.coins, self.net.csfloat = {"bitcoin": {"usd": 100, "eur": 90}}, 1000
+        ps.refresh_crypto_prices(force=True), ps.refresh_skin_prices(force=True)
+        self.net.coins = {"bitcoin": {"usd": 110, "eur": 99}}
+        ps.refresh_crypto_prices(force=True)
+        rows = self.history()
+        self.assertEqual(len(rows), 2)
+        btc = rows["crypto", "bitcoin", self.day(0)]
+        self.assertEqual((btc.price_eur, btc.price_usd, btc.source), (99, 110, "coingecko"))
+        self.assertEqual(rows["skin", "Caja", self.day(0)].source, "csfloat")
+
+    def test_sin_respuesta_no_se_inventa_historico(self):
+        self.crypto(last_price_eur=50, last_price_usd=55), self.skin(last_csfloat_price=5)
+        ps.refresh_crypto_prices(force=True), ps.refresh_skin_prices(force=True)
+        self.assertEqual(self.history(), {})
+
+    def test_se_inicia_una_vez_con_los_precios_guardados(self):
+        old = datetime.utcnow() - timedelta(days=2)
+        self.crypto(last_price_eur=50, last_price_usd=55, prices_updated_at=old)
+        self.skin()  # sin precio todavía
+        ps.seed_price_history()
+        self.assertEqual(list(self.history()), [("crypto", "bitcoin", self.day(2))])
+        self.skin(market_hash_name="Otra", last_csfloat_price=5, prices_updated_at=old)
+        ps.seed_price_history()
+        self.assertEqual(len(self.history()), 1)
+
+    def test_referencia_de_la_variacion_diaria(self):
+        self.crypto(), self.skin(), self.skin(market_hash_name="Nueva", buy_price=7, buy_date=self.day(0))
+        self.skin(market_hash_name="Sin datos")
+        self.past("crypto", "bitcoin", 0, 999)  # hoy no cuenta
+        self.past("crypto", "bitcoin", 3, 80)
+        self.past("crypto", "bitcoin", 5, 70)
+        self.past("skin", "Caja", 5, 4)  # no se actualizó hace 3 días: vale su último precio
+        data = self.portfolio()
+        self.assertEqual(data["previous_day"], self.day(3))
+        self.assertEqual(data["cryptos"][0]["previous_price_eur"], 80)
+        self.assertEqual([s["previous_price_eur"] for s in data["skins"]], [4, 7, None])
+
+    def test_sin_historico_no_hay_referencia(self):
+        self.crypto(buy_date=self.day(0))
+        data = self.portfolio()
+        self.assertIsNone(data["previous_day"])
+        self.assertIsNone(data["cryptos"][0]["previous_price_eur"])
+
+    def test_copia_json_incluye_el_historico(self):
+        self.past("skin", "Caja", 1, 4)
+        copy = self.client.get("/api/export/json").json()
+        self.past("skin", "Caja", 2, 3)
+        self.assertEqual(self.client.post("/api/import/json", json=copy).status_code, 200)
+        self.assertEqual(list(self.history()), [("skin", "Caja", self.day(1))])
+        del copy["price_history"]  # copia antigua: conserva el histórico actual
+        self.assertEqual(self.client.post("/api/import/json", json=copy).status_code, 200)
+        self.assertEqual(len(self.history()), 1)
+
+
+class FrontendTests(unittest.TestCase):
+    def test_el_navegador_comprueba_si_hay_version_nueva(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / "index.html"
+            page.write_text("v1", encoding="utf-8")
+            client = TestClient(main.FrontendFiles(directory=folder, html=True))
+            first = client.get("/")
+            self.assertEqual(first.headers["cache-control"], "no-cache")
+            known = {"If-None-Match": first.headers["etag"]}
+            again = client.get("/", headers=known)
+            self.assertEqual((again.status_code, again.headers["cache-control"]), (304, "no-cache"))
+            page.write_text("version 2", encoding="utf-8")
+            self.assertEqual(client.get("/", headers=known).text, "version 2")
+
+
+class SecurityTests(AppTestCase):
+    def remote(self, host="192.168.1.10:8000"):
+        return TestClient(main.app, base_url=f"http://{host}", client=("192.168.1.50", 5000))
+
+    def test_otra_web_no_puede_leer_ni_borrar(self):
+        item = self.skin()
+        evil = {"Origin": "https://evil.example"}
+        self.assertEqual(self.client.get("/api/inversiones", headers=evil).status_code, 403)
+        r = self.client.delete(f"/api/inversiones/skin/{item}", headers=evil)
+        self.assertEqual(r.status_code, 403)
+        self.assertNotIn("access-control-allow-origin", r.headers)
+        self.assertIsNotNone(self.get(SkinInvestment, item))
+
+    def test_mismo_origen_y_vite_permitidos(self):
+        for origin in ("http://localhost:8000", "http://localhost:5173"):
+            self.assertEqual(self.client.get("/api/inversiones", headers={"Origin": origin}).status_code, 200)
+
+    def test_remoto_sin_clave_configurada(self):
+        with mock.patch.dict(os.environ, {"APP_ACCESS_TOKEN": ""}):
+            r = self.remote().get("/api/inversiones")
+        self.assertEqual((r.status_code, r.json()["code"]), (403, "remote_disabled"))
+
+    def test_remoto_exige_la_clave_correcta(self):
+        with mock.patch.dict(os.environ, {"APP_ACCESS_TOKEN": "prueba-ñ"}):
+            get = self.remote().get
+            self.assertEqual(get("/api/inversiones").status_code, 401)
+            self.assertEqual(get("/api/inversiones", headers={"X-Access-Token": "mala"}).status_code, 401)
+            ok = {"X-Access-Token": quote("prueba-ñ")}
+            self.assertEqual(get("/api/export/json", headers=ok).status_code, 200)
+
+    def tailscale(self, host="pc.tail1234.ts.net"):
+        """Petición reenviada por tailscale serve: llega desde 127.0.0.1 con cabeceras de proxy."""
+        client = TestClient(main.app, base_url=f"https://{host}", client=("127.0.0.1", 5000))
+        client.headers.update({"X-Forwarded-For": "100.101.102.103", "X-Forwarded-Proto": "https",
+                               "X-Forwarded-Host": "pc.tail1234.ts.net"})
+        return client
+
+    def test_tailscale_serve_exige_la_clave(self):
+        site = {"Origin": "https://pc.tail1234.ts.net"}
+        for host in ("pc.tail1234.ts.net", "127.0.0.1:8000"):  # Host conservado o reescrito
+            with self.subTest(host=host), mock.patch.dict(os.environ, {"APP_ACCESS_TOKEN": "clave"}):
+                client = self.tailscale(host)
+                self.assertEqual(client.get("/api/inversiones").status_code, 401)
+                ok = {**site, "X-Access-Token": "clave"}
+                r = client.post("/api/inversiones", headers=ok, json=dict(
+                    tipo="skin", market_hash_name="Caja", amount=1, buy_price=1))
+                self.assertEqual(r.status_code, 201, r.text)
+
+    def test_documentacion_solo_local_o_con_clave(self):
+        self.assertEqual(self.client.get("/openapi.json").status_code, 200)
+        with mock.patch.dict(os.environ, {"APP_ACCESS_TOKEN": "clave"}):
+            for path in ("/docs", "/redoc", "/openapi.json"):
+                self.assertEqual(self.tailscale().get(path).status_code, 401, path)
+            r = self.tailscale().get("/openapi.json", headers={"X-Access-Token": "clave"})
+            self.assertEqual(r.status_code, 200)
+
+    def test_vite_solo_desde_este_equipo(self):
+        r = self.client.get("/api/inversiones", headers={"Origin": "http://192.168.1.10:5173"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_dns_rebinding_no_cuenta_como_local(self):
+        rebound = TestClient(main.app, base_url="http://evil.example:8000", client=("127.0.0.1", 5000))
+        with mock.patch.dict(os.environ, {"APP_ACCESS_TOKEN": ""}):
+            self.assertEqual(rebound.get("/api/inversiones").status_code, 403)
+
+
+class BackupTests(AppTestCase):
+    def test_exportar_y_restaurar_es_identico(self):
+        self.crypto(buy_date="2024-01-02", fee_eur=1.5, coingecko_id="bitcoin", last_price_usd=5, last_price_eur=4,
+                    prices_updated_at=datetime.utcnow())
+        self.skin(wear="Field-Tested", external_prices_json='{"DMarket": 3.5}', last_steam_price=4,
+                  prices_updated_at=datetime.utcnow())
+        self.add(RealizedTrade, asset_type="skin", asset_name="X", amount_sold=1, buy_price_eur=1,
+                 sell_price_eur=2, pnl_eur=1, pnl_percentage=100)
+        self.portfolio()
+        before = self.client.get("/api/export/json").json()
+        with SessionLocal.begin() as s:
+            for model in MODELS[:4]:
+                s.query(model).delete()
+        r = self.client.post("/api/import/json", json=before)
+        self.assertEqual(r.status_code, 200, r.text)
+        after = self.client.get("/api/export/json").json()
+        for key in ("crypto_investments", "skin_investments", "realized_trades", "portfolio_snapshots"):
+            self.assertTrue(before[key])
+            self.assertEqual(before[key], after[key])
+
+    def test_copia_invalida_no_borra_nada(self):
+        self.skin()
+        for bad in ({}, {"crypto_investments": [{"id": 1}], "skin_investments": [], "realized_trades": [],
+                         "portfolio_snapshots": []}):
+            self.assertEqual(self.client.post("/api/import/json", json=bad).status_code, 422)
+        self.assertEqual(len(self.portfolio()["skins"]), 1)
+
+    def test_copia_con_ids_repetidos_se_revierte(self):
+        self.skin()
+        row = dict(id=1, market_hash_name="X", amount=1, buy_price=1)
+        body = dict(crypto_investments=[], skin_investments=[row, row], realized_trades=[], portfolio_snapshots=[])
+        self.assertEqual(self.client.post("/api/import/json", json=body).status_code, 400)
+        self.assertEqual(self.portfolio()["skins"][0]["market_hash_name"], "Caja")
+
+
+class ImporterTests(AppTestCase):
+    def test_sin_csv_no_borra_la_cartera(self):
+        self.skin()
+        self.assertEqual(importar_datos.main([str(Path(_tmp.name) / "no.csv"), "--reemplazar"]), 1)
+        self.assertEqual(len(self.portfolio()["skins"]), 1)
+
+    def test_simula_por_defecto_y_reemplaza_si_se_pide(self):
+        self.skin()
+        path = Path(_tmp.name) / "datos.csv"
+        path.write_text('a,b,Item,d,Cant,Precio\n,,Nueva,,3,"1.234,50 €"\n', encoding="utf-8")
+        self.assertEqual(importar_datos.main([str(path)]), 0)
+        self.assertEqual(self.portfolio()["skins"][0]["market_hash_name"], "Caja")
+        self.assertEqual(importar_datos.main([str(path), "--reemplazar"]), 0)
+        skin = self.portfolio()["skins"][0]
+        self.assertEqual((skin["market_hash_name"], skin["amount"], skin["buy_price_eur"]), ("Nueva", 3, 1234.5))
+
+    def test_formatos_de_precio(self):
+        for raw, value in {"1,234.56": 1234.56, "1.234,56€": 1234.56, "12,50": 12.5, "$1,234": 1234, "7": 7}.items():
+            self.assertEqual(importar_datos.parse_price(raw), value)
+
+
+class MigrationTests(unittest.TestCase):
+    def test_base_antigua_se_migra_con_copia_previa(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            path = Path(folder) / "vieja.db"
+            con = sqlite3.connect(path)
+            con.execute("create table crypto_investments (id integer primary key, coin_id text not null, "
+                        "symbol text not null, amount float not null, buy_price float not null)")
+            con.execute("insert into crypto_investments values (1, 'btc', 'BTC', 1, 100)")
+            con.commit()
+            con.close()
+            engine = database.create_engine(f"sqlite:///{path.as_posix()}")
+            with mock.patch.multiple(database, engine=engine, DB_PATH=path, BACKUP_DIR=Path(folder) / "backups"), \
+                    mock.patch("builtins.print"):
+                database.init_db()
+                database.init_db()
+            with engine.connect() as c:
+                columns = [r[1] for r in c.execute(database.text("pragma table_info(crypto_investments)"))]
+            engine.dispose()
+            self.assertIn("buy_fx_rate", columns)
+            self.assertEqual(len(list((Path(folder) / "backups").glob("*.db"))), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { ChevronDown, Store, Sparkles } from 'lucide-react';
-import { formatMaskedCurrency } from '../utils/formatters';
+import { formatMaskedPrice, formatWholePercentage, privacyClass } from '../utils/formatters';
 
 interface MarketplacesPopoverProps {
   externalPrices?: Record<string, number>;
@@ -40,17 +40,17 @@ export const MarketplacesPopover: React.FC<MarketplacesPopoverProps> = ({
       <Popover.Trigger asChild>
         <button
           type="button"
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-mono font-semibold whitespace-nowrap transition-all bg-zinc-800/90 hover:bg-zinc-700/90 text-zinc-300 border border-zinc-700/60 hover:border-zinc-500 shadow-sm cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500/40"
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-2xs tabular-nums font-semibold whitespace-nowrap transition-all bg-zinc-800/90 hover:bg-zinc-700/90 text-zinc-300 border border-zinc-700/60 hover:border-zinc-500 shadow-sm cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-500/40"
           title={
             hasArbitrageOpportunity
-              ? `${count} mercados externos disponibles (oportunidad ≥ +15% vs CSFloat)`
-              : `Ver ${count} ${count === 1 ? 'marketplace externo' : 'marketplaces externos'}`
+              ? `${count} mercados externos disponibles (alguno supera a CSFloat en un 15 % o más)`
+              : `Ver ${count} ${count === 1 ? 'mercado externo' : 'mercados externos'}`
           }
         >
           {hasArbitrageOpportunity && (
             <span
               className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shadow-sm shadow-emerald-400/50 shrink-0"
-              aria-label="Oportunidad +15%"
+              aria-label="Alguno supera a CSFloat en un 15 % o más"
             />
           )}
           <span className="whitespace-nowrap">{count}</span>
@@ -66,11 +66,11 @@ export const MarketplacesPopover: React.FC<MarketplacesPopoverProps> = ({
         >
           {/* Cabecera del Popover */}
           <div className="flex items-center justify-between pb-2 mb-2 border-b border-zinc-800/80">
-            <div className="flex items-center gap-1.5 font-sans font-semibold text-zinc-100">
+            <div className="flex items-center gap-1.5 font-semibold text-zinc-100">
               <Store className="w-3.5 h-3.5 text-purple-400" />
-              <span>Otros Mercados</span>
+              <span>Otros mercados</span>
             </div>
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-zinc-800 text-zinc-400 border border-zinc-700/50">
+            <span className="text-2xs tabular-nums px-1.5 py-0.5 rounded-md bg-zinc-800 text-zinc-400 border border-zinc-700/50">
               {count} {count === 1 ? 'sitio' : 'sitios'}
             </span>
           </div>
@@ -100,22 +100,22 @@ export const MarketplacesPopover: React.FC<MarketplacesPopoverProps> = ({
                       <span className="w-1.5 h-1.5 rounded-full bg-zinc-600 shrink-0" />
                     )}
                     <span
-                      className="font-sans font-medium truncate text-[11px]"
+                      className="font-medium truncate text-2xs"
                       title={market}
                     >
                       {market}
                     </span>
                     {isBest && (
-                      <span className="text-[9px] font-sans px-1 py-0.2 rounded bg-amber-400/10 text-amber-300 border border-amber-400/20 font-semibold">
+                      <span className="text-2xs px-1 py-px rounded bg-amber-400/10 text-amber-300 border border-amber-400/20 font-semibold">
                         Top
                       </span>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5 font-mono text-right shrink-0">
+                  <div className="flex items-center gap-1.5 tabular-nums text-right shrink-0">
                     {diffPct !== null && (
                       <span
-                        className={`text-[10px] font-medium ${
+                        className={`text-2xs font-medium ${
                           diffPct >= 15
                             ? 'text-emerald-400'
                             : diffPct > 0
@@ -123,15 +123,15 @@ export const MarketplacesPopover: React.FC<MarketplacesPopoverProps> = ({
                             : 'text-zinc-500'
                         }`}
                       >
-                        {diffPct > 0 ? `+${diffPct.toFixed(0)}%` : `${diffPct.toFixed(0)}%`}
+                        {formatWholePercentage(diffPct)}
                       </span>
                     )}
                     <span
                       className={`text-xs font-semibold ${
                         isBest ? 'text-purple-200' : 'text-zinc-200'
-                      } ${isAnonymized ? 'blur-xs select-none' : ''}`}
+                      } ${privacyClass(isAnonymized)}`}
                     >
-                      {formatMaskedCurrency(price, isAnonymized, 'EUR')}
+                      {formatMaskedPrice(price, isAnonymized)}
                     </span>
                   </div>
                 </div>
@@ -141,14 +141,12 @@ export const MarketplacesPopover: React.FC<MarketplacesPopoverProps> = ({
 
           {/* Pie informativo con referencia a CSFloat */}
           {csfloatPrice && csfloatPrice > 0 && (
-            <div className="mt-2 pt-2 border-t border-zinc-800/60 flex items-center justify-between text-[10px] text-zinc-400 font-sans">
+            <div className="mt-2 pt-2 border-t border-zinc-800/60 flex items-center justify-between text-2xs text-zinc-400 font-sans">
               <span>Ref. CSFloat:</span>
               <span
-                className={`font-mono text-purple-300 font-medium ${
-                  isAnonymized ? 'blur-xs select-none' : ''
-                }`}
+                className={`tabular-nums text-purple-300 font-medium ${privacyClass(isAnonymized)}`}
               >
-                {formatMaskedCurrency(csfloatPrice, isAnonymized, 'EUR')}
+                {formatMaskedPrice(csfloatPrice, isAnonymized)}
               </span>
             </div>
           )}

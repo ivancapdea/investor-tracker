@@ -1,6 +1,5 @@
 import os
 import asyncio
-import threading
 from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 
@@ -12,19 +11,17 @@ from fastapi.staticfiles import StaticFiles
 import uvicorn
 
 from database import init_db, SessionLocal
+from security import DEV_ORIGIN_REGEX, TOKEN_HEADER, require_access
 from services.portfolio_service import (
-    has_cached_crypto_prices,
-    is_crypto_cache_fresh,
-    has_cached_skin_prices,
-    is_skins_cache_fresh,
-    refresh_crypto_prices,
-    refresh_skin_prices,
+    backfill_buy_fx_rates,
+    ensure_fresh_prices,
     refresh_market_prices,
-    record_daily_snapshot,
+    seed_price_history,
 )
 from routers.investments import router as investments_router
 from routers.portfolio import router as portfolio_router
 from routers.exports import router as exports_router
+from routers.imports import router as imports_router
 
 SNAPSHOT_INTERVAL_SECONDS = 4 * 60 * 60  # Cada 4 horas
 
@@ -38,7 +35,6 @@ async def periodic_snapshot_loop():
         try:
             await asyncio.sleep(SNAPSHOT_INTERVAL_SECONDS)
             await asyncio.to_thread(refresh_market_prices, True)
-            await asyncio.to_thread(record_daily_snapshot)
         except asyncio.CancelledError:
             break
         except Exception as e:
@@ -48,19 +44,10 @@ async def periodic_snapshot_loop():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
-    session = SessionLocal()
-    try:
-        if not has_cached_crypto_prices(session):
-            refresh_crypto_prices(force=True)
-        elif not is_crypto_cache_fresh(session):
-            threading.Thread(target=refresh_crypto_prices, args=(True,), daemon=True).start()
-
-        if not has_cached_skin_prices(session):
-            refresh_skin_prices(force=True)
-        elif not is_skins_cache_fresh(session):
-            threading.Thread(target=refresh_skin_prices, args=(True,), daemon=True).start()
-    finally:
-        session.close()
+    backfill_buy_fx_rates()
+    seed_price_history()
+    with SessionLocal() as session:
+        ensure_fresh_prices(session)
 
     snapshot_task = asyncio.create_task(periodic_snapshot_loop())
     try:
@@ -80,25 +67,47 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Configuración de CORS (compatible con localhost, LAN y Tailscale)
+app.middleware("http")(require_access)
+
+# En producción el frontend se sirve desde este mismo origen y no necesita CORS.
+# Solo se permite el servidor de desarrollo de Vite. Se añade después para que envuelva al
+# control de acceso y sus respuestas de error también lleguen al navegador.
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=r"^https?://.*",
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origin_regex=DEV_ORIGIN_REGEX,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["Content-Type", TOKEN_HEADER],
+    expose_headers=["Content-Disposition"],
 )
+
+
+@app.get("/api/health", tags=["Sistema"])
+def health():
+    return {"status": "ok"}
+
 
 # Registro de routers modulares
 app.include_router(investments_router)
 app.include_router(portfolio_router)
 app.include_router(exports_router)
+app.include_router(imports_router)
+
+class FrontendFiles(StaticFiles):
+    """Obliga al navegador a preguntar si hay versión nueva antes de reutilizar la que tiene guardada."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
 
 # Servir el frontend compilado (Single Page Application) en producción desde FastAPI
 FRONTEND_DIST_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frontend", "dist")
 if os.path.isdir(FRONTEND_DIST_DIR):
-    app.mount("/", StaticFiles(directory=FRONTEND_DIST_DIR, html=True), name="frontend")
+    app.mount("/", FrontendFiles(directory=FRONTEND_DIST_DIR, html=True), name="frontend")
 
 
 if __name__ == "__main__":
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    # Solo este equipo: los demás dispositivos entran con tailscale serve (configurar_tailscale.bat)
+    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)

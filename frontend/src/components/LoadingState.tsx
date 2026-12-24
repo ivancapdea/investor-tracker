@@ -16,7 +16,7 @@ export const LoadingState: React.FC<LoadingStateProps> = ({
       </div>
       <h3 className="text-base font-medium text-zinc-200">{message}</h3>
       <p className="text-xs text-zinc-500 mt-1 max-w-sm">
-        Conectando con el servidor FastAPI para obtener las cotizaciones de CoinGecko y Skinport...
+        Leyendo tus posiciones y sus últimas cotizaciones...
       </p>
     </div>
   );

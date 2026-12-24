@@ -1,12 +1,47 @@
+' Inicia la aplicacion en segundo plano y abre el navegador cuando el servidor responde
+Option Explicit
+Dim fso, shell, appDir, python, logFile, i
+
 Set fso = CreateObject("Scripting.FileSystemObject")
-Set WshShell = CreateObject("WScript.Shell")
-
+Set shell = CreateObject("WScript.Shell")
 appDir = fso.GetParentFolderName(WScript.ScriptFullName)
-cmd = "cmd /c cd /d """ & appDir & """ && uvicorn main:app --host 0.0.0.0 --port 8000"
+logFile = appDir & "\servidor.log"
+shell.CurrentDirectory = appDir
 
-' Ejecutar FastAPI en segundo plano sin ventana de consola (0 = oculto, False = asíncrono)
-WshShell.Run cmd, 0, False
+If Not ServerReady() Then
+    ' Usar el entorno virtual si tiene las dependencias; si no, el Python del sistema
+    python = appDir & "\venv\Scripts\python.exe"
+    If Not fso.FileExists(python) Then
+        python = "python"
+    ElseIf shell.Run("""" & python & """ -c ""import fastapi, uvicorn, sqlalchemy, dotenv""", 0, True) <> 0 Then
+        python = "python"
+    End If
 
-' Esperar 2 segundos y abrir la aplicación en el navegador predeterminado
-WScript.Sleep 2000
-WshShell.Run "http://localhost:8000", 1, False
+    ' Solo escucha en este equipo; los demas dispositivos entran con tailscale serve
+    ' 0 = ventana oculta, False = no esperar
+    shell.Run "cmd /c """"" & python & """ -m uvicorn main:app --app-dir """ & appDir & _
+        """ --host 127.0.0.1 --port 8000 > """ & logFile & """ 2>&1""", 0, False
+
+    For i = 1 To 60
+        If ServerReady() Then Exit For
+        WScript.Sleep 500
+    Next
+End If
+
+If ServerReady() Then
+    shell.Run "http://localhost:8000", 1, False
+Else
+    MsgBox "El servidor no ha arrancado. Revisa el archivo:" & vbCrLf & logFile, vbExclamation, "Investment Tracker"
+End If
+
+Function ServerReady()
+    Dim http
+    ServerReady = False
+    On Error Resume Next
+    Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    http.setTimeouts 1000, 1000, 1000, 2000
+    http.open "GET", "http://127.0.0.1:8000/api/health", False
+    http.send
+    If Err.Number = 0 Then ServerReady = (http.status = 200)
+    On Error GoTo 0
+End Function

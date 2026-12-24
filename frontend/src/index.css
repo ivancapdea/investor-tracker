@@ -1,5 +1,18 @@
 @import "tailwindcss";
 
+/* Valores comunes de diseño: usarlos en lugar de colores, anchos o tamaños sueltos */
+@theme {
+  /* Superficies opacas, de más hundida a más elevada */
+  --color-surface-inset: #0d0d0f;
+  --color-surface: #141417;
+  --color-surface-hover: #1c1c20;
+  /* Texto secundario más pequeño permitido */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  /* Ancho máximo de cabecera, contenido y pie */
+  --container-page: 90rem;
+}
+
 @layer base {
   * {
     box-sizing: border-box;
@@ -7,6 +20,7 @@
   body {
     margin: 0;
     min-height: 100vh;
+    color-scheme: dark; /* calendario, selectores y barras nativas */
     background-color: #09090b;
     color: #f4f4f5;
     font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
@@ -28,4 +42,20 @@
 }
 ::-webkit-scrollbar-thumb:hover {
   background: #3f3f46;
+}
+
+@layer components {
+  /* Campos y etiquetas de los formularios */
+  .field {
+    @apply w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 placeholder-zinc-500 tabular-nums transition-colors focus:outline-none focus:border-emerald-500/60;
+  }
+  .field-label {
+    @apply block mb-1.5 text-xs font-medium text-zinc-300;
+  }
+  .btn-secondary {
+    @apply px-4 py-2 rounded-lg text-sm font-medium text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed;
+  }
 }

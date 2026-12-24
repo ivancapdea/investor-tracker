@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, type ReactNode } from 'react';
 import {
   TrendingUp,
   TrendingDown,
@@ -6,14 +6,16 @@ import {
   PiggyBank,
   Coins,
   Crosshair,
-  Percent,
+  CalendarClock,
   Receipt,
   ChevronDown,
   ChevronUp,
   Trash2,
   Scale,
+  type LucideIcon,
 } from 'lucide-react';
 import type {
+  AssetTypeSummary,
   CryptoInvestment,
   SkinInvestment,
   PortfolioSummary,
@@ -22,13 +24,21 @@ import type {
   PortfolioSnapshot,
 } from '../../types/investments';
 import { getSnapshots } from '../../services/api';
+import { PnlCell } from '../../components/PnlCell';
 import { PortfolioCharts } from './PortfolioCharts';
 import {
+  formatAmount,
   formatMaskedCurrency,
   formatMaskedPercentage,
-  getSkinValuationPrice,
+  formatMaskedPnl,
+  formatMaskedPrice,
+  formatShare,
+  formatSince,
+  getCryptoValuationPrice,
   getSkinSteamValuationPrice,
-  getCryptoValuationPriceEur,
+  getSkinValuationPrice,
+  pnlColor,
+  privacyClass,
 } from '../../utils/formatters';
 
 interface PortfolioOverviewProps {
@@ -41,6 +51,156 @@ interface PortfolioOverviewProps {
   valuationMode?: ValuationMode;
   onDeleteTrade?: (tradeId: number) => void;
 }
+
+interface KpiCardProps {
+  label: string;
+  icon: LucideIcon;
+  iconColor: string;
+  value: string;
+  valueColor?: string;
+  detail: ReactNode;
+  title?: string;
+  isAnonymized: boolean;
+}
+
+/** Indicador principal de la cartera. */
+const KpiCard: React.FC<KpiCardProps> = ({
+  label,
+  icon: Icon,
+  iconColor,
+  value,
+  valueColor = 'text-zinc-100',
+  detail,
+  title,
+  isAnonymized,
+}) => (
+  <div title={title} className="p-4 rounded-2xl bg-surface border border-zinc-800 shadow-lg">
+    <div className="flex items-center justify-between gap-2 text-zinc-400 mb-2">
+      <span className="text-2xs font-medium uppercase tracking-wider">{label}</span>
+      <div className={`p-1.5 rounded-lg bg-zinc-800 ${iconColor}`}>
+        <Icon className="w-4 h-4" />
+      </div>
+    </div>
+    <div
+      className={`text-xl sm:text-2xl font-extrabold tracking-tight tabular-nums ${valueColor} ${privacyClass(isAnonymized)}`}
+    >
+      {value}
+    </div>
+    <div className="mt-1.5 text-2xs text-zinc-400 tabular-nums">{detail}</div>
+  </div>
+);
+
+interface CategoryCardProps {
+  title: string;
+  icon: LucideIcon;
+  accent: 'amber' | 'purple';
+  data: AssetTypeSummary;
+  valueNote?: string;
+  onClick: () => void;
+  isAnonymized: boolean;
+}
+
+/** Totales de un tipo de activo; abre su tabla al pulsarla. */
+const CategoryCard: React.FC<CategoryCardProps> = ({
+  title,
+  icon: Icon,
+  accent,
+  data,
+  valueNote,
+  onClick,
+  isAnonymized,
+}) => {
+  const mask = privacyClass(isAnonymized);
+  const colors =
+    accent === 'amber'
+      ? { icon: 'bg-amber-500/10 text-amber-400 border-amber-500/20', title: 'group-hover:text-amber-400' }
+      : { icon: 'bg-purple-500/10 text-purple-400 border-purple-500/20', title: 'group-hover:text-purple-400' };
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="w-full p-5 rounded-2xl bg-surface border border-zinc-800 hover:border-zinc-700 transition-colors cursor-pointer shadow-lg group text-left"
+    >
+      <span className="flex items-center justify-between gap-3 mb-4">
+        <span className="flex items-center gap-3">
+          <span className={`p-2 rounded-lg border ${colors.icon}`}>
+            <Icon className="w-5 h-5" />
+          </span>
+          <span>
+            <span className={`block text-base font-bold text-zinc-100 transition-colors ${colors.title}`}>
+              {title}
+            </span>
+            <span className="block text-xs text-zinc-400">
+              {data.count} {data.count === 1 ? 'posición' : 'posiciones'}
+            </span>
+          </span>
+        </span>
+        <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700/60 tabular-nums whitespace-nowrap">
+          {formatShare(data.allocation_percentage)} de la cartera
+        </span>
+      </span>
+
+      <span className="grid grid-cols-3 gap-4 pt-3 border-t border-zinc-800 tabular-nums">
+        <span>
+          <span className="text-xs text-zinc-400 block">Valor</span>
+          <span className={`text-lg font-bold text-zinc-100 block ${mask}`}>
+            {formatMaskedCurrency(data.total_value_eur, isAnonymized)}
+          </span>
+          {valueNote && <span className={`text-2xs text-zinc-500 block ${mask}`}>{valueNote}</span>}
+        </span>
+        <span>
+          <span className="text-xs text-zinc-400 block">Inversión</span>
+          <span className={`text-lg font-bold text-zinc-100 block ${mask}`}>
+            {formatMaskedCurrency(data.total_invested_eur, isAnonymized)}
+          </span>
+        </span>
+        <span>
+          <span className="text-xs text-zinc-400 block">PnL</span>
+          <span className={`text-lg font-bold block ${pnlColor(data.pnl_eur)} ${mask}`}>
+            {formatMaskedPnl(data.pnl_eur, isAnonymized)}
+          </span>
+          <span className={`text-2xs block ${pnlColor(data.pnl_eur)} ${mask}`}>
+            {formatMaskedPercentage(data.pnl_percentage, isAnonymized)}
+          </span>
+        </span>
+      </span>
+    </button>
+  );
+};
+
+interface RankedAsset {
+  name: string;
+  type: string;
+  value: number;
+  pnlEur: number;
+  pnlPct: number;
+}
+
+/** Posición con la rentabilidad más alta o más baja. */
+const HighlightCard: React.FC<{ label: string; asset: RankedAsset; isAnonymized: boolean }> = ({
+  label,
+  asset,
+  isAnonymized,
+}) => (
+  <div className="p-4 rounded-2xl bg-surface border border-zinc-800 shadow-lg flex items-center justify-between gap-4">
+    <div className="min-w-0">
+      <span className="text-2xs font-medium text-zinc-400 uppercase tracking-wider block">{label}</span>
+      <span className="text-sm font-bold text-zinc-100 block truncate" title={asset.name}>
+        {asset.name}
+      </span>
+      <span className="text-xs text-zinc-500 block tabular-nums">
+        {asset.type} • Valor:{' '}
+        <span className={privacyClass(isAnonymized)}>
+          {formatMaskedCurrency(asset.value, isAnonymized)}
+        </span>
+      </span>
+    </div>
+    <div className="text-right text-sm tabular-nums shrink-0">
+      <PnlCell eur={asset.pnlEur} pct={asset.pnlPct} isAnonymized={isAnonymized} />
+    </div>
+  </div>
+);
 
 export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   summary,
@@ -79,26 +239,23 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
     };
   }, [cryptos, skins, summary.total_value_eur]);
 
-  const isPositivePnL = summary.total_pnl_eur >= 0;
-  const cryptoPositive = summary.crypto.pnl_eur >= 0;
-  const skinsPositive = summary.skins.pnl_eur >= 0;
   const realizedPnL = summary.total_realized_pnl_eur ?? 0;
-  const isPositiveRealized = realizedPnL >= 0;
+  const dayChange = summary.day_change;
   const skinsSteamTotalValue = skins.reduce(
     (acc, s) => acc + getSkinSteamValuationPrice(s, valuationMode) * s.amount,
     0
   );
 
   // Encontrar el mejor y peor activo por rentabilidad según el modo de valoración activo
-  const allAssets = [
+  const allAssets: RankedAsset[] = [
     ...cryptos.map((c) => {
-      const valEurUnit = getCryptoValuationPriceEur(c.current_price_eur, valuationMode);
+      const valEurUnit = getCryptoValuationPrice(c.current_price_eur, valuationMode);
       const valTotal = valEurUnit * c.amount;
       const pnl = valTotal - c.total_invested_eur;
       const pct = c.total_invested_eur > 0 ? (pnl / c.total_invested_eur) * 100 : 0;
       return {
-        name: `${c.symbol} (${c.coin_id.toUpperCase()})`,
-        type: 'Crypto',
+        name: c.symbol.toUpperCase(),
+        type: 'Cripto',
         pnlPct: pct,
         pnlEur: pnl,
         value: valTotal,
@@ -120,11 +277,14 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
     }),
   ];
 
-  const sortedByPnL = [...allAssets].sort((a, b) => b.pnlPct - a.pnlPct);
+  // Sin cotización no hay rentabilidad que comparar
+  const sortedByPnL = allAssets
+    .filter((asset) => asset.value > 0)
+    .sort((a, b) => b.pnlPct - a.pnlPct);
   const topGainer = sortedByPnL.length > 0 ? sortedByPnL[0] : null;
   const topLoser = sortedByPnL.length > 0 ? sortedByPnL[sortedByPnL.length - 1] : null;
 
-  const maskClass = isAnonymized ? 'blur-xs select-none tracking-wider' : '';
+  const maskClass = privacyClass(isAnonymized);
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -133,137 +293,76 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
         <div className="flex items-center gap-2.5 p-3 rounded-xl bg-emerald-950/30 border border-emerald-800/40 text-emerald-300 text-xs shadow-sm">
           <Scale className="w-4 h-4 shrink-0 text-emerald-400" />
           <span>
-            <strong>Valoración Neta activa:</strong> Valores de mercado y rentabilidades calculados tras descontar comisiones de liquidación (-2% CSFloat, -13.04% Steam Market [precio / 1.15], -5% mercados externos, -0.2% criptomonedas).
+            <strong>Valoración neta activa:</strong> los valores y rentabilidades descuentan la comisión de venta de cada mercado (CSFloat 2 %, Steam 13,04 %, otros mercados de skins 5 %, criptomonedas 0,2 %).
           </span>
         </div>
       )}
       
-      {/* Tarjetas Principales de KPIs */}
+      {/* Indicadores principales */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        
-        {/* Valor Total Actual */}
-        <div className="p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 shadow-lg relative overflow-hidden">
-          <div className="flex items-center justify-between text-zinc-400 mb-2">
-            <span className="text-[11px] font-medium uppercase tracking-wider flex items-center gap-1.5">
-              <span>Valor Actual</span>
-              {valuationMode === 'net' && (
-                <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-950 text-emerald-400 border border-emerald-800/60">
-                  NETO
-                </span>
-              )}
-            </span>
-            <div className="p-1.5 rounded-lg bg-zinc-800 text-emerald-400">
-              <Wallet className="w-4 h-4" />
-            </div>
-          </div>
-          <div className={`text-xl sm:text-2xl font-extrabold text-zinc-100 tracking-tight ${maskClass}`}>
-            {formatMaskedCurrency(summary.total_value_eur, isAnonymized)}
-          </div>
-          <div className="mt-1.5 text-[11px] text-zinc-400">
-            Suma de valor de mercado
-          </div>
-        </div>
-
-        {/* Capital Total Invertido */}
-        <div className="p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 shadow-lg relative overflow-hidden">
-          <div className="flex items-center justify-between text-zinc-400 mb-2">
-            <span className="text-[11px] font-medium uppercase tracking-wider">Capital Invertido</span>
-            <div className="p-1.5 rounded-lg bg-zinc-800 text-cyan-400">
-              <PiggyBank className="w-4 h-4" />
-            </div>
-          </div>
-          <div className={`text-xl sm:text-2xl font-extrabold text-zinc-100 tracking-tight ${maskClass}`}>
-            {formatMaskedCurrency(summary.total_invested_eur, isAnonymized)}
-          </div>
-          <div className="mt-1.5 text-[11px] text-zinc-400">
-            Coste histórico activo
-          </div>
-        </div>
-
-        {/* PnL Latente (Abierto) (€) */}
-        <div className="p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 shadow-lg relative overflow-hidden">
-          <div className="flex items-center justify-between text-zinc-400 mb-2">
-            <span className="text-[11px] font-medium uppercase tracking-wider">PnL Latente</span>
-            <div
-              className={`p-1.5 rounded-lg ${
-                isPositivePnL
-                  ? 'bg-emerald-950/60 text-emerald-400'
-                  : 'bg-rose-950/60 text-rose-400'
-              }`}
-            >
-              {isPositivePnL ? (
-                <TrendingUp className="w-4 h-4" />
-              ) : (
-                <TrendingDown className="w-4 h-4" />
-              )}
-            </div>
-          </div>
-          <div
-            className={`text-xl sm:text-2xl font-extrabold tracking-tight ${maskClass} ${
-              isPositivePnL ? 'text-emerald-400' : 'text-rose-400'
-            }`}
-          >
-            {isPositivePnL && !isAnonymized ? '+' : ''}
-            {formatMaskedCurrency(summary.total_pnl_eur, isAnonymized)}
-          </div>
-          <div className="mt-1.5 text-[11px] text-zinc-400">
-            {formatMaskedPercentage(summary.total_pnl_percentage, isAnonymized)} no realizado
-          </div>
-        </div>
-
-        {/* PnL Realizado (Cerrado) (€) */}
-        <div className="p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 shadow-lg relative overflow-hidden">
-          <div className="flex items-center justify-between text-zinc-400 mb-2">
-            <span className="text-[11px] font-medium uppercase tracking-wider">PnL Realizado</span>
-            <div
-              className={`p-1.5 rounded-lg ${
-                isPositiveRealized
-                  ? 'bg-emerald-950/60 text-emerald-400'
-                  : 'bg-rose-950/60 text-rose-400'
-              }`}
-            >
-              <Receipt className="w-4 h-4" />
-            </div>
-          </div>
-          <div
-            className={`text-xl sm:text-2xl font-extrabold tracking-tight ${maskClass} ${
-              isPositiveRealized ? 'text-emerald-400' : 'text-rose-400'
-            }`}
-          >
-            {isPositiveRealized && !isAnonymized && realizedPnL > 0 ? '+' : ''}
-            {formatMaskedCurrency(realizedPnL, isAnonymized)}
-          </div>
-          <div className="mt-1.5 text-[11px] text-zinc-400">
-            Beneficio cerrado ({realizedTrades.length} ventas)
-          </div>
-        </div>
-
-        {/* Rentabilidad Global (%) */}
-        <div className="p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 shadow-lg relative overflow-hidden">
-          <div className="flex items-center justify-between text-zinc-400 mb-2">
-            <span className="text-[11px] font-medium uppercase tracking-wider">Retorno Cartera</span>
-            <div
-              className={`p-1.5 rounded-lg ${
-                isPositivePnL
-                  ? 'bg-emerald-950/60 text-emerald-400'
-                  : 'bg-rose-950/60 text-rose-400'
-              }`}
-            >
-              <Percent className="w-4 h-4" />
-            </div>
-          </div>
-          <div
-            className={`text-xl sm:text-2xl font-extrabold tracking-tight ${maskClass} ${
-              isPositivePnL ? 'text-emerald-400' : 'text-rose-400'
-            }`}
-          >
-            {formatMaskedPercentage(summary.total_pnl_percentage, isAnonymized)}
-          </div>
-          <div className="mt-1.5 text-[11px] text-zinc-400">
-            Rentabilidad ponderada
-          </div>
-        </div>
-
+        <KpiCard
+          label={valuationMode === 'net' ? 'Valor actual neto' : 'Valor actual'}
+          icon={Wallet}
+          iconColor="text-emerald-400"
+          value={formatMaskedCurrency(summary.total_value_eur, isAnonymized)}
+          detail="Suma a precio de mercado"
+          isAnonymized={isAnonymized}
+        />
+        <KpiCard
+          label="Variación de hoy"
+          icon={CalendarClock}
+          iconColor={dayChange ? pnlColor(dayChange.eur) : 'text-zinc-400'}
+          value={dayChange ? formatMaskedPnl(dayChange.eur, isAnonymized) : '—'}
+          valueColor={dayChange ? pnlColor(dayChange.eur) : 'text-zinc-500'}
+          detail={
+            dayChange ? (
+              <>
+                <span className={maskClass}>
+                  {formatMaskedPercentage(dayChange.pct, isAnonymized)}
+                </span>{' '}
+                {formatSince(dayChange.since)}
+                {dayChange.missing > 0 && ` • ${dayChange.missing} sin referencia`}
+              </>
+            ) : (
+              'Disponible a partir de mañana'
+            )
+          }
+          title="Cambio de precio de tus posiciones actuales desde el último precio del día anterior. Las compradas después cuentan desde su precio de compra."
+          isAnonymized={isAnonymized}
+        />
+        <KpiCard
+          label="Capital invertido"
+          icon={PiggyBank}
+          iconColor="text-cyan-400"
+          value={formatMaskedCurrency(summary.total_invested_eur, isAnonymized)}
+          detail="Coste de las posiciones abiertas"
+          isAnonymized={isAnonymized}
+        />
+        <KpiCard
+          label="PnL latente"
+          icon={summary.total_pnl_eur >= 0 ? TrendingUp : TrendingDown}
+          iconColor={pnlColor(summary.total_pnl_eur)}
+          value={formatMaskedPnl(summary.total_pnl_eur, isAnonymized)}
+          valueColor={pnlColor(summary.total_pnl_eur)}
+          detail={
+            <>
+              <span className={maskClass}>
+                {formatMaskedPercentage(summary.total_pnl_percentage, isAnonymized)}
+              </span>{' '}
+              sobre lo invertido
+            </>
+          }
+          isAnonymized={isAnonymized}
+        />
+        <KpiCard
+          label="PnL realizado"
+          icon={Receipt}
+          iconColor={pnlColor(realizedPnL)}
+          value={formatMaskedPnl(realizedPnL, isAnonymized)}
+          valueColor={pnlColor(realizedPnL)}
+          detail={`${realizedTrades.length} ${realizedTrades.length === 1 ? 'venta cerrada' : 'ventas cerradas'}`}
+          isAnonymized={isAnonymized}
+        />
       </div>
 
       {/* Gráficos de Evolución Temporal y Distribución por Activo (Recharts) */}
@@ -276,141 +375,32 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
         valuationMode={valuationMode}
       />
 
-      {/* Desglose por Clase de Activo (Criptomonedas vs CS Skins) */}
+      {/* Desglose por tipo de activo */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        
-        {/* Tarjeta Criptomonedas */}
-        <div
+        <CategoryCard
+          title="Criptomonedas"
+          icon={Coins}
+          accent="amber"
+          data={summary.crypto}
           onClick={() => onSelectTab('crypto')}
-          className="p-6 rounded-2xl bg-zinc-900/90 border border-zinc-800 hover:border-zinc-700 transition-all cursor-pointer shadow-lg group relative"
-        >
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                <Coins className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-zinc-100 group-hover:text-amber-400 transition-colors">
-                  Criptomonedas
-                </h3>
-                <span className="text-xs text-zinc-500">
-                  {summary.crypto.count} posiciones registradas
-                </span>
-              </div>
-            </div>
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700/60">
-              {summary.crypto.allocation_percentage.toFixed(1)}% cartera
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4 pt-3 border-t border-zinc-800/80">
-            <div>
-              <span className="text-xs text-zinc-400 block">Valor Actual</span>
-              <span className={`text-lg font-bold text-zinc-100 ${maskClass}`}>
-                {formatMaskedCurrency(summary.crypto.total_value_eur, isAnonymized)}
-              </span>
-            </div>
-            <div>
-              <span className="text-xs text-zinc-400 block">Inversión</span>
-              <span className={`text-lg font-bold text-zinc-100 ${maskClass}`}>
-                {formatMaskedCurrency(summary.crypto.total_invested_eur, isAnonymized)}
-              </span>
-            </div>
-            <div>
-              <span className="text-xs text-zinc-400 block">PnL (€)</span>
-              <span
-                className={`text-sm font-semibold ${maskClass} ${
-                  cryptoPositive ? 'text-emerald-400' : 'text-rose-400'
-                }`}
-              >
-                {cryptoPositive && !isAnonymized ? '+' : ''}
-                {formatMaskedCurrency(summary.crypto.pnl_eur, isAnonymized)}
-              </span>
-            </div>
-            <div>
-              <span className="text-xs text-zinc-400 block">Rentabilidad</span>
-              <span
-                className={`text-sm font-semibold ${maskClass} ${
-                  cryptoPositive ? 'text-emerald-400' : 'text-rose-400'
-                }`}
-              >
-                {formatMaskedPercentage(summary.crypto.pnl_percentage, isAnonymized)}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Tarjeta CS Skins */}
-        <div
+          isAnonymized={isAnonymized}
+        />
+        <CategoryCard
+          title="CS Skins"
+          icon={Crosshair}
+          accent="purple"
+          data={summary.skins}
+          valueNote={`Ref. Steam: ${formatMaskedCurrency(skinsSteamTotalValue, isAnonymized)}`}
           onClick={() => onSelectTab('skins')}
-          className="p-6 rounded-2xl bg-zinc-900/90 border border-zinc-800 hover:border-zinc-700 transition-all cursor-pointer shadow-lg group relative"
-        >
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-purple-500/10 text-purple-400 border border-purple-500/20">
-                <Crosshair className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-zinc-100 group-hover:text-purple-400 transition-colors">
-                  Counter-Strike Skins
-                </h3>
-                <span className="text-xs text-zinc-500">
-                  {summary.skins.count} posiciones registradas
-                </span>
-              </div>
-            </div>
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700/60">
-              {summary.skins.allocation_percentage.toFixed(1)}% cartera
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4 pt-3 border-t border-zinc-800/80">
-            <div>
-              <span className="text-xs text-zinc-400 block">Valor Actual (CSFloat)</span>
-              <span className={`text-lg font-bold text-zinc-100 block ${maskClass}`}>
-                {formatMaskedCurrency(summary.skins.total_value_eur, isAnonymized)}
-              </span>
-              <span className={`text-xs text-zinc-400 block mt-0.5 ${maskClass}`}>
-                Steam: {formatMaskedCurrency(skinsSteamTotalValue, isAnonymized)}
-              </span>
-            </div>
-            <div>
-              <span className="text-xs text-zinc-400 block">Inversión</span>
-              <span className={`text-lg font-bold text-zinc-100 ${maskClass}`}>
-                {formatMaskedCurrency(summary.skins.total_invested_eur, isAnonymized)}
-              </span>
-            </div>
-            <div>
-              <span className="text-xs text-zinc-400 block">PnL (€)</span>
-              <span
-                className={`text-sm font-semibold ${maskClass} ${
-                  skinsPositive ? 'text-emerald-400' : 'text-rose-400'
-                }`}
-              >
-                {skinsPositive && !isAnonymized ? '+' : ''}
-                {formatMaskedCurrency(summary.skins.pnl_eur, isAnonymized)}
-              </span>
-            </div>
-            <div>
-              <span className="text-xs text-zinc-400 block">Rentabilidad</span>
-              <span
-                className={`text-sm font-semibold ${maskClass} ${
-                  skinsPositive ? 'text-emerald-400' : 'text-rose-400'
-                }`}
-              >
-                {formatMaskedPercentage(summary.skins.pnl_percentage, isAnonymized)}
-              </span>
-            </div>
-          </div>
-        </div>
-
+          isAnonymized={isAnonymized}
+        />
       </div>
 
       {/* Barra de Distribución / Asignación de Cartera */}
-      <div className="p-5 rounded-2xl bg-zinc-900/70 border border-zinc-800">
+      <div className="p-5 rounded-2xl bg-surface border border-zinc-800 shadow-lg tabular-nums">
         <div className="flex items-center justify-between mb-3 text-xs">
-          <span className="font-semibold text-zinc-300 uppercase tracking-wider">
-            Distribución de Capital por Categoría
+          <span className="text-2xs font-medium text-zinc-400 uppercase tracking-wider">
+            Distribución por tipo de activo
           </span>
           <span className={`text-zinc-400 ${maskClass}`}>
             Total: {formatMaskedCurrency(summary.total_value_eur, isAnonymized)}
@@ -419,14 +409,14 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
 
         <div className="w-full h-3 rounded-full bg-zinc-800 overflow-hidden flex">
           <div
-            className="h-full bg-amber-500 transition-all duration-500"
+            className="h-full bg-amber-500 transition-[width] duration-500"
             style={{ width: `${Math.max(0, Math.min(100, summary.crypto.allocation_percentage))}%` }}
-            title={`Cripto: ${summary.crypto.allocation_percentage.toFixed(1)}%`}
+            title={`Cripto: ${formatShare(summary.crypto.allocation_percentage)}`}
           />
           <div
-            className="h-full bg-purple-500 transition-all duration-500"
+            className="h-full bg-purple-500 transition-[width] duration-500"
             style={{ width: `${Math.max(0, Math.min(100, summary.skins.allocation_percentage))}%` }}
-            title={`CS Skins: ${summary.skins.allocation_percentage.toFixed(1)}%`}
+            title={`CS Skins: ${formatShare(summary.skins.allocation_percentage)}`}
           />
         </div>
 
@@ -434,7 +424,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
           <div className="flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" />
             <span>
-              Cripto: {summary.crypto.allocation_percentage.toFixed(1)}% (
+              Cripto: {formatShare(summary.crypto.allocation_percentage)} (
               <span className={maskClass}>
                 {formatMaskedCurrency(summary.crypto.total_value_eur, isAnonymized)}
               </span>
@@ -444,7 +434,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
           <div className="flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-purple-500 inline-block" />
             <span>
-              CS Skins: {summary.skins.allocation_percentage.toFixed(1)}% (
+              CS Skins: {formatShare(summary.skins.allocation_percentage)} (
               <span className={maskClass}>
                 {formatMaskedCurrency(summary.skins.total_value_eur, isAnonymized)}
               </span>
@@ -454,100 +444,48 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
         </div>
       </div>
 
-      {/* Activos más destacados (Top gainer y top loser) */}
-      {(topGainer || topLoser) && (
+      {/* Mejor y peor posición */}
+      {topGainer && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {topGainer && (
-            <div className="p-4 rounded-xl bg-zinc-900/60 border border-emerald-950/80 flex items-center justify-between">
-              <div>
-                <span className="text-[11px] font-semibold text-emerald-400 uppercase tracking-wider block">
-                  Mejor Rendimiento
-                </span>
-                <span className="text-sm font-bold text-zinc-200">
-                  {topGainer.name}
-                </span>
-                <span className="text-xs text-zinc-500 block">
-                  {topGainer.type} • Valor:{' '}
-                  <span className={maskClass}>
-                    {formatMaskedCurrency(topGainer.value, isAnonymized)}
-                  </span>
-                </span>
-              </div>
-              <div className="text-right">
-                <span className={`text-sm font-bold text-emerald-400 ${maskClass}`}>
-                  {formatMaskedPercentage(topGainer.pnlPct, isAnonymized)}
-                </span>
-                <span className={`text-xs text-emerald-500/80 block ${maskClass}`}>
-                  {!isAnonymized && '+'}
-                  {formatMaskedCurrency(topGainer.pnlEur, isAnonymized)}
-                </span>
-              </div>
-            </div>
-          )}
-
+          <HighlightCard label="Mejor rendimiento" asset={topGainer} isAnonymized={isAnonymized} />
           {topLoser && topLoser !== topGainer && (
-            <div className="p-4 rounded-xl bg-zinc-900/60 border border-rose-950/80 flex items-center justify-between">
-              <div>
-                <span className="text-[11px] font-semibold text-rose-400 uppercase tracking-wider block">
-                  Menor Rendimiento
-                </span>
-                <span className="text-sm font-bold text-zinc-200">
-                  {topLoser.name}
-                </span>
-                <span className="text-xs text-zinc-500 block">
-                  {topLoser.type} • Valor:{' '}
-                  <span className={maskClass}>
-                    {formatMaskedCurrency(topLoser.value, isAnonymized)}
-                  </span>
-                </span>
-              </div>
-              <div className="text-right">
-                <span className={`text-sm font-bold text-rose-400 ${maskClass}`}>
-                  {formatMaskedPercentage(topLoser.pnlPct, isAnonymized)}
-                </span>
-                <span className={`text-xs text-rose-500/80 block ${maskClass}`}>
-                  {formatMaskedCurrency(topLoser.pnlEur, isAnonymized)}
-                </span>
-              </div>
-            </div>
+            <HighlightCard label="Peor rendimiento" asset={topLoser} isAnonymized={isAnonymized} />
           )}
         </div>
       )}
 
       {/* Sección de Operaciones Cerradas (Realized Trades) */}
-      <div className="rounded-2xl bg-zinc-900/80 border border-zinc-800 shadow-lg overflow-hidden">
+      <div className="rounded-2xl bg-surface border border-zinc-800 shadow-lg overflow-hidden tabular-nums">
         <button
           type="button"
+          aria-expanded={isTradesExpanded}
           onClick={() => setIsTradesExpanded(!isTradesExpanded)}
-          className="w-full flex items-center justify-between p-5 text-left hover:bg-zinc-800/30 transition-colors focus:outline-none"
+          className="w-full flex items-center justify-between p-5 text-left hover:bg-surface-hover transition-colors cursor-pointer"
         >
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+            <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
               <Receipt className="w-5 h-5" />
             </div>
             <div>
               <h3 className="text-base font-bold text-zinc-100 flex items-center gap-2">
-                <span>Operaciones Cerradas (PnL Realizado)</span>
-                <span className="text-xs font-mono font-normal px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400">
+                <span>Operaciones cerradas</span>
+                <span className="text-xs font-normal px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400">
                   {realizedTrades.length} {realizedTrades.length === 1 ? 'venta' : 'ventas'}
                 </span>
               </h3>
               <p className="text-xs text-zinc-400">
-                Historial de liquidaciones ejecutadas y rentabilidades consolidadas
+                Historial de ventas y su resultado
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-4">
             <div className="text-right hidden sm:block">
-              <span className="text-xs text-zinc-400 block">Total Realizado</span>
+              <span className="text-xs text-zinc-400 block">PnL realizado</span>
               <span
-                className={`text-sm font-mono font-bold ${maskClass} ${
-                  isPositiveRealized ? 'text-emerald-400' : 'text-rose-400'
-                }`}
+                className={`text-sm font-bold ${maskClass} ${pnlColor(realizedPnL)}`}
               >
-                {isPositiveRealized && !isAnonymized && realizedPnL > 0 ? '+' : ''}
-                {formatMaskedCurrency(realizedPnL, isAnonymized)}
+                {formatMaskedPnl(realizedPnL, isAnonymized)}
               </span>
             </div>
             <div className="p-1 rounded-lg text-zinc-400 hover:text-zinc-200">
@@ -563,27 +501,26 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
         {isTradesExpanded && (
           <div className="border-t border-zinc-800 overflow-x-auto">
             {realizedTrades.length === 0 ? (
-              <div className="py-12 text-center text-zinc-500 text-xs font-sans">
-                Aún no has registrado ninguna venta en tu cartera. Usa el menú de opciones (···) en Cripto o Skins para "Registrar Venta".
+              <div className="py-12 px-4 text-center text-zinc-500 text-xs">
+                Todavía no hay ventas. Regístralas desde el menú de cada posición, en Criptomonedas o CS Skins.
               </div>
             ) : (
-              <table className="w-full text-left text-xs text-zinc-300">
-                <thead className="bg-zinc-950/80 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 border-b border-zinc-800">
+              <table className="w-full text-left text-xs sm:text-sm text-zinc-300">
+                <thead className="bg-surface-inset text-2xs font-semibold uppercase tracking-wide text-zinc-400 border-b border-zinc-800">
                   <tr>
                     <th className="py-3 px-4">Fecha</th>
                     <th className="py-3 px-4">Activo</th>
                     <th className="py-3 px-4">Tipo</th>
-                    <th className="py-3 px-4 text-right">Cantidad Vendida</th>
-                    <th className="py-3 px-4 text-right">P. Compra (€)</th>
-                    <th className="py-3 px-4 text-right">P. Venta (€)</th>
-                    <th className="py-3 px-4 text-right">Total Percibido</th>
-                    <th className="py-3 px-4 text-right">PnL Realizado</th>
-                    <th className="py-3 px-3 text-center w-10"></th>
+                    <th className="py-3 px-4 text-right">Cantidad</th>
+                    <th className="py-3 px-4 text-right">P. compra</th>
+                    <th className="py-3 px-4 text-right">P. venta</th>
+                    <th className="py-3 px-4 text-right">Total percibido</th>
+                    <th className="py-3 px-4 text-right">PnL</th>
+                    <th className="relative py-3 px-3 text-center w-10"><span className="sr-only">Acciones</span></th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-zinc-800/60 font-mono">
+                <tbody className="divide-y divide-zinc-800/60">
                   {realizedTrades.map((t) => {
-                    const isPositive = t.pnl_eur >= 0;
                     const dateFormatted = t.sold_at
                       ? new Date(t.sold_at).toLocaleString('es-ES', {
                           day: '2-digit',
@@ -596,74 +533,64 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                     const totalReceived = t.sell_price_eur * t.amount_sold;
 
                     return (
-                      <tr key={t.id} className="hover:bg-zinc-800/30 transition-colors font-sans">
-                        <td className="py-3 px-4 text-xs font-mono text-zinc-400 whitespace-nowrap">
+                      <tr key={t.id} className="hover:bg-surface-hover transition-colors">
+                        <td className="py-3 px-4 text-xs text-zinc-400 whitespace-nowrap">
                           {dateFormatted}
                         </td>
                         <td className="py-3 px-4 font-medium text-zinc-100">
                           <div className="flex items-center gap-2">
                             <span className="font-bold">{t.asset_name}</span>
                             {t.detail && (
-                              <span className="px-1.5 py-0.5 text-[10px] font-normal bg-zinc-800 text-zinc-400 rounded">
+                              <span className="px-1.5 py-0.5 text-2xs font-normal bg-zinc-800 text-zinc-400 rounded">
                                 {t.detail}
                               </span>
                             )}
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-xs font-sans">
+                        <td className="py-3 px-4 text-xs">
                           <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                            className={`px-2 py-0.5 rounded-md text-2xs font-semibold ${
                               t.asset_type === 'crypto'
                                 ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
                                 : 'bg-purple-500/10 text-purple-400 border border-purple-500/20'
                             }`}
                           >
-                            {t.asset_type}
+                            {t.asset_type === 'crypto' ? 'Cripto' : 'Skin'}
                           </span>
                         </td>
-                        <td className="py-3 px-4 text-right font-mono text-zinc-200">
-                          {t.amount_sold.toLocaleString('es-ES', { maximumFractionDigits: 6 })}
+                        <td className="py-3 px-4 text-right text-zinc-200">
+                          {formatAmount(t.amount_sold, 6)}
                         </td>
-                        <td className={`py-3 px-4 text-right font-mono text-zinc-400 ${maskClass}`}>
-                          {formatMaskedCurrency(t.buy_price_eur, isAnonymized)}
+                        <td className={`py-3 px-4 text-right text-zinc-400 ${maskClass}`}>
+                          {formatMaskedPrice(t.buy_price_eur, isAnonymized)}
                         </td>
-                        <td className={`py-3 px-4 text-right font-mono text-zinc-200 ${maskClass}`}>
-                          {formatMaskedCurrency(t.sell_price_eur, isAnonymized)}
+                        <td className={`py-3 px-4 text-right text-zinc-200 ${maskClass}`}>
+                          {formatMaskedPrice(t.sell_price_eur, isAnonymized)}
                         </td>
-                        <td className={`py-3 px-4 text-right font-mono font-medium text-zinc-100 ${maskClass}`}>
+                        <td className={`py-3 px-4 text-right font-semibold text-zinc-100 ${maskClass}`}>
                           {formatMaskedCurrency(totalReceived, isAnonymized)}
                         </td>
-                        <td className="py-3 px-4 text-right font-sans">
-                          <div
-                            className={`inline-flex items-center gap-1 font-semibold text-xs ${maskClass} ${
-                              isPositive ? 'text-emerald-400' : 'text-rose-400'
-                            }`}
-                          >
-                            {isPositive ? (
-                              <TrendingUp className="w-3.5 h-3.5" />
-                            ) : (
-                              <TrendingDown className="w-3.5 h-3.5" />
-                            )}
-                            <span>{formatMaskedPercentage(t.pnl_percentage, isAnonymized)}</span>
-                          </div>
-                          <div
-                            className={`text-[11px] font-mono ${maskClass} ${
-                              isPositive ? 'text-emerald-500/80' : 'text-rose-500/80'
-                            }`}
-                          >
-                            {isPositive && !isAnonymized ? '+' : ''}
-                            {formatMaskedCurrency(t.pnl_eur, isAnonymized)}
-                          </div>
+                        <td className="py-3 px-4 text-right">
+                          <PnlCell
+                            eur={t.pnl_eur}
+                            pct={t.pnl_percentage}
+                            isAnonymized={isAnonymized}
+                          />
+                          {t.fees_eur > 0 && (
+                            <div className={`text-2xs text-zinc-500 ${maskClass}`}>
+                              Comisiones: {formatMaskedCurrency(t.fees_eur, isAnonymized)}
+                            </div>
+                          )}
                         </td>
 
                         {/* Botón Eliminar Registro de Venta */}
-                        <td className="py-3 px-3 text-center font-sans">
+                        <td className="py-3 px-3 text-center">
                           <button
                             type="button"
                             onClick={() => {
                               if (
                                 window.confirm(
-                                  `¿Estás seguro de que deseas eliminar la operación cerrada de "${t.asset_name}" (${t.amount_sold} u.) del historial de ventas?`
+                                  `¿Estás seguro de que deseas eliminar la operación cerrada de "${t.asset_name}" (${formatAmount(t.amount_sold)} u.) del historial de ventas?`
                                 )
                               ) {
                                 onDeleteTrade?.(t.id);

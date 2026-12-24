@@ -1,5 +1,22 @@
-from typing import Optional, Literal
-from pydantic import BaseModel, Field
+from datetime import date, datetime, timedelta
+from typing import Annotated, Literal, Optional
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+
+
+def _validate_past_date(value: date) -> date:
+    # Un día de margen: el navegador puede ir por delante de la hora del servidor
+    if value > date.today() + timedelta(days=1):
+        raise ValueError("La fecha no puede ser futura.")
+    if value < date(2009, 1, 1):
+        raise ValueError("La fecha no puede ser anterior a 2009.")
+    return value
+
+
+FechaPasada = Annotated[date, AfterValidator(_validate_past_date)]
+Cantidad = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+Importe = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+FloatSkin = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 
 
 class NuevaInversion(BaseModel):
@@ -9,29 +26,128 @@ class NuevaInversion(BaseModel):
     # Campos para Crypto
     coin_id: Optional[str] = Field(None, description="Identificador para la API (ej: 'bitcoin', 'ethereum')")
     symbol: Optional[str] = Field(None, description="Ticker de la moneda (ej: 'BTC', 'ETH')")
+    buy_currency: Literal["USD", "EUR"] = Field("USD", description="Moneda de buy_price en crypto")
     # Campos para Skin
     market_hash_name: Optional[str] = Field(None, description="Nombre de mercado de Steam del item")
     wear: Optional[str] = Field(None, description="Exterior/desgaste (ej: 'Field-Tested')")
-    float_value: Optional[float] = Field(None, description="Float del arma (opcional)")
+    float_value: Optional[FloatSkin] = Field(None, description="Float del arma (opcional)")
     # Campos comunes
-    amount: float = Field(..., gt=0, description="Cantidad adquirida")
-    buy_price: float = Field(..., ge=0, description="Precio unitario de compra (USD para crypto, EUR para skins)")
+    amount: Cantidad = Field(..., description="Cantidad adquirida")
+    buy_price: Importe = Field(..., description="Precio unitario (buy_currency en crypto, EUR en skins)")
+    buy_date: Optional[FechaPasada] = Field(None, description="Fecha de compra")
+    fee_eur: Importe = Field(0.0, description="Comisión total de la compra en EUR")
 
 
 class EditarInversion(BaseModel):
-    """Esquema de entrada para actualizar una posición existente."""
+    """
+    Esquema de entrada para actualizar una posición existente.
+    Un campo opcional ausente se conserva; enviado como null, se borra.
+    """
 
-    amount: float = Field(..., gt=0, description="Cantidad")
-    buy_price: float = Field(..., ge=0, description="Precio unitario de compra (USD para crypto, EUR para skins)")
+    amount: Cantidad = Field(..., description="Cantidad")
+    buy_price: Importe = Field(..., description="Precio unitario de compra (USD para crypto, EUR para skins)")
     symbol: Optional[str] = Field(None, description="Ticker de la moneda (ej: 'BTC', 'ETH')")
     coin_id: Optional[str] = Field(None, description="Identificador CoinGecko (ej: 'bitcoin')")
     market_hash_name: Optional[str] = Field(None, description="Nombre de mercado de Steam del item")
     wear: Optional[str] = Field(None, description="Exterior/desgaste (ej: 'Field-Tested')")
-    float_value: Optional[float] = Field(None, description="Float del arma (opcional)")
+    float_value: Optional[FloatSkin] = Field(None, description="Float del arma (opcional)")
+    buy_date: Optional[FechaPasada] = Field(None, description="Fecha de compra")
+    fee_eur: Optional[Importe] = Field(None, description="Comisión total de la compra en EUR")
 
 
 class RegistrarVenta(BaseModel):
     """Esquema de entrada para registrar una venta parcial o total."""
 
-    amount_sold: float = Field(..., gt=0, description="Cantidad a vender")
-    sell_price: float = Field(..., ge=0, description="Precio unitario de venta (USD para crypto, EUR para skins)")
+    amount_sold: Cantidad = Field(..., description="Cantidad a vender")
+    sell_price: Importe = Field(..., description="Precio unitario de venta (USD para crypto, EUR para skins)")
+    sold_on: Optional[FechaPasada] = Field(None, description="Fecha de la venta (hoy si se omite)")
+    fee_eur: Importe = Field(0.0, description="Comisión de la venta en EUR")
+
+
+# ------------------------------------------------------------------------------
+# Copia de seguridad JSON (GET /api/export/json y POST /api/import/json)
+# ------------------------------------------------------------------------------
+
+
+class _BackupRow(BaseModel):
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
+
+
+class CryptoBackup(_BackupRow):
+    id: int
+    coin_id: str
+    symbol: str
+    coingecko_id: Optional[str] = None
+    amount: float = Field(gt=0)
+    buy_price: float = Field(ge=0)
+    buy_fx_rate: Optional[float] = Field(None, gt=0)
+    buy_fx_estimated: Optional[bool] = None
+    buy_date: Optional[date] = None
+    fee_eur: Optional[float] = None
+    last_price_usd: Optional[float] = None
+    last_price_eur: Optional[float] = None
+    prices_updated_at: Optional[datetime] = None
+
+
+class SkinBackup(_BackupRow):
+    id: int
+    market_hash_name: str
+    wear: Optional[str] = None
+    float_value: Optional[float] = None
+    amount: int = Field(gt=0)
+    buy_price: float = Field(ge=0)
+    buy_date: Optional[date] = None
+    fee_eur: Optional[float] = None
+    last_csfloat_price: Optional[float] = None
+    last_steam_price: Optional[float] = None
+    last_skinport_price: Optional[float] = None
+    external_prices: dict[str, float] = {}
+    prices_updated_at: Optional[datetime] = None
+
+
+class TradeBackup(_BackupRow):
+    id: int
+    asset_type: Literal["crypto", "skin"]
+    asset_name: str
+    detail: Optional[str] = None
+    amount_sold: float
+    buy_price_eur: float
+    sell_price_eur: float
+    pnl_eur: float
+    pnl_percentage: float
+    buy_date: Optional[date] = None
+    fees_eur: Optional[float] = None
+    sold_at: Optional[datetime] = None
+
+
+class SnapshotBackup(_BackupRow):
+    id: int
+    date: date
+    total_value_eur: float
+    min_value_eur: Optional[float] = None
+    max_value_eur: Optional[float] = None
+    total_invested_eur: float
+    crypto_value_eur: float
+    skins_value_eur: float
+    realized_pnl_eur: float = 0.0
+    created_at: Optional[datetime] = None
+
+
+class PriceHistoryBackup(_BackupRow):
+    asset_type: Literal["crypto", "skin"]
+    asset_key: str
+    day: date
+    price_eur: float = Field(gt=0)
+    price_usd: Optional[float] = None
+    steam_price_eur: Optional[float] = None
+    source: str
+
+
+class CopiaSeguridad(_BackupRow):
+    usd_eur_rate: Optional[float] = Field(None, gt=0)
+    crypto_investments: list[CryptoBackup]
+    skin_investments: list[SkinBackup]
+    realized_trades: list[TradeBackup]
+    portfolio_snapshots: list[SnapshotBackup]
+    # Ausente en copias antiguas: en ese caso se conserva el histórico actual
+    price_history: Optional[list[PriceHistoryBackup]] = None

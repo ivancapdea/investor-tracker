@@ -1,10 +1,18 @@
-from sqlalchemy import create_engine, Column, Integer, String, Float, Text, DateTime, text
-from sqlalchemy.orm import declarative_base, sessionmaker
-from datetime import datetime
 import json
+import os
+import sqlite3
+from datetime import datetime
+from pathlib import Path
 
-# Configuración del motor SQLite
-engine = create_engine('sqlite:///inversiones.db', echo=False)
+from sqlalchemy import Boolean, create_engine, Column, Integer, String, Float, Text, DateTime, text
+from sqlalchemy.orm import declarative_base, sessionmaker
+
+# Ruta absoluta: la base usada no depende de la carpeta desde la que se arranque la app.
+# INVESTOR_DB_PATH permite apuntar a otra base (por ejemplo, en los tests).
+DB_PATH = Path(os.getenv("INVESTOR_DB_PATH") or Path(__file__).resolve().parent / "inversiones.db")
+BACKUP_DIR = DB_PATH.parent / "backups"
+
+engine = create_engine(f"sqlite:///{DB_PATH.as_posix()}", echo=False, connect_args={"timeout": 30})
 Base = declarative_base()
 SessionLocal = sessionmaker(bind=engine)
 
@@ -15,7 +23,13 @@ class CryptoInvestment(Base):
     coin_id = Column(String, nullable=False) # ej: 'bitcoin', 'ethereum'
     symbol = Column(String, nullable=False)  # ej: 'BTC', 'ETH'
     amount = Column(Float, nullable=False)
-    buy_price = Column(Float, nullable=False)
+    buy_price = Column(Float, nullable=False)  # precio unitario en USD
+    # Cambio USD->EUR del día de la compra: fija el coste en EUR para que no varíe con el dólar
+    buy_fx_rate = Column(Float, nullable=True)
+    # True si el cambio no corresponde a una fecha de compra conocida
+    buy_fx_estimated = Column(Boolean, nullable=True)
+    buy_date = Column(String, nullable=True)   # 'YYYY-MM-DD'
+    fee_eur = Column(Float, nullable=True)     # comisión total de compra en EUR
     # Columnas persistentes para almacenar las últimas cotizaciones válidas
     last_price_usd = Column(Float, nullable=True)
     last_price_eur = Column(Float, nullable=True)
@@ -31,13 +45,17 @@ class SkinInvestment(Base):
     wear = Column(String, nullable=True)              # ej: 'Field-Tested'
     float_value = Column(Float, nullable=True)        # ej: 0.154
     amount = Column(Integer, nullable=False, default=1)
-    buy_price = Column(Float, nullable=False)
+    buy_price = Column(Float, nullable=False)  # precio unitario en EUR
+    buy_date = Column(String, nullable=True)   # 'YYYY-MM-DD'
+    fee_eur = Column(Float, nullable=True)     # comisión total de compra en EUR
     # Columnas persistentes para almacenar las últimas cotizaciones válidas
     last_csfloat_price = Column(Float, nullable=True)
     last_steam_price = Column(Float, nullable=True)
     last_skinport_price = Column(Float, nullable=True)
     # Precios de marketplaces secundarios en formato JSON (ej: {"Skinport": 4.55, "Buff163": 4.20})
     external_prices_json = Column(Text, nullable=True)
+    # Caídas abruptas a la espera de una segunda lectura que las confirme
+    pending_prices_json = Column(Text, nullable=True)
     # Fecha y hora de la última actualización exitosa de precios
     prices_updated_at = Column(DateTime, nullable=True)
 
@@ -90,6 +108,8 @@ class RealizedTrade(Base):
     pnl_eur = Column(Float, nullable=False)        # beneficio o pérdida neta en EUR
     pnl_percentage = Column(Float, nullable=False)
     sold_at = Column(DateTime, default=datetime.utcnow)
+    buy_date = Column(String, nullable=True)       # 'YYYY-MM-DD'
+    fees_eur = Column(Float, nullable=True)        # comisiones de compra y venta ya descontadas del PnL
 
 class AppSetting(Base):
     __tablename__ = 'app_settings'
@@ -113,56 +133,86 @@ class PortfolioSnapshot(Base):
     realized_pnl_eur = Column(Float, nullable=False, default=0.0)   # PnL realizado acumulado hasta esa fecha
     created_at = Column(DateTime, default=datetime.utcnow)
 
-# Crear las tablas en la base de datos si no existen y realizar migraciones automáticas
-def init_db():
-    Base.metadata.create_all(engine)
-    # Migración de columnas de caché si no existen en SQLite
+class PriceHistory(Base):
+    """Último precio confirmado de cada activo en cada día (UTC). Se conserva aunque se venda la posición."""
+    __tablename__ = 'price_history'
+
+    asset_type = Column(String, primary_key=True)      # 'crypto' o 'skin'
+    asset_key = Column(String, primary_key=True)       # ID de CoinGecko o market_hash_name completo
+    day = Column(String, primary_key=True)             # 'YYYY-MM-DD'
+    price_eur = Column(Float, nullable=False)          # precio usado en la valoración bruta
+    price_usd = Column(Float, nullable=True)           # solo criptomonedas
+    steam_price_eur = Column(Float, nullable=True)     # solo skins
+    source = Column(String, nullable=False)            # 'coingecko', 'csfloat', 'steam', 'external'...
+
+
+# Columnas añadidas después de la primera versión: {tabla: [(columna, tipo)]}
+_MIGRATIONS = {
+    "skin_investments": [
+        ("last_csfloat_price", "FLOAT"),
+        ("last_steam_price", "FLOAT"),
+        ("last_skinport_price", "FLOAT"),
+        ("external_prices_json", "TEXT"),
+        ("prices_updated_at", "DATETIME"),
+        ("buy_date", "TEXT"),
+        ("fee_eur", "FLOAT"),
+        ("pending_prices_json", "TEXT"),
+    ],
+    "crypto_investments": [
+        ("last_price_usd", "FLOAT"),
+        ("last_price_eur", "FLOAT"),
+        ("prices_updated_at", "DATETIME"),
+        ("coingecko_id", "TEXT"),
+        ("buy_fx_rate", "FLOAT"),
+        ("buy_fx_estimated", "BOOLEAN"),
+        ("buy_date", "TEXT"),
+        ("fee_eur", "FLOAT"),
+    ],
+    "portfolio_snapshots": [
+        ("min_value_eur", "FLOAT"),
+        ("max_value_eur", "FLOAT"),
+    ],
+    "realized_trades": [
+        ("buy_date", "TEXT"),
+        ("fees_eur", "FLOAT"),
+    ],
+}
+
+
+def backup_database(reason: str) -> Path | None:
+    """Copia la base a backups/ de forma consistente aunque la app esté en uso."""
+    if not DB_PATH.exists():
+        return None
+    BACKUP_DIR.mkdir(exist_ok=True)
+    target = BACKUP_DIR / f"inversiones_{datetime.now():%Y%m%d_%H%M%S_%f}_{reason}.db"
+    source = sqlite3.connect(DB_PATH)
+    copy = sqlite3.connect(target)
     try:
-        with engine.connect() as conn:
-            # 1. Columnas de caché para skin_investments
-            cursor_skins = conn.execute(text("PRAGMA table_info(skin_investments);")).fetchall()
-            existing_skin_cols = [row[1] for row in cursor_skins]
-            new_skin_columns = [
-                ("last_csfloat_price", "FLOAT"),
-                ("last_steam_price", "FLOAT"),
-                ("last_skinport_price", "FLOAT"),
-                ("external_prices_json", "TEXT"),
-                ("prices_updated_at", "DATETIME"),
-            ]
-            for col_name, col_type in new_skin_columns:
-                if col_name not in existing_skin_cols:
-                    conn.execute(text(f"ALTER TABLE skin_investments ADD COLUMN {col_name} {col_type};"))
-                    print(f"[DB] Columna '{col_name}' añadida a 'skin_investments'.")
+        source.backup(copy)
+    finally:
+        copy.close()
+        source.close()
+    print(f"[DB] Copia de seguridad creada: {target}")
+    return target
 
-            # 2. Columnas de caché para crypto_investments
-            cursor_crypto = conn.execute(text("PRAGMA table_info(crypto_investments);")).fetchall()
-            existing_crypto_cols = [row[1] for row in cursor_crypto]
-            new_crypto_columns = [
-                ("last_price_usd", "FLOAT"),
-                ("last_price_eur", "FLOAT"),
-                ("prices_updated_at", "DATETIME"),
-                ("coingecko_id", "TEXT"),
-            ]
-            for col_name, col_type in new_crypto_columns:
-                if col_name not in existing_crypto_cols:
-                    conn.execute(text(f"ALTER TABLE crypto_investments ADD COLUMN {col_name} {col_type};"))
-                    print(f"[DB] Columna '{col_name}' añadida a 'crypto_investments'.")
 
-            # 3. Columnas de rango intradía para portfolio_snapshots
-            cursor_snaps = conn.execute(text("PRAGMA table_info(portfolio_snapshots);")).fetchall()
-            existing_snap_cols = [row[1] for row in cursor_snaps]
-            new_snap_columns = [
-                ("min_value_eur", "FLOAT"),
-                ("max_value_eur", "FLOAT"),
-            ]
-            for col_name, col_type in new_snap_columns:
-                if col_name not in existing_snap_cols:
-                    conn.execute(text(f"ALTER TABLE portfolio_snapshots ADD COLUMN {col_name} {col_type};"))
-                    print(f"[DB] Columna '{col_name}' añadida a 'portfolio_snapshots'.")
+def init_db():
+    """Crea las tablas que falten y añade las columnas nuevas, con copia de seguridad previa."""
+    Base.metadata.create_all(engine)
+    with engine.connect() as conn:
+        missing = []
+        for table, columns in _MIGRATIONS.items():
+            existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table});"))}
+            missing += [(table, name, kind) for name, kind in columns if name not in existing]
+    if not missing:
+        return
 
-            conn.commit()
-    except Exception as e:
-        print(f"[DB] Error durante la comprobación de esquema: {e}")
+    backup_database("pre_migracion")
+    with engine.begin() as conn:
+        for table, name, kind in missing:
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {kind};"))
+            print(f"[DB] Columna '{name}' añadida a '{table}'.")
+
 
 if __name__ == "__main__":
     init_db()

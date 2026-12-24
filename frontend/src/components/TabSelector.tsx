@@ -18,7 +18,7 @@ export const TabSelector: React.FC<TabSelectorProps> = ({
   const tabs = [
     {
       id: 'overview' as TabId,
-      label: 'Resumen General',
+      label: 'Resumen',
       icon: LayoutDashboard,
       badge: null,
     },
@@ -37,7 +37,7 @@ export const TabSelector: React.FC<TabSelectorProps> = ({
   ];
 
   return (
-    <div className="flex border-b border-zinc-800 bg-zinc-900/50 rounded-xl p-1.5 gap-1.5 sm:gap-2 max-w-fit">
+    <div className="flex border border-zinc-800 bg-surface rounded-xl p-1 gap-1 max-w-fit">
       {tabs.map((tab) => {
         const Icon = tab.icon;
         const isActive = activeTab === tab.id;
@@ -45,8 +45,10 @@ export const TabSelector: React.FC<TabSelectorProps> = ({
         return (
           <button
             key={tab.id}
+            type="button"
+            aria-current={isActive ? 'page' : undefined}
             onClick={() => onTabChange(tab.id)}
-            className={`flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium transition-all cursor-pointer ${
+            className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-lg whitespace-nowrap text-xs sm:text-sm font-medium transition-all cursor-pointer ${
               isActive
                 ? 'bg-zinc-800 text-white shadow-sm border border-zinc-700/80 font-semibold'
                 : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/40 border border-transparent'
@@ -60,7 +62,7 @@ export const TabSelector: React.FC<TabSelectorProps> = ({
             <span>{tab.label}</span>
             {tab.badge !== null && (
               <span
-                className={`ml-1 px-1.5 py-0.2 rounded-full text-[11px] font-semibold transition-colors ${
+                className={`hidden sm:inline ml-1 px-1.5 py-px rounded-full text-2xs font-semibold transition-colors ${
                   isActive
                     ? 'bg-zinc-700 text-zinc-200'
                     : 'bg-zinc-800/80 text-zinc-500'

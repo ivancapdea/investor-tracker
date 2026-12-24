@@ -13,3 +13,7 @@ mis_secreto/
 # Ignorar archivos específicos o variables de entorno
 .env
 config.local.json
+
+# Copias de seguridad y registros locales
+backups/
+*.log

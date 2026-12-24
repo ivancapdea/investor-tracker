@@ -1,9 +1,10 @@
-from fastapi import APIRouter, BackgroundTasks
+from fastapi import APIRouter
 
 from database import SessionLocal, PortfolioSnapshot
 from api_manager import get_usd_to_eur_rate
 from services.portfolio_service import (
-    ensure_fresh_prices_or_schedule,
+    ensure_fresh_prices,
+    is_refreshing,
     compute_portfolio_metrics,
     record_daily_snapshot,
 )
@@ -12,12 +13,11 @@ router = APIRouter(prefix="/api", tags=["Portfolio"])
 
 
 @router.get("/resumen")
-def get_resumen(background_tasks: BackgroundTasks, force: bool = False):
-    ensure_fresh_prices_or_schedule(background_tasks, force=force)
-
+def get_resumen(force: bool = False):
     session = SessionLocal()
     try:
-        fx_rate = get_usd_to_eur_rate(session, force=force)
+        ensure_fresh_prices(session, force=force)
+        fx_rate = get_usd_to_eur_rate(session)
         metrics = compute_portfolio_metrics(session, fx_rate)
 
         crypto_invested = metrics["crypto_invested"]
@@ -40,10 +40,9 @@ def get_resumen(background_tasks: BackgroundTasks, force: bool = False):
         pct_crypto_balance = (crypto_value / total_portfolio_value * 100.0) if total_portfolio_value > 0 else 0.0
         pct_skins_balance = (skins_value / total_portfolio_value * 100.0) if total_portfolio_value > 0 else 0.0
 
-        try:
+        # Durante un refresco hay precios a medias: el snapshot se guarda al terminar
+        if not is_refreshing():
             record_daily_snapshot(session)
-        except Exception:
-            pass
 
         return {
             "total_value_eur": round(total_portfolio_value, 2),

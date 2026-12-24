@@ -19,11 +19,15 @@ import type {
   ValuationMode,
 } from '../../types/investments';
 import {
-  formatCurrency,
+  formatAmount,
   formatMaskedCurrency,
   formatMaskedPercentage,
-  getCryptoValuationPriceEur,
+  formatMaskedPnl,
+  formatShare,
+  getCryptoValuationPrice,
   getSkinValuationPrice,
+  pnlColor,
+  privacyClass,
 } from '../../utils/formatters';
 
 interface PortfolioChartsProps {
@@ -106,10 +110,9 @@ const EvolutionTooltip: React.FC<
   }
 
   const point = payload[0].payload;
-  const isPositive = point.pnlEur >= 0;
   const metricLabel =
     metricMode === 'total'
-      ? 'Valor Cartera'
+      ? 'Valor de la cartera'
       : metricMode === 'crypto'
       ? 'Valor Cripto'
       : 'Valor CS Skins';
@@ -125,7 +128,7 @@ const EvolutionTooltip: React.FC<
           <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
           {metricLabel}
         </span>
-        <span className="font-mono font-semibold text-zinc-100">
+        <span className="tabular-nums font-semibold text-zinc-100">
           {formatMaskedCurrency(point.value, isAnonymized)}
         </span>
       </div>
@@ -137,15 +140,15 @@ const EvolutionTooltip: React.FC<
               <span className="w-2 h-2 rounded-full bg-zinc-500 inline-block" />
               Invertido
             </span>
-            <span className="font-mono text-zinc-300">
+            <span className="tabular-nums text-zinc-300">
               {formatMaskedCurrency(point.invested, isAnonymized)}
             </span>
           </div>
 
           {(point.minValueEur !== null || point.maxValueEur !== null) && (
-            <div className="flex items-center justify-between gap-4 text-[11px]">
+            <div className="flex items-center justify-between gap-4 text-2xs">
               <span className="text-zinc-500">Mín / Máx día</span>
-              <span className="font-mono text-zinc-300">
+              <span className="tabular-nums text-zinc-300">
                 {formatMaskedCurrency(point.minValueEur ?? point.value, isAnonymized)} /{' '}
                 {formatMaskedCurrency(point.maxValueEur ?? point.value, isAnonymized)}
               </span>
@@ -153,15 +156,10 @@ const EvolutionTooltip: React.FC<
           )}
 
           <div className="flex items-center justify-between gap-4 pt-1 border-t border-zinc-800">
-            <span className="text-zinc-400">PnL Latente</span>
-            <span
-              className={`font-mono font-semibold ${
-                isPositive ? 'text-emerald-400' : 'text-rose-400'
-              }`}
-            >
-              {isAnonymized
-                ? `${formatMaskedCurrency(point.pnlEur, true)} (${formatMaskedPercentage(point.pnlPct, true)})`
-                : `${isPositive && point.pnlEur > 0 ? '+' : ''}${formatCurrency(point.pnlEur)} (${formatMaskedPercentage(point.pnlPct, false)})`}
+            <span className="text-zinc-400">PnL latente</span>
+            <span className={`font-semibold ${pnlColor(point.pnlEur)}`}>
+              {formatMaskedPnl(point.pnlEur, isAnonymized)} (
+              {formatMaskedPercentage(point.pnlPct, isAnonymized)})
             </span>
           </div>
         </>
@@ -188,10 +186,10 @@ const AllocationTooltip: React.FC<
         />
         <span className="max-w-[180px] truncate">{slice.name}</span>
       </div>
-      <div className="flex items-center justify-between gap-4 text-zinc-300 font-mono">
+      <div className="flex items-center justify-between gap-4 text-zinc-300 tabular-nums">
         <span>{formatMaskedCurrency(slice.value, isAnonymized)}</span>
-        <span className="text-emerald-400 font-semibold">
-          {slice.percentage.toFixed(1)}%
+        <span className="font-semibold">
+          {formatShare(slice.percentage)}
         </span>
       </div>
     </div>
@@ -258,7 +256,7 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
     const grouped = new Map<string, number>();
 
     for (const c of cryptos) {
-      const val = getCryptoValuationPriceEur(c.current_price_eur, valuationMode) * c.amount;
+      const val = getCryptoValuationPrice(c.current_price_eur, valuationMode) * c.amount;
       if (val > 0) {
         const label = c.symbol.trim().toUpperCase();
         grouped.set(label, (grouped.get(label) || 0) + val);
@@ -306,33 +304,33 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
   }, [cryptos, skins, valuationMode]);
 
   const isSingleSnapshot = evolutionData.length === 1;
-  const maskClass = isAnonymized ? 'blur-xs select-none' : '';
+  const maskClass = privacyClass(isAnonymized);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
       {/* Tarjeta 1 (2/3 ancho): Evolución Temporal del Patrimonio */}
-      <div className="lg:col-span-2 bg-zinc-900/60 border border-zinc-800 rounded-2xl p-5 shadow-lg flex flex-col">
+      <div className="lg:col-span-2 bg-surface border border-zinc-800 rounded-2xl p-5 shadow-lg flex flex-col">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+            <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
               <LineChart className="w-4 h-4" />
             </div>
             <div>
               <h3 className="text-sm sm:text-base font-bold text-zinc-100">
-                Evolución Temporal del Patrimonio
+                Evolución de la cartera
               </h3>
-              <p className="text-[11px] text-zinc-400">
-                Histórico diario consolidado en EUR (valoración bruta)
+              <p className="text-2xs text-zinc-400">
+                Valor diario en euros, sin descontar comisiones
               </p>
             </div>
           </div>
 
           {/* Controles de Métrica y Rango Temporal */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-950/80 border border-zinc-800 text-[11px] font-medium">
+            <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-950/80 border border-zinc-800 text-2xs font-medium">
               {(
                 [
-                  { id: 'total', label: 'Cartera Total' },
+                  { id: 'total', label: 'Total' },
                   { id: 'crypto', label: 'Cripto' },
                   { id: 'skins', label: 'CS Skins' },
                 ] as const
@@ -352,7 +350,7 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
               ))}
             </div>
 
-            <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-950/80 border border-zinc-800 text-[11px] font-medium">
+            <div className="inline-flex items-center p-0.5 rounded-lg bg-zinc-950/80 border border-zinc-800 text-2xs font-medium">
               {(
                 [
                   { id: '7D', label: '7D' },
@@ -379,105 +377,107 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
         </div>
 
         {/* Gráfico AreaChart */}
-        <div className="h-64 sm:h-72 w-full min-w-0">
-          {evolutionData.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center text-xs text-zinc-500 border border-dashed border-zinc-800 rounded-xl px-4">
-              {isSnapshotsLoading
-                ? 'Cargando serie histórica...'
-                : 'Aún no hay snapshots diarios registrados. Se generará el primero automáticamente cuando existan cotizaciones activas.'}
-            </div>
-          ) : (
-            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-              <AreaChart
-                data={evolutionData}
-                margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
-              >
-                <defs>
-                  <linearGradient id="portfolioEmeraldGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
-                    <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid
-                  strokeDasharray="3 3"
-                  stroke="#27272a"
-                  vertical={false}
-                />
-                <XAxis
-                  dataKey="shortDate"
-                  stroke="#71717a"
-                  tick={{ fill: '#a1a1aa', fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                  minTickGap={24}
-                />
-                <YAxis
-                  stroke="#71717a"
-                  width={72}
-                  tick={{ fill: '#a1a1aa', fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                  domain={['auto', 'auto']}
-                  tickFormatter={(val: number) =>
-                    isAnonymized
-                      ? '•••• €'
-                      : `${Math.round(val).toLocaleString('es-ES')} €`
-                  }
-                />
-                <Tooltip
-                  content={
-                    <EvolutionTooltip
-                      metricMode={metricMode}
-                      isAnonymized={isAnonymized}
+        <div className="relative flex-1 min-h-64 sm:min-h-72">
+          <div className="absolute inset-0">
+            {evolutionData.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center text-center text-xs text-zinc-500 border border-dashed border-zinc-800 rounded-xl px-4">
+                {isSnapshotsLoading
+                  ? 'Cargando serie histórica...'
+                  : 'Todavía no hay datos. El primer punto se guarda en cuanto haya cotizaciones.'}
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <AreaChart
+                  data={evolutionData}
+                  margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
+                >
+                  <defs>
+                    <linearGradient id="portfolioEmeraldGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
+                      <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    stroke="#27272a"
+                    vertical={false}
+                  />
+                  <XAxis
+                    dataKey="shortDate"
+                    stroke="#71717a"
+                    tick={{ fill: '#a1a1aa', fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    minTickGap={24}
+                  />
+                  <YAxis
+                    stroke="#71717a"
+                    width={72}
+                    tick={{ fill: '#a1a1aa', fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    domain={['auto', 'auto']}
+                    tickFormatter={(val: number) =>
+                      isAnonymized
+                        ? '•••• €'
+                        : `${formatAmount(val, 0)} €`
+                    }
+                  />
+                  <Tooltip
+                    content={
+                      <EvolutionTooltip
+                        metricMode={metricMode}
+                        isAnonymized={isAnonymized}
+                      />
+                    }
+                  />
+                  {metricMode === 'total' && (
+                    <Area
+                      type="monotone"
+                      dataKey="invested"
+                      name="Capital invertido"
+                      stroke="#71717a"
+                      strokeWidth={2}
+                      strokeDasharray="5 5"
+                      fill="none"
+                      fillOpacity={0}
+                      dot={
+                        isSingleSnapshot
+                          ? { r: 4, fill: '#71717a', stroke: '#09090b', strokeWidth: 1.5 }
+                          : false
+                      }
+                      activeDot={{ r: 4, fill: '#71717a', stroke: '#09090b', strokeWidth: 1.5 }}
                     />
-                  }
-                />
-                {metricMode === 'total' && (
+                  )}
                   <Area
                     type="monotone"
-                    dataKey="invested"
-                    name="Capital Invertido"
-                    stroke="#71717a"
-                    strokeWidth={2}
-                    strokeDasharray="5 5"
-                    fill="none"
-                    fillOpacity={0}
+                    dataKey="value"
+                    name="Valor de la cartera"
+                    stroke="#10b981"
+                    strokeWidth={2.5}
+                    fillOpacity={1}
+                    fill="url(#portfolioEmeraldGrad)"
                     dot={
                       isSingleSnapshot
-                        ? { r: 4, fill: '#71717a', stroke: '#09090b', strokeWidth: 1.5 }
+                        ? { r: 5, fill: '#10b981', stroke: '#09090b', strokeWidth: 2 }
                         : false
                     }
-                    activeDot={{ r: 4, fill: '#71717a', stroke: '#09090b', strokeWidth: 1.5 }}
+                    activeDot={{ r: 5, fill: '#10b981', stroke: '#09090b', strokeWidth: 2 }}
                   />
-                )}
-                <Area
-                  type="monotone"
-                  dataKey="value"
-                  name="Valor de Cartera"
-                  stroke="#10b981"
-                  strokeWidth={2.5}
-                  fillOpacity={1}
-                  fill="url(#portfolioEmeraldGrad)"
-                  dot={
-                    isSingleSnapshot
-                      ? { r: 5, fill: '#10b981', stroke: '#09090b', strokeWidth: 2 }
-                      : false
-                  }
-                  activeDot={{ r: 5, fill: '#10b981', stroke: '#09090b', strokeWidth: 2 }}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          )}
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
+          </div>
         </div>
 
         {/* Pie de tarjeta: leyenda / nota del primer día */}
-        <div className="mt-3 pt-3 border-t border-zinc-800/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+        <div className="mt-3 pt-3 border-t border-zinc-800/70 flex flex-wrap items-center justify-between gap-2 text-2xs text-zinc-400">
           <div className="flex items-center gap-4">
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-0.5 bg-emerald-500 inline-block rounded-full" />
               <span>
                 {metricMode === 'total'
-                  ? 'Valor de Cartera'
+                  ? 'Valor de la cartera'
                   : metricMode === 'crypto'
                   ? 'Valor Cripto'
                   : 'Valor CS Skins'}
@@ -486,7 +486,7 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
             {metricMode === 'total' && (
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-3 border-t-2 border-dashed border-zinc-500 inline-block" />
-                <span>Capital Invertido</span>
+                <span>Capital invertido</span>
               </span>
             )}
           </div>
@@ -495,7 +495,7 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
             <span className="inline-flex items-center gap-1.5 text-zinc-400">
               <Info className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span>
-                Primer registro capturado hoy. La curva histórica se completará automáticamente cada día.
+                Primer punto guardado. Se añadirá uno cada día que uses la app.
               </span>
             </span>
           )}
@@ -503,18 +503,18 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
       </div>
 
       {/* Tarjeta 2 (1/3 ancho): Distribución por Activo (Donut PieChart) */}
-      <div className="lg:col-span-1 bg-zinc-900/60 border border-zinc-800 rounded-2xl p-5 shadow-lg flex flex-col">
+      <div className="lg:col-span-1 bg-surface border border-zinc-800 rounded-2xl p-5 shadow-lg flex flex-col">
         <div className="flex items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-purple-500/10 text-purple-400 border border-purple-500/20">
+            <div className="p-2 rounded-lg bg-purple-500/10 text-purple-400 border border-purple-500/20">
               <PieChartIcon className="w-4 h-4" />
             </div>
             <div>
               <h3 className="text-sm sm:text-base font-bold text-zinc-100">
-                Distribución por Activo
+                Distribución por activo
               </h3>
-              <p className="text-[11px] text-zinc-400">
-                Top 6 posiciones ({valuationMode === 'net' ? 'Neto' : 'Bruto'})
+              <p className="text-2xs text-zinc-400">
+                Los 6 activos con más peso
               </p>
             </div>
           </div>
@@ -551,10 +551,10 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
 
               {/* Centro del Donut */}
               <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-[10px] uppercase tracking-wider text-zinc-500">
+                <span className="text-2xs uppercase tracking-wider text-zinc-500">
                   Total
                 </span>
-                <span className={`text-xs font-mono font-bold text-zinc-200 ${maskClass}`}>
+                <span className={`text-xs tabular-nums font-bold text-zinc-200 ${maskClass}`}>
                   {formatMaskedCurrency(totalPortfolioEur, isAnonymized)}
                 </span>
               </div>
@@ -579,8 +579,8 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
                       {entry.name}
                     </span>
                   </div>
-                  <span className="font-mono font-semibold text-zinc-200 shrink-0">
-                    {entry.percentage.toFixed(1)}%
+                  <span className="tabular-nums font-semibold text-zinc-200 shrink-0">
+                    {formatShare(entry.percentage)}
                   </span>
                 </div>
               ))}

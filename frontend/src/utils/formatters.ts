@@ -1,89 +1,154 @@
-import type { SkinInvestment } from '../types/investments';
+import type {
+  CryptoInvestment,
+  DayChange,
+  SkinInvestment,
+  ValuationMode,
+} from '../types/investments';
+
+/** Fecha local de hoy en formato YYYY-MM-DD, como la espera <input type="date">. */
+export function todayIso(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
 
 /**
- * Formatea un valor numérico como divisa (EUR por defecto, o USD).
+ * Interpreta un número escrito por el usuario: '1234,56', '1.234,56' o '1234.56'.
+ * Vacío o no válido = NaN.
  */
-export function formatCurrency(
-  value: number | null | undefined,
-  currency: 'EUR' | 'USD' = 'EUR',
-  minimumFractionDigits = 2
-): string {
-  if (value === null || value === undefined || isNaN(value)) {
-    return currency === 'EUR' ? '0,00 €' : '$0.00';
-  }
+export function parseNumber(value: string): number {
+  const text = value.trim();
+  if (!text) return NaN;
+  return Number(text.includes(',') ? text.replaceAll('.', '').replace(',', '.') : text);
+}
 
-  // Ajustar decimales según la magnitud para no mostrar $0.00 en micro-precios (ej: VRA)
-  let maxFractionDigits = minimumFractionDigits;
-  if (value !== 0 && Math.abs(value) < 1) {
-    if (Math.abs(value) < 0.0001) {
-      maxFractionDigits = 8;
-    } else if (Math.abs(value) < 0.01) {
-      maxFractionDigits = 6;
-    } else {
-      maxFractionDigits = 4;
-    }
-  }
+/** Como parseNumber, para campos opcionales: vacío = 0. */
+export function parseOptionalNumber(value: string): number {
+  return value.trim() ? parseNumber(value) : 0;
+}
 
-  return new Intl.NumberFormat(currency === 'EUR' ? 'es-ES' : 'en-US', {
+/** Número con coma decimal para rellenar un campo de texto, sin perder precisión. */
+export function toInputValue(value: number | null | undefined): string {
+  return value === null || value === undefined
+    ? ''
+    : value.toLocaleString('es-ES', { useGrouping: false, maximumFractionDigits: 20 });
+}
+
+type Currency = 'EUR' | 'USD';
+type Numeric = number | null | undefined;
+
+// Todos los números de la app usan el formato español: 1.085,96 € · 48.217,00 $ · +113,85 %
+function formatNumber(value: Numeric, options: Intl.NumberFormatOptions): string {
+  return new Intl.NumberFormat('es-ES', {
+    useGrouping: 'always',
+    currencyDisplay: 'narrowSymbol',
+    ...options,
+  }).format(Number.isFinite(value) ? (value as number) : 0);
+}
+
+const MASKS: Record<Currency, string> = { EUR: '•••• €', USD: '•••• $' };
+
+/** Importe (valor, inversión, PnL): siempre con dos decimales. */
+export function formatCurrency(value: Numeric, currency: Currency = 'EUR'): string {
+  return formatNumber(value, { style: 'currency', currency });
+}
+
+/** Precio unitario: añade decimales en precios inferiores a 1 para que no se muestren como 0,00. */
+export function formatPrice(value: Numeric, currency: Currency = 'EUR'): string {
+  const size = Math.abs(value ?? 0);
+  const maximumFractionDigits =
+    size === 0 || size >= 1 ? 2 : size >= 0.01 ? 4 : size >= 0.0001 ? 6 : 8;
+  return formatNumber(value, {
     style: 'currency',
     currency,
-    minimumFractionDigits,
-    maximumFractionDigits: maxFractionDigits,
-  }).format(value);
+    minimumFractionDigits: 2,
+    maximumFractionDigits,
+  });
 }
 
-/**
- * Retorna el valor formateado como divisa o una máscara si el modo anonimizado está activo.
- */
 export function formatMaskedCurrency(
-  value: number | null | undefined,
+  value: Numeric,
   isAnonymized: boolean,
-  currency: 'EUR' | 'USD' = 'EUR',
-  minimumFractionDigits = 2
+  currency: Currency = 'EUR'
 ): string {
-  if (isAnonymized) {
-    return currency === 'EUR' ? '•••• €' : '$ ••••';
-  }
-  return formatCurrency(value, currency, minimumFractionDigits);
+  return isAnonymized ? MASKS[currency] : formatCurrency(value, currency);
 }
 
-/**
- * Formatea un porcentaje con signo explícito si es positivo.
- */
-export function formatPercentage(value: number | null | undefined): string {
-  if (value === null || value === undefined || isNaN(value)) {
-    return '0.00%';
-  }
-  const prefix = value > 0 ? '+' : '';
-  return `${prefix}${value.toFixed(2)}%`;
+export function formatMaskedPrice(
+  value: Numeric,
+  isAnonymized: boolean,
+  currency: Currency = 'EUR'
+): string {
+  return isAnonymized ? MASKS[currency] : formatPrice(value, currency);
 }
 
-/**
- * Retorna el porcentaje formateado o una máscara si el modo anonimizado está activo.
- */
-export function formatMaskedPercentage(
-  value: number | null | undefined,
-  isAnonymized: boolean
-): string {
-  if (isAnonymized) {
-    return '•••• %';
-  }
-  return formatPercentage(value);
+/** Ganancia o pérdida en euros, con signo. */
+export function formatMaskedPnl(value: Numeric, isAnonymized: boolean): string {
+  return isAnonymized
+    ? MASKS.EUR
+    : formatNumber(value, { style: 'currency', currency: 'EUR', signDisplay: 'exceptZero' });
 }
 
-/**
- * Formatea una cantidad de activos (cripto o skins) respetando decimales significativos.
- */
-export function formatAmount(
-  value: number | null | undefined,
-  maxDecimals = 8
-): string {
-  if (value === null || value === undefined || isNaN(value)) {
-    return '0';
-  }
-  return new Intl.NumberFormat('es-ES', {
-    maximumFractionDigits: maxDecimals,
-  }).format(value);
+/** Rentabilidad en porcentaje, con signo. */
+function formatPercentage(value: Numeric, decimals: number): string {
+  return formatNumber((value ?? 0) / 100, {
+    style: 'percent',
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+    signDisplay: 'exceptZero',
+  });
+}
+
+export function formatMaskedPercentage(value: Numeric, isAnonymized: boolean): string {
+  return isAnonymized ? '•••• %' : formatPercentage(value, 2);
+}
+
+/** Diferencia aproximada entre dos precios: +18 %. */
+export function formatWholePercentage(value: Numeric): string {
+  return formatPercentage(value, 0);
+}
+
+/** Peso dentro de un total, sin signo: 18,4 %. */
+export function formatShare(value: Numeric): string {
+  return formatNumber((value ?? 0) / 100, {
+    style: 'percent',
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+}
+
+/** Difumina los importes en modo privacidad. */
+export function privacyClass(isAnonymized: boolean): string {
+  return isAnonymized ? 'blur-xs select-none' : '';
+}
+
+/** Color de una ganancia o pérdida; neutro si se muestra como cero. */
+export function pnlColor(value: number): string {
+  if (Math.abs(value) < 0.005) return 'text-zinc-300';
+  return value > 0 ? 'text-emerald-400' : 'text-rose-400';
+}
+
+/** Cantidad de unidades, con los decimales significativos. */
+export function formatAmount(value: Numeric, maximumFractionDigits = 8): string {
+  return formatNumber(value, { maximumFractionDigits });
+}
+
+/** Día 'YYYY-MM-DD' del servidor (UTC) como '22 dic'. */
+function formatShortDay(day: string): string {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString('es-ES', {
+    timeZone: 'UTC',
+    day: 'numeric',
+    month: 'short',
+  });
+}
+
+/** Referencia de la variación diaria: 'desde ayer' o 'desde el 22 dic'. */
+export function formatSince(day: string): string {
+  const yesterday = new Date();
+  yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+  return day === yesterday.toISOString().slice(0, 10)
+    ? 'desde ayer'
+    : `desde el ${formatShortDay(day)}`;
 }
 
 /**
@@ -110,89 +175,30 @@ export function getFullSkinName(
 }
 
 /**
- * Obtiene el precio real de mercado con prioridad: CSFloat > Steam > Mejor Mercado Externo > Skinport.
+ * Precio real de mercado, calculado por el backend:
+ * CSFloat > Steam > mediana de mercados externos > Skinport.
  */
 export function getEffectiveSkinPrice(item: SkinInvestment): number {
-  if (item.precio_csfloat !== undefined && item.precio_csfloat !== null && item.precio_csfloat > 0) {
-    return item.precio_csfloat;
-  }
-  if (item.precio_steam !== undefined && item.precio_steam !== null && item.precio_steam > 0) {
-    return item.precio_steam;
-  }
-  if (item.price_steam_eur !== undefined && item.price_steam_eur !== null && item.price_steam_eur > 0) {
-    return item.price_steam_eur;
-  }
-  if (item.external_prices && typeof item.external_prices === 'object') {
-    const extValues = Object.values(item.external_prices).filter((v) => typeof v === 'number' && v > 0);
-    if (extValues.length > 0) {
-      return Math.max(...extValues);
-    }
-  }
-  if (item.precio_skinport !== undefined && item.precio_skinport !== null && item.precio_skinport > 0) {
-    return item.precio_skinport;
-  }
-  if (item.price_real_eur > 0) {
-    return item.price_real_eur;
-  }
-  return 0;
+  return item.price_real_eur > 0 ? item.price_real_eur : 0;
 }
 
 /**
- * Retorna la fuente del precio efectivo de una skin ('csfloat', 'steam', 'external', 'none').
+ * Descuenta de un precio de skin la comisión de venta de su mercado:
+ * CSFloat 2 %, Steam 13,04 % (precio / 1,15) y otros mercados 5 %.
  */
-export function getSkinPriceSource(item: SkinInvestment): 'csfloat' | 'steam' | 'external' | 'none' {
-  if (item.precio_csfloat !== undefined && item.precio_csfloat !== null && item.precio_csfloat > 0) {
-    return 'csfloat';
-  }
-  if (
-    (item.precio_steam !== undefined && item.precio_steam !== null && item.precio_steam > 0) ||
-    (item.price_steam_eur !== undefined && item.price_steam_eur !== null && item.price_steam_eur > 0)
-  ) {
-    return 'steam';
-  }
-  if (item.external_prices && typeof item.external_prices === 'object') {
-    const extValues = Object.values(item.external_prices).filter((v) => typeof v === 'number' && v > 0);
-    if (extValues.length > 0) {
-      return 'external';
-    }
-  }
-  if (item.precio_skinport !== undefined && item.precio_skinport !== null && item.precio_skinport > 0) {
-    return 'external';
-  }
-  if (item.price_real_eur > 0) {
-    return 'external';
-  }
-  return 'none';
-}
-
-/**
- * Retorna el precio unitario neto en EUR tras deducir la comisión del marketplace correspondiente:
- * - CSFloat: -2% (precio * 0.98)
- * - Steam: -13.04% (comisión oficial Steam Market: precio / 1.15)
- * - Otros mercados externos: -5% (precio * 0.95)
- */
-export function getSkinNetPrice(item: SkinInvestment): number {
-  const grossPrice = getEffectiveSkinPrice(item);
-  if (grossPrice <= 0) return 0;
-
-  const source = getSkinPriceSource(item);
-  if (source === 'csfloat') {
-    return grossPrice * 0.98;
-  }
-  if (source === 'steam') {
-    return grossPrice / 1.15;
-  }
-  if (source === 'external') {
-    return grossPrice * 0.95;
-  }
-  return grossPrice;
+function applySkinFee(price: number, source: SkinInvestment['price_source']): number {
+  if (source === 'csfloat') return price * 0.98;
+  if (source === 'steam') return price / 1.15;
+  if (source === 'external') return price * 0.95;
+  return price;
 }
 
 /**
  * Retorna el precio unitario según el modo de valoración ('gross' | 'net').
  */
-export function getSkinValuationPrice(item: SkinInvestment, mode: 'gross' | 'net'): number {
-  return mode === 'net' ? getSkinNetPrice(item) : getEffectiveSkinPrice(item);
+export function getSkinValuationPrice(item: SkinInvestment, mode: ValuationMode): number {
+  const price = getEffectiveSkinPrice(item);
+  return mode === 'net' ? applySkinFee(price, item.price_source) : price;
 }
 
 /**
@@ -201,7 +207,7 @@ export function getSkinValuationPrice(item: SkinInvestment, mode: 'gross' | 'net
  */
 export function getSkinSteamValuationPrice(
   item: SkinInvestment,
-  mode: 'gross' | 'net'
+  mode: ValuationMode
 ): number {
   const pSteam =
     item.precio_steam !== undefined && item.precio_steam !== null && item.precio_steam > 0
@@ -216,12 +222,58 @@ export function getSkinSteamValuationPrice(
   return getSkinValuationPrice(item, mode);
 }
 
-/**
- * Para Criptomonedas:
- * Retorna el precio unitario en EUR descontando la comisión estimada del 0.2% en modo Neto.
- */
-export function getCryptoValuationPriceEur(currentPriceEur: number, mode: 'gross' | 'net'): number {
-  if (currentPriceEur <= 0) return 0;
-  return mode === 'net' ? currentPriceEur * 0.998 : currentPriceEur;
+/** Precio de una criptomoneda; en modo neto descuenta una comisión estimada del 0,2 %. */
+export function getCryptoValuationPrice(price: number, mode: ValuationMode): number {
+  if (price <= 0) return 0;
+  return mode === 'net' ? price * 0.998 : price;
 }
 
+/**
+ * Variación de las posiciones actuales desde el cierre del último día anterior con precios.
+ * Las compradas después cuentan desde su precio de compra. Retorna null si aún no hay referencia.
+ */
+export function getDayChange(
+  cryptos: CryptoInvestment[],
+  skins: SkinInvestment[],
+  previousDay: string | null | undefined,
+  mode: ValuationMode
+): DayChange | null {
+  if (!previousDay) return null;
+
+  const positions = [
+    ...cryptos.map((c) => ({
+      amount: c.amount,
+      now: getCryptoValuationPrice(c.current_price_eur, mode),
+      before:
+        c.previous_price_eur === null
+          ? null
+          : getCryptoValuationPrice(c.previous_price_eur, mode),
+    })),
+    ...skins.map((s) => ({
+      amount: s.amount,
+      now: getSkinValuationPrice(s, mode),
+      before:
+        s.previous_price_eur === null
+          ? null
+          : mode === 'net'
+          ? applySkinFee(s.previous_price_eur, s.price_source)
+          : s.previous_price_eur,
+    })),
+  ];
+
+  let valueNow = 0;
+  let valueBefore = 0;
+  let missing = 0;
+  for (const { amount, now, before } of positions) {
+    if (before === null || now <= 0) {
+      missing += 1;
+      continue;
+    }
+    valueNow += now * amount;
+    valueBefore += before * amount;
+  }
+  if (valueBefore <= 0) return null;
+
+  const eur = valueNow - valueBefore;
+  return { eur, pct: (eur / valueBefore) * 100, since: previousDay, missing };
+}

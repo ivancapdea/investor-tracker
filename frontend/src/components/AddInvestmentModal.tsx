@@ -6,17 +6,18 @@ import {
   Loader2,
   AlertCircle,
   CheckCircle2,
-  Calendar,
   Sparkles,
 } from 'lucide-react';
-import { createInversion } from '../services/api';
+import { createInversion, getErrorMessage } from '../services/api';
+import { formatPrice, parseNumber, parseOptionalNumber, todayIso } from '../utils/formatters';
+import { useDelayedClose } from '../utils/useDelayedClose';
 import type { NuevaInversionPayload } from '../types/investments';
-import axios from 'axios';
 
 interface AddInvestmentModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  usdEurRate?: number;
 }
 
 const COMMON_CRYPTOS: Record<string, { name: string; coin_id: string }> = {
@@ -43,13 +44,11 @@ const CS_WEARS = [
   { value: '', label: 'Sin desgaste (Cápsulas, Cajas, Stickers)' },
 ];
 
-// Tasa fija de conversión USD a EUR usada por el backend
-const TIPO_CAMBIO_USD_EUR = 0.925;
-
 export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
   isOpen,
   onClose,
   onSuccess,
+  usdEurRate,
 }) => {
   const [assetType, setAssetType] = useState<'crypto' | 'skin'>('crypto');
 
@@ -67,25 +66,49 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
   const [skinBuyPriceEur, setSkinBuyPriceEur] = useState('');
 
   // Fecha de operación
-  const [investmentDate, setInvestmentDate] = useState(() =>
-    new Date().toISOString().split('T')[0]
-  );
+  const [investmentDate, setInvestmentDate] = useState(todayIso);
+  const [feeEur, setFeeEur] = useState('');
 
   // Estados de control
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const delayedClose = useDelayedClose();
+
+  // Reset del formulario
+  const resetForm = () => {
+    setSymbol('');
+    setCoinId('');
+    setCryptoAmount('');
+    setCryptoBuyPriceEur('');
+    setMarketHashName('');
+    setWear('Field-Tested');
+    setFloatValue('');
+    setSkinAmount('1');
+    setSkinBuyPriceEur('');
+    setInvestmentDate(todayIso());
+    setFeeEur('');
+    setErrorMessage(null);
+    setSuccessMessage(null);
+  };
+
+  // Cierre manual: si ya se guardó, la próxima apertura empieza con el formulario vacío
+  const handleClose = () => {
+    delayedClose.cancel();
+    if (successMessage !== null) resetForm();
+    onClose();
+  };
 
   // Cerrar al pulsar Escape
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isOpen && !isSubmitting) {
-        onClose();
+        handleClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isSubmitting, onClose]);
+  });
 
   // Si no está abierto, no renderizar nada
   if (!isOpen) return null;
@@ -106,53 +129,45 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
     setCoinId(COMMON_CRYPTOS[sym].coin_id);
   };
 
-  // Reset del formulario
-  const resetForm = () => {
-    setSymbol('');
-    setCoinId('');
-    setCryptoAmount('');
-    setCryptoBuyPriceEur('');
-    setMarketHashName('');
-    setWear('Field-Tested');
-    setFloatValue('');
-    setSkinAmount('1');
-    setSkinBuyPriceEur('');
-    setErrorMessage(null);
-    setSuccessMessage(null);
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
     setSuccessMessage(null);
 
     // Validaciones
+    const fee = parseOptionalNumber(feeEur);
+    if (isNaN(fee) || fee < 0) {
+      setErrorMessage('La comisión debe ser 0 o superior.');
+      return;
+    }
+    const common = { buy_date: investmentDate || null, fee_eur: fee };
+
     if (assetType === 'crypto') {
       if (!symbol.trim()) {
-        setErrorMessage('Por favor, indica el Ticker o símbolo de la criptomoneda (ej. BTC).');
+        setErrorMessage('Por favor, indica el símbolo de la criptomoneda (ej. BTC).');
         return;
       }
       const finalCoinId = coinId.trim() || symbol.trim().toLowerCase();
-      const amountNum = parseFloat(cryptoAmount.replace(',', '.'));
+      const amountNum = parseNumber(cryptoAmount);
       if (isNaN(amountNum) || amountNum <= 0) {
         setErrorMessage('La cantidad debe ser un número mayor a 0.');
         return;
       }
-      const priceEurNum = parseFloat(cryptoBuyPriceEur.replace(',', '.'));
+      const priceEurNum = parseNumber(cryptoBuyPriceEur);
       if (isNaN(priceEurNum) || priceEurNum < 0) {
         setErrorMessage('El precio de compra unitario debe ser 0 o superior.');
         return;
       }
 
-      // El backend almacena buy_price en USD para cryptos (buy_price_eur = buy_price_usd * 0.925)
-      const buyPriceUsd = priceEurNum / TIPO_CAMBIO_USD_EUR;
-
+      // Se envía en euros: el backend aplica el cambio del día de la compra
       const payload: NuevaInversionPayload = {
         tipo: 'crypto',
         symbol: symbol.trim().toUpperCase(),
         coin_id: finalCoinId,
         amount: amountNum,
-        buy_price: parseFloat(buyPriceUsd.toFixed(6)),
+        buy_price: priceEurNum,
+        buy_currency: 'EUR',
+        ...common,
       };
 
       await sendPayload(payload);
@@ -167,7 +182,7 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
         setErrorMessage('La cantidad de items debe ser al menos 1.');
         return;
       }
-      const priceEurNum = parseFloat(skinBuyPriceEur.replace(',', '.'));
+      const priceEurNum = parseNumber(skinBuyPriceEur);
       if (isNaN(priceEurNum) || priceEurNum < 0) {
         setErrorMessage('El precio de compra unitario (€) debe ser 0 o superior.');
         return;
@@ -175,9 +190,9 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
 
       let parsedFloat: number | null = null;
       if (floatValue.trim()) {
-        const f = parseFloat(floatValue.replace(',', '.'));
+        const f = parseNumber(floatValue);
         if (isNaN(f) || f < 0 || f > 1) {
-          setErrorMessage('El float value debe estar comprendido entre 0.0000 y 1.0000.');
+          setErrorMessage('El float debe estar entre 0 y 1.');
           return;
         }
         parsedFloat = f;
@@ -189,7 +204,8 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
         wear: wear.trim() || null,
         float_value: parsedFloat,
         amount: amountNum,
-        buy_price: parseFloat(priceEurNum.toFixed(2)),
+        buy_price: priceEurNum,
+        ...common,
       };
 
       await sendPayload(payload);
@@ -201,26 +217,13 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
     try {
       const res = await createInversion(payload);
       setSuccessMessage(res.message || 'Inversión registrada correctamente.');
-      setTimeout(() => {
+      onSuccess();
+      delayedClose.schedule(() => {
         resetForm();
-        onSuccess();
         onClose();
-      }, 700);
+      }, res.warning);
     } catch (err: unknown) {
-      if (axios.isAxiosError(err)) {
-        if (!err.response) {
-          setErrorMessage('No se pudo conectar con el servidor backend en http://127.0.0.1:8000.');
-        } else {
-          setErrorMessage(
-            err.response.data?.detail ||
-              `Error ${err.response.status}: no se pudo registrar la inversión.`
-          );
-        }
-      } else if (err instanceof Error) {
-        setErrorMessage(err.message);
-      } else {
-        setErrorMessage('Ocurrió un error inesperado al guardar la inversión.');
-      }
+      setErrorMessage(getErrorMessage(err, 'no se pudo registrar la inversión.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -232,7 +235,7 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
       aria-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !isSubmitting) onClose();
+        if (e.target === e.currentTarget && !isSubmitting) handleClose();
       }}
     >
       <div className="relative w-full max-w-lg rounded-2xl bg-zinc-900 border border-zinc-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
@@ -244,14 +247,14 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
               <Sparkles className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-zinc-100">Nueva Inversión</h2>
+              <h2 className="text-base font-bold text-zinc-100">Nueva inversión</h2>
               <p className="text-xs text-zinc-400">
-                Añade una posición a tu portafolio en tiempo real
+                Añade una posición a tu cartera
               </p>
             </div>
           </div>
           <button
-            onClick={onClose}
+            onClick={handleClose}
             disabled={isSubmitting}
             aria-label="Cerrar modal"
             className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50"
@@ -263,7 +266,7 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
         {/* Selector de Tipo de Activo */}
         <div className="px-6 pt-4 pb-2">
           <label className="text-xs font-semibold text-zinc-400 uppercase tracking-wider block mb-2">
-            Tipo de Activo
+            Tipo de activo
           </label>
           <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-zinc-950 border border-zinc-800">
             <button
@@ -322,8 +325,8 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
             <>
               {/* Ticker y Atajos */}
               <div>
-                <label className="text-xs font-medium text-zinc-300 block mb-1.5">
-                  Ticker / Símbolo <span className="text-rose-400">*</span>
+                <label className="field-label">
+                  Símbolo <span className="text-rose-400">*</span>
                 </label>
                 <div className="relative">
                   <input
@@ -332,18 +335,18 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
                     placeholder="BTC, ETH, SOL, XRP..."
                     value={symbol}
                     onChange={(e) => handleSymbolChange(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-amber-500/60 uppercase font-mono transition-colors"
+                    className="field uppercase"
                   />
                 </div>
                 {/* Atajos comunes */}
                 <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                  <span className="text-[11px] text-zinc-500">Sugerencias:</span>
+                  <span className="text-2xs text-zinc-500">Sugerencias:</span>
                   {['BTC', 'ETH', 'SOL', 'LINK', 'XRP', 'DOT'].map((sym) => (
                     <button
                       key={sym}
                       type="button"
                       onClick={() => handleSelectQuickCrypto(sym)}
-                      className="px-2 py-0.5 rounded text-[11px] bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 border border-zinc-700/60 transition-colors cursor-pointer"
+                      className="px-2 py-0.5 rounded text-2xs bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 border border-zinc-700/60 transition-colors cursor-pointer"
                     >
                       {sym}
                     </button>
@@ -353,17 +356,17 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
 
               {/* ID de CoinGecko (opcional/editable) */}
               <div>
-                <label className="text-xs font-medium text-zinc-300 block mb-1.5">
-                  ID de API CoinGecko
+                <label className="field-label">
+                  ID de CoinGecko
                 </label>
                 <input
                   type="text"
                   placeholder="ej. bitcoin, ethereum, solana"
                   value={coinId}
                   onChange={(e) => setCoinId(e.target.value.toLowerCase())}
-                  className="w-full px-3.5 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-300 placeholder-zinc-500 focus:outline-none focus:border-amber-500/60 font-mono text-xs transition-colors"
+                  className="field"
                 />
-                <span className="text-[10px] text-zinc-500 block mt-1">
+                <span className="text-2xs text-zinc-500 block mt-1">
                   Identificador para consultar la cotización automática en CoinGecko.
                 </span>
               </div>
@@ -371,38 +374,36 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
               {/* Cantidad y Precio */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-medium text-zinc-300 block mb-1.5">
+                  <label className="field-label">
                     Cantidad <span className="text-rose-400">*</span>
                   </label>
                   <input
-                    type="number"
-                    step="any"
-                    min="0.00000001"
+                    type="text"
+                    inputMode="decimal"
                     required
-                    placeholder="0.05"
+                    placeholder="0,05"
                     value={cryptoAmount}
                     onChange={(e) => setCryptoAmount(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-amber-500/60 font-mono transition-colors"
+                    className="field"
                   />
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-zinc-300 block mb-1.5">
-                    Precio Compra Unitario (€) <span className="text-rose-400">*</span>
+                  <label className="field-label">
+                    Precio de compra por unidad (€) <span className="text-rose-400">*</span>
                   </label>
                   <input
-                    type="number"
-                    step="any"
-                    min="0"
+                    type="text"
+                    inputMode="decimal"
                     required
-                    placeholder="65000.00"
+                    placeholder="65000,00"
                     value={cryptoBuyPriceEur}
                     onChange={(e) => setCryptoBuyPriceEur(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-amber-500/60 font-mono transition-colors"
+                    className="field"
                   />
-                  {cryptoBuyPriceEur && !isNaN(parseFloat(cryptoBuyPriceEur)) && (
-                    <span className="text-[10px] text-zinc-500 block mt-1">
-                      ≈ ${(parseFloat(cryptoBuyPriceEur) / TIPO_CAMBIO_USD_EUR).toFixed(2)} USD
+                  {usdEurRate && parseNumber(cryptoBuyPriceEur) > 0 && (
+                    <span className="text-2xs text-zinc-500 block mt-1">
+                      ≈ {formatPrice(parseNumber(cryptoBuyPriceEur) / usdEurRate, 'USD')} al cambio actual
                     </span>
                   )}
                 </div>
@@ -413,7 +414,7 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
             <>
               {/* Nombre exacto del Item */}
               <div>
-                <label className="text-xs font-medium text-zinc-300 block mb-1.5">
+                <label className="field-label">
                   Nombre de mercado en Steam <span className="text-rose-400">*</span>
                 </label>
                 <input
@@ -422,20 +423,20 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
                   placeholder="ej. AK-47 | Redline, Weapon Case..."
                   value={marketHashName}
                   onChange={(e) => setMarketHashName(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-purple-500/60 transition-colors"
+                  className="field"
                 />
               </div>
 
               {/* Desgaste y Float */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-medium text-zinc-300 block mb-1.5">
-                    Desgaste (Wear)
+                  <label className="field-label">
+                    Desgaste
                   </label>
                   <select
                     value={wear}
                     onChange={(e) => setWear(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-200 focus:outline-none focus:border-purple-500/60 transition-colors cursor-pointer"
+                    className="field cursor-pointer"
                   >
                     {CS_WEARS.map((w) => (
                       <option key={w.value} value={w.value}>
@@ -446,18 +447,16 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-zinc-300 block mb-1.5">
-                    Float Value <span className="text-zinc-500">(opcional)</span>
+                  <label className="field-label">
+                    Float <span className="text-zinc-500">(opcional)</span>
                   </label>
                   <input
-                    type="number"
-                    step="0.0001"
-                    min="0"
-                    max="1"
-                    placeholder="0.1540"
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="0,1540"
                     value={floatValue}
                     onChange={(e) => setFloatValue(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-purple-500/60 font-mono transition-colors"
+                    className="field"
                   />
                 </div>
               </div>
@@ -465,7 +464,7 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
               {/* Cantidad y Precio */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-medium text-zinc-300 block mb-1.5">
+                  <label className="field-label">
                     Cantidad <span className="text-rose-400">*</span>
                   </label>
                   <input
@@ -476,64 +475,79 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
                     placeholder="1"
                     value={skinAmount}
                     onChange={(e) => setSkinAmount(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-purple-500/60 font-mono transition-colors"
+                    className="field"
                   />
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-zinc-300 block mb-1.5">
-                    Precio Compra Unitario (€) <span className="text-rose-400">*</span>
+                  <label className="field-label">
+                    Precio de compra por unidad (€) <span className="text-rose-400">*</span>
                   </label>
                   <input
-                    type="number"
-                    step="0.01"
-                    min="0"
+                    type="text"
+                    inputMode="decimal"
                     required
-                    placeholder="12.50"
+                    placeholder="12,50"
                     value={skinBuyPriceEur}
                     onChange={(e) => setSkinBuyPriceEur(e.target.value)}
-                    className="w-full px-3.5 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-purple-500/60 font-mono transition-colors"
+                    className="field"
                   />
                 </div>
               </div>
             </>
           )}
 
-          {/* Fecha de Adquisición */}
-          <div>
-            <label className="text-xs font-medium text-zinc-300 block mb-1.5 flex items-center gap-1.5">
-              <Calendar className="w-3.5 h-3.5 text-zinc-400" />
-              <span>Fecha de compra</span>
-            </label>
-            <input
-              type="date"
-              value={investmentDate}
-              onChange={(e) => setInvestmentDate(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-200 focus:outline-none focus:border-zinc-700 transition-colors cursor-pointer"
-            />
+          {/* Fecha de Adquisición y comisión */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="add-date"
+                className="field-label"
+              >
+                Fecha de compra
+              </label>
+              <input
+                id="add-date"
+                type="date"
+                max={todayIso()}
+                value={investmentDate}
+                onChange={(e) => setInvestmentDate(e.target.value)}
+                className="field cursor-pointer"
+              />
+            </div>
+            <div>
+              <label htmlFor="add-fee" className="field-label">
+                Comisión total (€) <span className="text-zinc-500">(opcional)</span>
+              </label>
+              <input
+                id="add-fee"
+                type="text"
+                inputMode="decimal"
+                placeholder="0,00"
+                value={feeEur}
+                onChange={(e) => setFeeEur(e.target.value)}
+                className="field"
+              />
+            </div>
           </div>
 
           {/* Botones de Acción */}
           <div className="pt-3 border-t border-zinc-800 flex items-center justify-end gap-3">
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               disabled={isSubmitting}
-              className="px-4 py-2 rounded-lg text-xs sm:text-sm font-medium text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50"
+              className="btn-secondary"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
-              className={`inline-flex items-center gap-2 px-5 py-2 rounded-lg text-xs sm:text-sm font-bold text-white transition-all shadow-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                assetType === 'crypto'
-                  ? 'bg-amber-600 hover:bg-amber-500 active:bg-amber-700'
-                  : 'bg-purple-600 hover:bg-purple-500 active:bg-purple-700'
-              }`}
+              disabled={isSubmitting || successMessage !== null}
+              className="btn-primary"
             >
               {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>{isSubmitting ? 'Guardando...' : 'Guardar Inversión'}</span>
+              <span>{isSubmitting ? 'Guardando...' : 'Guardar inversión'}</span>
             </button>
           </div>
         </form>

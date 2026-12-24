@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import {
   RefreshCw,
@@ -13,16 +13,18 @@ import {
   FileJson,
   FileSpreadsheet,
   History,
+  Upload,
   ChevronDown,
 } from 'lucide-react';
 import type { ServerStatus, ValuationMode } from '../types/investments';
-import { downloadExportFile } from '../services/api';
+import { downloadExportFile, getErrorMessage, restoreBackup } from '../services/api';
 
 interface HeaderProps {
   serverStatus: ServerStatus;
   isLoading: boolean;
   onRefresh: () => void;
-  lastUpdated: Date | null;
+  onRestored: () => void;
+  pricesAsOf: Date | null;
   isAnonymized: boolean;
   onToggleAnonymized: () => void;
   onOpenAddModal: () => void;
@@ -34,7 +36,8 @@ export const Header: React.FC<HeaderProps> = ({
   serverStatus,
   isLoading,
   onRefresh,
-  lastUpdated,
+  onRestored,
+  pricesAsOf,
   isAnonymized,
   onToggleAnonymized,
   onOpenAddModal,
@@ -58,9 +61,37 @@ export const Header: React.FC<HeaderProps> = ({
     }
   };
 
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // permite volver a elegir el mismo archivo
+    if (!file) return;
+    if (
+      !window.confirm(
+        `¿Restaurar "${file.name}"?\n\nSustituirá todas las posiciones, ventas e histórico actuales. Antes se guardará una copia de la base actual en la carpeta backups.`
+      )
+    ) {
+      return;
+    }
+    setIsExporting(true);
+    try {
+      const res = await restoreBackup(file);
+      setIsExportOpen(false);
+      alert(
+        `${res.message}\n${res.cryptos} criptos, ${res.skins} skins, ${res.realized_trades} ventas y ${res.portfolio_snapshots} días de histórico.`
+      );
+      onRestored();
+    } catch (err) {
+      alert(`No se pudo restaurar la copia. ${getErrorMessage(err, 'copia no válida.')}`);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   return (
     <header className="sticky top-0 z-30 border-b border-zinc-800 bg-zinc-900/90 backdrop-blur-md">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div className="max-w-page mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16 sm:h-20">
           
           {/* Marca / Título */}
@@ -68,17 +99,17 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-gradient-to-tr from-emerald-500/20 to-cyan-500/20 border border-emerald-500/30 text-emerald-400 shadow-inner">
               <TrendingUp className="w-5 h-5 sm:w-6 sm:h-6" />
             </div>
-            <div>
+            <div className="hidden sm:block">
               <div className="flex items-center gap-2">
-                <h1 className="text-lg sm:text-xl font-bold tracking-tight text-zinc-100">
+                <h1 className="text-lg sm:text-xl font-bold tracking-tight text-zinc-100 whitespace-nowrap">
                   Investment Tracker
                 </h1>
-                <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-zinc-800 text-zinc-400 border border-zinc-700/60 uppercase tracking-wider">
+                <span className="hidden xl:inline-flex items-center px-2 py-0.5 rounded text-2xs font-semibold bg-zinc-800 text-zinc-400 border border-zinc-700/60 uppercase tracking-wider">
                   v1.0
                 </span>
               </div>
-              <p className="text-xs text-zinc-400">
-                Cartera de Criptomonedas y CS Skins en tiempo real
+              <p className="hidden lg:block text-xs text-zinc-400 whitespace-nowrap">
+                Cartera de criptomonedas y CS Skins
               </p>
             </div>
           </div>
@@ -89,7 +120,7 @@ export const Header: React.FC<HeaderProps> = ({
             {/* Selector Segmentado Global: Bruto vs Neto */}
             <div
               className="inline-flex items-center p-0.5 rounded-lg bg-zinc-950/80 border border-zinc-800 text-xs font-medium"
-              title="Modo Neto: descuenta comisiones de venta de mercado (-2% CSFloat, -13.04% Steam Market [precio / 1.15], -5% otros mercados externos, -0.2% criptomonedas)"
+              title="Neto descuenta la comisión de venta de cada mercado: CSFloat 2 %, Steam 13,04 %, otros mercados de skins 5 %, criptomonedas 0,2 %"
             >
               <button
                 type="button"
@@ -138,28 +169,28 @@ export const Header: React.FC<HeaderProps> = ({
               {isAnonymized ? (
                 <>
                   <EyeOff className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400" />
-                  <span className="hidden md:inline">Privacidad</span>
+                  <span className="hidden xl:inline">Privacidad</span>
                 </>
               ) : (
                 <>
                   <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-zinc-400" />
-                  <span className="hidden md:inline">Ocultar</span>
+                  <span className="hidden xl:inline">Ocultar</span>
                 </>
               )}
             </button>
 
-            {/* Menú flotante de Exportación / Backups */}
+            {/* Menú de exportación y copias de seguridad */}
             <Popover.Root open={isExportOpen} onOpenChange={setIsExportOpen}>
               <Popover.Trigger asChild>
                 <button
                   type="button"
                   disabled={isExporting}
-                  aria-label="Exportar datos y backups"
-                  title="Exportar backup JSON o CSV para Excel"
+                  aria-label="Exportar datos y copias de seguridad"
+                  title="Exportar a CSV, guardar una copia de seguridad o restaurarla"
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg text-xs sm:text-sm font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700/80 hover:border-zinc-600 transition-all cursor-pointer disabled:opacity-50"
                 >
                   <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-400" />
-                  <span className="hidden lg:inline">Exportar</span>
+                  <span className="hidden xl:inline">Exportar</span>
                   <ChevronDown className="w-3 h-3 text-zinc-400 hidden sm:inline" />
                 </button>
               </Popover.Trigger>
@@ -171,8 +202,8 @@ export const Header: React.FC<HeaderProps> = ({
                   collisionPadding={12}
                   className="w-64 rounded-xl bg-zinc-900 border border-zinc-800 shadow-2xl p-1.5 z-50 text-xs text-zinc-200 animate-in fade-in-0 zoom-in-95"
                 >
-                  <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 border-b border-zinc-800/80 mb-1">
-                    Exportar Cartera y Backups
+                  <div className="px-2.5 py-1.5 text-2xs font-semibold uppercase tracking-wider text-zinc-500 border-b border-zinc-800/80 mb-1">
+                    Exportar y copias
                   </div>
 
                   <button
@@ -183,8 +214,8 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <FileJson className="w-4 h-4 text-amber-400 shrink-0" />
                     <div className="min-w-0">
-                      <div className="font-medium text-zinc-100">Backup Completo (.JSON)</div>
-                      <div className="text-[10px] text-zinc-500 truncate">
+                      <div className="font-medium text-zinc-100">Copia completa (.json)</div>
+                      <div className="text-2xs text-zinc-500 truncate">
                         Posiciones, ventas e histórico
                       </div>
                     </div>
@@ -198,9 +229,9 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <FileSpreadsheet className="w-4 h-4 text-emerald-400 shrink-0" />
                     <div className="min-w-0">
-                      <div className="font-medium text-zinc-100">Cartera Activa (.CSV)</div>
-                      <div className="text-[10px] text-zinc-500 truncate">
-                        Cripto y CS Skins (UTF-8 Excel)
+                      <div className="font-medium text-zinc-100">Cartera activa (.csv)</div>
+                      <div className="text-2xs text-zinc-500 truncate">
+                        Criptomonedas y CS Skins, para Excel
                       </div>
                     </div>
                   </button>
@@ -213,29 +244,53 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <History className="w-4 h-4 text-purple-400 shrink-0" />
                     <div className="min-w-0">
-                      <div className="font-medium text-zinc-100">Historial de Ventas (.CSV)</div>
-                      <div className="text-[10px] text-zinc-500 truncate">
+                      <div className="font-medium text-zinc-100">Historial de ventas (.csv)</div>
+                      <div className="text-2xs text-zinc-500 truncate">
                         Operaciones y PnL realizado
                       </div>
                     </div>
                   </button>
+
+                  <div className="h-px bg-zinc-800 my-1" />
+
+                  <button
+                    type="button"
+                    disabled={isExporting}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left hover:bg-zinc-800/80 text-zinc-200 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Upload className="w-4 h-4 text-rose-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-medium text-zinc-100">Restaurar copia (.json)</div>
+                      <div className="text-2xs text-zinc-500 truncate">
+                        Sustituye la cartera actual
+                      </div>
+                    </div>
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    aria-label="Archivo de copia de seguridad"
+                    onChange={handleRestoreFile}
+                    className="hidden"
+                  />
                 </Popover.Content>
               </Popover.Portal>
             </Popover.Root>
 
-            {/* Botón Destacado: "+ Nueva Inversión" */}
             <button
               onClick={onOpenAddModal}
+              aria-label="Nueva inversión"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg text-xs sm:text-sm font-semibold bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white border border-emerald-500/40 shadow-sm shadow-emerald-950/60 transition-all cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
-              <span className="hidden sm:inline">Nueva Inversión</span>
-              <span className="sm:hidden">Nueva</span>
+              <span className="hidden sm:inline whitespace-nowrap">Nueva inversión</span>
             </button>
 
-            {/* Indicador de Estado del Servidor FastAPI */}
+            {/* Estado de la conexión con el servidor */}
             <div
-              className={`hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
+              className={`hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
                 serverStatus === 'online'
                   ? 'bg-emerald-950/40 border-emerald-800/60 text-emerald-300'
                   : serverStatus === 'checking'
@@ -244,10 +299,10 @@ export const Header: React.FC<HeaderProps> = ({
               }`}
               title={
                 serverStatus === 'online'
-                  ? 'Conectado a FastAPI en http://127.0.0.1:8000'
+                  ? 'Conectado al servidor'
                   : serverStatus === 'checking'
-                  ? 'Verificando conexión con FastAPI...'
-                  : 'No se puede contactar con FastAPI (127.0.0.1:8000)'
+                  ? 'Comprobando la conexión'
+                  : 'No se puede contactar con el servidor'
               }
             >
               <span className="relative flex h-2 w-2">
@@ -269,19 +324,29 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
 
               <span>
-                {serverStatus === 'online' && 'FastAPI Online'}
+                {serverStatus === 'online' && 'Conectado'}
                 {serverStatus === 'checking' && 'Conectando...'}
-                {serverStatus === 'offline' && 'FastAPI Offline'}
+                {serverStatus === 'offline' && 'Sin conexión'}
               </span>
 
               {serverStatus === 'online' && <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />}
               {serverStatus === 'offline' && <AlertCircle className="w-3.5 h-3.5 text-rose-400" />}
             </div>
 
-            {/* Hora de última actualización */}
-            {lastUpdated && (
-              <span className="hidden xl:block text-xs text-zinc-500">
-                {lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+            {/* Antigüedad de los precios */}
+            {pricesAsOf && (
+              <span
+                className="hidden xl:block text-xs text-zinc-500 whitespace-nowrap"
+                title="Momento de la cotización menos reciente de la cartera"
+              >
+                {pricesAsOf.toLocaleString('es-ES', {
+                  // La fecha solo se muestra si los precios no son de hoy
+                  ...(pricesAsOf.toDateString() === new Date().toDateString()
+                    ? {}
+                    : { day: '2-digit', month: '2-digit' }),
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
               </span>
             )}
 
@@ -289,15 +354,15 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               onClick={onRefresh}
               disabled={isLoading}
-              aria-label="Refrescar cotizaciones e inversiones"
-              title="Refrescar cotizaciones e inversiones"
+              aria-label="Actualizar cotizaciones"
+              title="Actualizar cotizaciones"
               className="inline-flex items-center gap-2 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg text-xs sm:text-sm font-medium bg-zinc-800 hover:bg-zinc-700 active:bg-zinc-800/80 text-zinc-200 border border-zinc-700/80 hover:border-zinc-600 transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 sm:w-4 sm:h-4 text-zinc-300 ${isLoading ? 'animate-spin text-emerald-400' : ''}`}
               />
-              <span className="hidden lg:inline">
-                {isLoading ? 'Actualizando...' : 'Refrescar'}
+              <span className="hidden xl:inline">
+                {isLoading ? 'Actualizando...' : 'Actualizar'}
               </span>
             </button>
           </div>
