@@ -3,7 +3,7 @@ Control de acceso a la API.
 
 - Desde este mismo equipo (localhost) no hace falta clave.
 - El servidor solo escucha en 127.0.0.1. Los demás dispositivos entran a través de
-  `tailscale serve` (configurar_tailscale.bat), que actúa como proxy local: esas peticiones
+  `tailscale serve --bg 8000`, que actúa como proxy local: esas peticiones
   traen cabeceras X-Forwarded-* y exigen APP_ACCESS_TOKEN (.env) en la cabecera X-Access-Token.
   Si no está definido, solo se admite acceso desde este equipo.
 - Las peticiones que el navegador envía desde otras webs se rechazan siempre.

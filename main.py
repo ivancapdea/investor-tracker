@@ -93,12 +93,25 @@ app.include_router(portfolio_router)
 app.include_router(exports_router)
 app.include_router(imports_router)
 
+
 class FrontendFiles(StaticFiles):
-    """Obliga al navegador a preguntar si hay versión nueva antes de reutilizar la que tiene guardada."""
+    """Archivos de la página, con las cabeceras de caché y seguridad que debe aplicar el navegador."""
+
+    HEADERS = {
+        # Preguntar si hay versión nueva antes de reutilizar la guardada
+        "Cache-Control": "no-cache",
+        # Solo código y conexiones de esta app; ninguna otra web puede incrustarla
+        "Content-Security-Policy": (
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+            "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        ),
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+    }
 
     def file_response(self, *args, **kwargs):
         response = super().file_response(*args, **kwargs)
-        response.headers["Cache-Control"] = "no-cache"
+        response.headers.update(self.HEADERS)
         return response
 
 
@@ -109,5 +122,5 @@ if os.path.isdir(FRONTEND_DIST_DIR):
 
 
 if __name__ == "__main__":
-    # Solo este equipo: los demás dispositivos entran con tailscale serve (configurar_tailscale.bat)
+    # Solo este equipo: los demás dispositivos entran con tailscale serve --bg 8000
     uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)

@@ -410,6 +410,17 @@ class FrontendTests(unittest.TestCase):
             self.assertEqual((again.status_code, again.headers["cache-control"]), (304, "no-cache"))
             page.write_text("version 2", encoding="utf-8")
             self.assertEqual(client.get("/", headers=known).text, "version 2")
+            self.assertIn("frame-ancestors 'none'", first.headers["content-security-policy"])
+
+
+class ExportTests(AppTestCase):
+    def test_un_nombre_no_se_ejecuta_como_formula_en_excel(self):
+        self.skin(market_hash_name='=HYPERLINK("x")', wear="@SUM(1)")
+        self.skin(market_hash_name="AK-47 | Redline")
+        text = self.client.get("/api/export/csv").text
+        self.assertIn("'=HYPERLINK", text)
+        self.assertIn("'@SUM(1)", text)
+        self.assertIn(",AK-47 | Redline,", text)
 
 
 class SecurityTests(AppTestCase):

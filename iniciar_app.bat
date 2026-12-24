@@ -13,7 +13,7 @@ cd /d "%APP_DIR%"
 set "PY=python"
 "%APP_DIR%venv\Scripts\python.exe" -c "import fastapi, uvicorn, sqlalchemy, dotenv" >nul 2>&1 && set "PY=%APP_DIR%venv\Scripts\python.exe"
 
-:: Solo en este equipo. Otros dispositivos: configurar_tailscale.bat y APP_ACCESS_TOKEN en .env
+:: Solo en este equipo. Otros dispositivos: tailscale serve --bg 8000 y APP_ACCESS_TOKEN en .env
 echo [1/3] Iniciando servidor Backend (puerto 8000)...
 start "Backend - FastAPI" /d "%APP_DIR%." cmd /k ""%PY%" -m uvicorn main:app --app-dir "%APP_DIR%." --host 127.0.0.1 --port 8000 --reload"
 

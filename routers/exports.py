@@ -20,6 +20,12 @@ from services.portfolio_service import build_active_positions
 router = APIRouter(prefix="/api/export", tags=["Exports"])
 
 
+def _text(value: str | None) -> str:
+    """Texto para CSV: el apóstrofo evita que Excel ejecute como fórmula un nombre que lo parezca."""
+    value = value or ""
+    return f"'{value}" if value.startswith(("=", "+", "-", "@", "\t", "\r")) else value
+
+
 @router.get("/json")
 def export_backup_json():
     session = SessionLocal()
@@ -165,8 +171,8 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
             for c in crypto_list:
                 writer.writerow([
                     "crypto",
-                    c["symbol"],
-                    c["coin_id"],
+                    _text(c["symbol"]),
+                    _text(c["coin_id"]),
                     c["amount"],
                     c["buy_price"],
                     "USD",
@@ -189,8 +195,8 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
 
                 writer.writerow([
                     "skin",
-                    s["market_hash_name"],
-                    detail_str,
+                    _text(s["market_hash_name"]),
+                    _text(detail_str),
                     s["amount"],
                     s["buy_price_eur"],
                     "EUR",
@@ -232,8 +238,8 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
                     t.id,
                     t.sold_at.isoformat() if t.sold_at else "",
                     t.asset_type,
-                    t.asset_name,
-                    t.detail or "",
+                    _text(t.asset_name),
+                    _text(t.detail),
                     t.amount_sold,
                     round(t.buy_price_eur, 10),
                     round(t.sell_price_eur, 10),

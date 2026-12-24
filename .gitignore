@@ -2,7 +2,8 @@
 GEMINI.md
 
 # Ignorar base de datos local y cachés
-inversiones.db
+*.db
+*.db-*
 __pycache__/
 *.pyc
 
@@ -12,8 +13,18 @@ mis_secreto/
 
 # Ignorar archivos específicos o variables de entorno
 .env
+.env.*
+!.env.example
 config.local.json
 
 # Copias de seguridad y registros locales
 backups/
 *.log
+
+# Exportaciones de la app: contienen la cartera y el repositorio es público
+*.csv
+investment_tracker_backup_*.json
+
+# Configuración y notas de este equipo
+configurar_tailscale.*
+docs/STATUS.md
