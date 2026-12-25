@@ -22,12 +22,12 @@ import api_manager  # noqa: E402
 import database  # noqa: E402
 import importar_datos  # noqa: E402
 import main  # noqa: E402
-from database import AppSetting, CryptoInvestment, PortfolioSnapshot, PriceHistory, RealizedTrade, SessionLocal, SkinInvestment  # noqa: E402
+from database import AppSetting, CryptoInvestment, PortfolioSnapshot, PriceHistory, RealizedTrade, SessionLocal, SkinInvestment, StablecoinBalance  # noqa: E402
 from services import portfolio_service as ps  # noqa: E402
 
 assert Path(_tmp.name) in database.DB_PATH.parents
 
-MODELS = (CryptoInvestment, SkinInvestment, RealizedTrade, PortfolioSnapshot, PriceHistory, AppSetting)
+MODELS = (CryptoInvestment, SkinInvestment, RealizedTrade, PortfolioSnapshot, PriceHistory, StablecoinBalance, AppSetting)
 
 
 class FakeNetwork:
@@ -56,6 +56,9 @@ class FakeNetwork:
 class AppTestCase(unittest.TestCase):
     fx_history = {"2024-01-02": 0.80}
 
+    def fx_rates(self, days):
+        return {day: self.fx_history[day] for day in days if day in self.fx_history}
+
     def setUp(self):
         database.init_db()
         with SessionLocal.begin() as s:
@@ -69,7 +72,7 @@ class AppTestCase(unittest.TestCase):
         patches = [
             mock.patch.object(api_manager.APIManager, "_safe_json_get", lambda c, *a, **k: self.net.get(c, *a, **k)),
             mock.patch.object(api_manager, "fetch_fresh_usd_to_eur_rate", lambda: None),
-            mock.patch("routers.investments.get_usd_to_eur_rate_on", self.fx_history.get),
+            mock.patch("routers.investments.get_usd_to_eur_rates_on", self.fx_rates),
             mock.patch.object(api_manager.time, "sleep", lambda s: None),
             mock.patch("builtins.print"),
         ]
@@ -161,6 +164,47 @@ class CostTests(AppTestCase):
         self.client.put(f"/api/inversiones/crypto/{item}", json=dict(amount=1, buy_price=100, buy_date="2024-01-02"))
         c = self.get(CryptoInvestment, item)
         self.assertEqual((c.buy_fx_rate, c.buy_fx_estimated), (0.8, False))
+
+    def save_dates(self, **dates):
+        fechas = [{"id": int(key[1:]), "buy_date": day} for key, day in dates.items()]
+        return self.client.put("/api/inversiones/fechas-compra", json={"fechas": fechas})
+
+    def test_varias_fechas_a_la_vez(self):
+        old, today, other = (self.crypto(amount=2, buy_fx_estimated=True) for _ in range(3))
+        r = self.save_dates(**{f"c{old}": "2024-01-02", f"c{today}": date.today().isoformat()})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {"message": "2 fechas guardadas.", "warning": None, "cost_change_eur": -20.0})
+        saved = [self.get(CryptoInvestment, i) for i in (old, today, other)]
+        self.assertEqual([(c.buy_date, c.buy_fx_rate, c.buy_fx_estimated) for c in saved],
+                         [("2024-01-02", 0.8, False), (date.today().isoformat(), 0.9, False), (None, 0.9, True)])
+
+    def test_varias_fechas_sin_cambio_disponible(self):
+        known, unknown = self.crypto(buy_fx_estimated=True), self.crypto(buy_fx_estimated=True)
+        r = self.save_dates(**{f"c{known}": "2024-01-02", f"c{unknown}": "2023-05-05"}).json()
+        self.assertIn("de 1 de ellas", r["warning"])
+        c = self.get(CryptoInvestment, unknown)
+        self.assertEqual((c.buy_date, c.buy_fx_rate, c.buy_fx_estimated), ("2023-05-05", 0.9, True))
+
+    def test_varias_fechas_todo_o_nada(self):
+        item = self.crypto(buy_fx_estimated=True)
+        self.assertEqual(self.save_dates(**{f"c{item}": "2024-01-02", "c99999": "2024-01-02"}).status_code, 404)
+        self.assertEqual(self.save_dates(**{f"c{item}": "2999-01-01"}).status_code, 422)
+        self.assertEqual(self.client.put("/api/inversiones/fechas-compra", json={"fechas": []}).status_code, 422)
+        self.assertIsNone(self.get(CryptoInvestment, item).buy_date)
+
+    def test_cambio_historico_en_una_sola_consulta(self):
+        series = {"2024-01-04": 0.91, "2024-01-05": 0.92, "2024-01-08": 0.93}
+        response = mock.Mock(status_code=200, json=lambda: {"rates": {d: {"EUR": r} for d, r in series.items()}})
+        with mock.patch.object(api_manager, "_fx_history", {}), \
+                mock.patch.object(api_manager.cf_requests, "get", return_value=response) as get:
+            # Domingo: vale el cambio del viernes. Antes del primer dato no se inventa ninguno
+            days = ["2024-01-08", "2024-01-07", "2024-01-01"]
+            self.assertEqual(api_manager.get_usd_to_eur_rates_on(days), {"2024-01-08": 0.93, "2024-01-07": 0.92})
+            self.assertEqual(api_manager.get_usd_to_eur_rates_on(days[:2]), {"2024-01-08": 0.93, "2024-01-07": 0.92})
+            self.assertEqual(get.call_count, 1)
+            self.assertIn("2023-12-22..2024-01-08", get.call_args.args[0])
+            get.side_effect = OSError("sin conexión")
+            self.assertEqual(api_manager.get_usd_to_eur_rates_on(["2024-02-01"]), {})
 
     def test_editar_cantidad_conserva_fecha_y_cambio(self):
         item = self.crypto(buy_date="2024-01-02", buy_fx_rate=0.8, buy_fx_estimated=False, fee_eur=3)
@@ -466,6 +510,53 @@ class FrontendTests(unittest.TestCase):
             page.write_text("version 2", encoding="utf-8")
             self.assertEqual(client.get("/", headers=known).text, "version 2")
             self.assertIn("frame-ancestors 'none'", first.headers["content-security-policy"])
+
+
+class StablecoinTests(AppTestCase):
+    def save(self, **body):
+        return self.client.post("/api/estables", json={"symbol": "USDT", "amount": 100, **body})
+
+    def test_suman_al_valor_y_a_lo_invertido_sin_pnl(self):
+        self.crypto(last_price_usd=60, last_price_eur=50, prices_updated_at=datetime.utcnow(), price_changes_json="{}")
+        before = self.client.get("/api/resumen").json()
+        self.assertEqual(self.save(location=" KuCoin ").status_code, 201)
+        self.assertEqual(self.save(symbol="EURC", amount=5, location=" ").status_code, 201)
+        usdt, eurc = self.portfolio()["stablecoins"]
+        self.assertEqual((usdt["symbol"], usdt["value_eur"], usdt["location"]), ("USDT", 90, "KuCoin"))
+        self.assertEqual((eurc["value_eur"], eurc["location"]), (5, None))
+        after = self.client.get("/api/resumen").json()
+        self.assertAlmostEqual(after["total_value_eur"] - before["total_value_eur"], 95)
+        self.assertAlmostEqual(after["total_invested_eur"] - before["total_invested_eur"], 95)
+        self.assertEqual(after["total_pnl_eur"], before["total_pnl_eur"])
+        self.assertAlmostEqual(self.client.get("/api/snapshots").json()[-1]["crypto_value_eur"], 145)
+
+    def test_editar_y_eliminar(self):
+        item = self.save().json()["id"]
+        body = {"symbol": "USDC", "amount": 2.5, "location": "Binance"}
+        self.assertEqual(self.client.put(f"/api/estables/{item}", json=body).status_code, 200)
+        saved = self.portfolio()["stablecoins"][0]
+        self.assertEqual({k: saved[k] for k in body}, body)
+        self.assertEqual(self.client.delete(f"/api/estables/{item}").status_code, 200)
+        self.assertEqual(self.portfolio()["stablecoins"], [])
+        self.assertEqual(self.client.put(f"/api/estables/{item}", json=body).status_code, 404)
+        self.assertEqual(self.client.delete(f"/api/estables/{item}").status_code, 404)
+
+    def test_datos_no_validos(self):
+        for bad in ({"amount": 0}, {"amount": -1}, {"symbol": "BTC"}, {"location": "x" * 41}):
+            self.assertEqual(self.save(**bad).status_code, 422, bad)
+        self.assertEqual(self.portfolio()["stablecoins"], [])
+
+    def test_copia_y_csv(self):
+        self.save(location="=KuCoin")
+        self.assertIn("estable,USDT,'=KuCoin,100.0", self.client.get("/api/export/csv").text)
+        backup = self.client.get("/api/export/json").json()
+        self.client.delete(f"/api/estables/{backup['stablecoin_balances'][0]['id']}")
+        self.assertEqual(self.client.post("/api/import/json", json=backup).status_code, 200)
+        self.assertEqual(self.client.get("/api/export/json").json()["stablecoin_balances"], backup["stablecoin_balances"])
+        # Una copia anterior a las monedas estables no borra las que ya hay
+        del backup["stablecoin_balances"]
+        self.assertEqual(self.client.post("/api/import/json", json=backup).status_code, 200)
+        self.assertEqual(len(self.portfolio()["stablecoins"]), 1)
 
 
 class ExportTests(AppTestCase):

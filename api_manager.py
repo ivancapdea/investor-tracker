@@ -10,10 +10,11 @@ import time
 import json
 import threading
 import urllib.parse
+from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from statistics import median
-from typing import Any, Optional, Dict, List
+from typing import Any, Optional, Dict, Iterable, List
 from dotenv import load_dotenv
 
 from database import SessionLocal, AppSetting
@@ -45,7 +46,7 @@ ANOMALY_CONFIRM_TOLERANCE = 0.5      # y parecerse a la primera (±50%)
 
 # URLs base de proveedores externos
 FRANKFURTER_API_URL = "https://api.frankfurter.dev/v1/latest?from=USD&to=EUR"
-FRANKFURTER_HISTORY_URL = "https://api.frankfurter.dev/v1/{day}?from=USD&to=EUR"
+FRANKFURTER_HISTORY_URL = "https://api.frankfurter.dev/v1/{period}?from=USD&to=EUR"
 OPEN_ER_API_URL = "https://open.er-api.com/v6/latest/USD"
 COINGECKO_SEARCH_URL = "https://api.coingecko.com/api/v3/search"
 COINGECKO_PRICE_URL = "https://api.coingecko.com/api/v3/simple/price"
@@ -228,28 +229,41 @@ def get_usd_to_eur_rate(db=None, force: bool = False) -> float:
                 session.close()
 
 
-def get_usd_to_eur_rate_on(day: str) -> Optional[float]:
+def get_usd_to_eur_rates_on(days: Iterable[str]) -> Dict[str, float]:
     """
-    Tasa USD -> EUR del día indicado ('YYYY-MM-DD'), o del último día hábil anterior.
-    Retorna None si no se puede consultar.
+    Tasa USD -> EUR de cada día ('YYYY-MM-DD'), o del último día hábil anterior, con una sola
+    consulta para todos. Omite los días que no se puedan consultar.
     """
-    if day in _fx_history:
-        return _fx_history[day]
+    wanted = set(days)
+    pending = sorted(wanted - _fx_history.keys())
+    found: Dict[str, float] = {}
+    if pending:
+        # Margen para que un primer día festivo tenga un día hábil anterior
+        start = date.fromisoformat(pending[0]) - timedelta(days=10)
+        series = _fetch_fx_series(f"{start}..{pending[-1]}")
+        quoted = sorted(series)
+        for day in pending:
+            position = bisect_right(quoted, day)
+            if position:
+                found[day] = series[quoted[position - 1]]
+        # El cambio de los últimos días aún puede variar: solo se memoriza el histórico
+        settled = (date.today() - timedelta(days=1)).isoformat()
+        _fx_history.update({day: rate for day, rate in found.items() if day < settled})
+    return {day: _fx_history[day] for day in wanted if day in _fx_history} | found
+
+
+def _fetch_fx_series(period: str) -> Dict[str, float]:
+    """Tasas USD -> EUR de los días hábiles de un período ('inicio..fin'). Vacío si falla."""
     for _ in range(2):  # el servicio a veces no acepta la primera conexión
         try:
-            res = cf_requests.get(FRANKFURTER_HISTORY_URL.format(day=day), timeout=4)
+            res = cf_requests.get(FRANKFURTER_HISTORY_URL.format(period=period), timeout=6)
             if res.status_code != 200:
                 break
-            rate = float(res.json().get("rates", {}).get("EUR", 0.0))
-            if rate <= 0:
-                break
-            # El cambio del día en curso aún puede variar: solo se memoriza el histórico
-            if date.fromisoformat(day) < date.today() - timedelta(days=1):
-                _fx_history[day] = rate
-            return rate
+            series = {day: float(r.get("EUR", 0.0)) for day, r in res.json().get("rates", {}).items()}
+            return {day: rate for day, rate in series.items() if rate > 0}
         except Exception as exc:
-            print(f"[FX Rate] Error consultando el cambio del {day}: {exc}")
-    return None
+            print(f"[FX Rate] Error consultando el cambio de {period}: {exc}")
+    return {}
 
 
 def is_excluded_marketplace(market_key: str) -> bool:

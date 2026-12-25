@@ -20,6 +20,7 @@ from services.portfolio_service import (
 )
 from routers.investments import router as investments_router
 from routers.portfolio import router as portfolio_router
+from routers.stablecoins import router as stablecoins_router
 from routers.exports import router as exports_router
 from routers.imports import router as imports_router
 
@@ -90,6 +91,7 @@ def health():
 # Registro de routers modulares
 app.include_router(investments_router)
 app.include_router(portfolio_router)
+app.include_router(stablecoins_router)
 app.include_router(exports_router)
 app.include_router(imports_router)
 

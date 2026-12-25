@@ -3,10 +3,11 @@ from datetime import date, datetime, time, timezone
 from fastapi import APIRouter, HTTPException, status
 
 from database import SessionLocal, CryptoInvestment, SkinInvestment, RealizedTrade
-from api_manager import get_usd_to_eur_rate, get_usd_to_eur_rate_on
-from schemas import NuevaInversion, EditarInversion, RegistrarVenta
+from api_manager import get_usd_to_eur_rate, get_usd_to_eur_rates_on
+from schemas import NuevaInversion, EditarInversion, FechasCompra, RegistrarVenta
 from services.portfolio_service import (
     build_active_positions,
+    build_stablecoins,
     crypto_buy_price_eur,
     ensure_fresh_prices,
     is_refreshing,
@@ -20,7 +21,7 @@ from services.portfolio_service import (
 router = APIRouter(prefix="/api", tags=["Investments"])
 
 # El frontend comprueba esta versión para avisar si el servidor en marcha es antiguo
-API_VERSION = 4
+API_VERSION = 6
 
 
 def _validate_asset_type(tipo: str) -> str:
@@ -54,10 +55,11 @@ def _whole_units(amount: float) -> int:
     return int(amount)
 
 
-def _fx_rate_for(session, day: date | None) -> tuple[float, bool]:
-    """Cambio USD->EUR para una fecha. Retorna (tasa, es_estimada)."""
+def _fx_rate_for(session, day: date | None, rates: dict[str, float] | None = None) -> tuple[float, bool]:
+    """Cambio USD->EUR para una fecha, de rates si ya se consultó. Retorna (tasa, es_estimada)."""
     if day is not None and day < date.today():
-        rate = get_usd_to_eur_rate_on(day.isoformat())
+        key = day.isoformat()
+        rate = (get_usd_to_eur_rates_on([key]) if rates is None else rates).get(key)
         if rate:
             return rate, False
         return get_usd_to_eur_rate(session), True
@@ -68,6 +70,22 @@ def _fx_warning(estimated: bool, day: date | None) -> str:
     if estimated and day is not None:
         return " No se pudo consultar el cambio USD/EUR de esa fecha: se ha usado el actual."
     return ""
+
+
+def _set_crypto_buy_date(
+    session, record: CryptoInvestment, day: date, rates: dict[str, float] | None = None
+) -> str:
+    """Guarda la fecha de compra y el cambio de ese día. Retorna un aviso si no se pudo consultar."""
+    fx_rate, estimated = _fx_rate_for(session, day, rates)
+    warning = _fx_warning(estimated, day)
+    # Sin cambio histórico disponible se mantiene el que ya tenía la posición
+    if not estimated or record.buy_fx_rate is None:
+        record.buy_fx_rate = fx_rate
+    else:
+        warning = " No se pudo consultar el cambio USD/EUR de esa fecha: se mantiene el anterior."
+    record.buy_fx_estimated = estimated
+    record.buy_date = day.isoformat()
+    return warning
 
 
 @router.get("/inversiones")
@@ -112,6 +130,7 @@ def get_inversiones(force: bool = False):
             "refreshing": refreshing,
             "cryptos": crypto_list,
             "skins": skin_list,
+            "stablecoins": build_stablecoins(session, fx_rate),
             "realized_trades": trades_list,
             "usd_eur_rate": round(fx_rate, 6),
             # Histórico de skins: último día anterior a hoy, con el que se comparan, y primer día guardado
@@ -199,19 +218,12 @@ def _update_crypto(session, record: CryptoInvestment, payload: EditarInversion) 
         new_date = payload.buy_date.isoformat() if payload.buy_date else None
         pending_fx = payload.buy_date is not None and record.buy_fx_estimated
         if new_date != record.buy_date or pending_fx:
-            # Al quitar la fecha se conserva el último cambio, pero pasa a ser una estimación
             if payload.buy_date is None:
+                # Se conserva el último cambio, pero pasa a ser una estimación
+                record.buy_date = None
                 record.buy_fx_estimated = True
             else:
-                fx_rate, estimated = _fx_rate_for(session, payload.buy_date)
-                warning = _fx_warning(estimated, payload.buy_date)
-                # Sin cambio histórico disponible se mantiene el que ya tenía la posición
-                if not estimated or record.buy_fx_rate is None:
-                    record.buy_fx_rate = fx_rate
-                elif estimated:
-                    warning = " No se pudo consultar el cambio USD/EUR de esa fecha: se mantiene el anterior."
-                record.buy_fx_estimated = estimated
-            record.buy_date = new_date
+                warning = _set_crypto_buy_date(session, record, payload.buy_date)
 
     if asset_changed:
         record.coingecko_id = None
@@ -244,6 +256,46 @@ def _update_skin(record: SkinInvestment, payload: EditarInversion) -> bool:
     record.pending_prices_json = None
     record.prices_updated_at = None
     return True
+
+
+@router.put("/inversiones/fechas-compra")
+def put_buy_dates(payload: FechasCompra):
+    """Pone fecha a varias compras de cripto y recalcula su coste en EUR con el cambio de cada día."""
+    days = {f.id: f.buy_date for f in payload.fechas}
+    rates = get_usd_to_eur_rates_on(d.isoformat() for d in days.values() if d < date.today())
+    session = SessionLocal()
+    try:
+        records = session.query(CryptoInvestment).filter(CryptoInvestment.id.in_(days)).all()
+        if len(records) != len(days):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Alguna de las compras ya no existe. Recarga la página e inténtalo de nuevo.",
+            )
+        current_rate = get_usd_to_eur_rate(session)
+
+        def cost() -> float:
+            return sum(crypto_buy_price_eur(c, current_rate) * c.amount for c in records)
+
+        before = cost()
+        without_rate = sum(
+            1 for c in records if _set_crypto_buy_date(session, c, days[c.id], rates)
+        )
+        cost_change = cost() - before
+        session.commit()
+    finally:
+        session.close()
+
+    count = len(days)
+    return {
+        "message": "1 fecha guardada." if count == 1 else f"{count} fechas guardadas.",
+        "warning": (
+            f"No se pudo consultar el cambio USD/EUR de {without_rate} de ellas: "
+            "siguen en la lista para que lo intentes más tarde."
+            if without_rate
+            else None
+        ),
+        "cost_change_eur": round(cost_change, 2),
+    }
 
 
 @router.put("/inversiones/{tipo}/{item_id}")

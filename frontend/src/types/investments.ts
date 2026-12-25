@@ -56,12 +56,30 @@ export interface SkinInvestment {
   pnl_percentage: number;
 }
 
+/** Monedas estables admitidas por el servidor. */
+export const STABLECOIN_SYMBOLS = ['USDT', 'USDC', 'DAI', 'FDUSD', 'PYUSD', 'EURC', 'EURI'] as const;
+export type StablecoinSymbol = (typeof STABLECOIN_SYMBOLS)[number];
+
+export interface SaldoEstablePayload {
+  symbol: StablecoinSymbol;
+  amount: number;
+  /** Exchange o monedero donde está. */
+  location: string | null;
+}
+
+export interface StablecoinBalance extends SaldoEstablePayload {
+  id: number;
+  price_eur: number;
+  value_eur: number;
+}
+
 export interface InversionesResponse {
   api_version?: number;
   /** True mientras el servidor consulta cotizaciones en segundo plano. */
   refreshing: boolean;
   cryptos: CryptoInvestment[];
   skins: SkinInvestment[];
+  stablecoins: StablecoinBalance[];
   realized_trades?: RealizedTrade[];
   usd_eur_rate?: number;
   /** Día (UTC) con el que se comparan hoy las skins; null si aún no hay histórico. */
@@ -162,6 +180,13 @@ export interface EditarInversionPayload {
   float_value?: number | null;
   buy_date?: string | null;
   fee_eur?: number;
+}
+
+export interface FechasCompraResponse {
+  message: string;
+  warning: string | null;
+  /** Variación del coste total en euros al usar el cambio de cada día. */
+  cost_change_eur: number;
 }
 
 export interface RegistrarVentaPayload {

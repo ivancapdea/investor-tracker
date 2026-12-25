@@ -222,6 +222,11 @@ export function getSkinSteamValuationPrice(
   return getSkinValuationPrice(item, mode);
 }
 
+/** Compras cuyo coste en euros usa un cambio aproximado por no tener fecha (o no poder consultarla). */
+export function lacksBuyDate(c: CryptoInvestment): boolean {
+  return !c.buy_date || c.buy_fx_estimated;
+}
+
 /** Precio de una criptomoneda; en modo neto descuenta una comisión estimada del 0,2 %. */
 export function getCryptoValuationPrice(price: number, mode: ValuationMode): number {
   if (price <= 0) return 0;

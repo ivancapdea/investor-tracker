@@ -19,6 +19,7 @@ from database import (
     AppSetting,
     CryptoInvestment,
     SkinInvestment,
+    StablecoinBalance,
     RealizedTrade,
     PortfolioSnapshot,
     PriceHistory,
@@ -58,6 +59,9 @@ AUTO_RETRY_SECONDS = {"crypto": 300, "skins": 900}
 FORCE_COOLDOWN_SECONDS = 10
 # Variación de las skins según el histórico: {período: (días, margen si ese día no se guardó precio)}
 SKIN_CHANGE_PERIODS = {"7d": (7, 3), "30d": (30, 7)}
+
+# Monedas estables ligadas al euro; el resto lo están al dólar
+EURO_STABLECOINS = {"EURC", "EURI"}
 
 _MODELS = {"crypto": CryptoInvestment, "skins": SkinInvestment}
 
@@ -584,13 +588,34 @@ def build_active_positions(session, fx_rate: float, references: SkinReferences =
     return crypto_list, skin_list
 
 
+def build_stablecoins(session, fx_rate: float) -> list[dict]:
+    """Saldos de monedas estables, valorados a la par con su divisa, de mayor a menor."""
+    balances = []
+    for b in session.query(StablecoinBalance).all():
+        price_eur = 1.0 if b.symbol in EURO_STABLECOINS else fx_rate
+        balances.append({
+            "id": b.id,
+            "symbol": b.symbol,
+            "amount": b.amount,
+            "location": b.location,
+            "price_eur": round(price_eur, 6),
+            "value_eur": round(b.amount * price_eur, 2),
+        })
+    return sorted(balances, key=lambda b: b["value_eur"], reverse=True)
+
+
 def compute_portfolio_metrics(session, fx_rate: float) -> dict:
-    """Totales brutos en EUR de posiciones activas y PnL realizado."""
+    """
+    Totales brutos en EUR de posiciones activas y PnL realizado. Las monedas estables suman lo mismo
+    al valor y a lo invertido en cripto: no generan PnL.
+    """
     cryptos = [_crypto_position(c, fx_rate) for c in session.query(CryptoInvestment).all()]
     skins = [_skin_position(s) for s in session.query(SkinInvestment).all()]
 
-    crypto_invested = sum(p["invested"] for p in cryptos)
-    crypto_value = sum(p["value"] for p in cryptos)
+    stable_value = sum(b["value_eur"] for b in build_stablecoins(session, fx_rate))
+
+    crypto_invested = sum(p["invested"] for p in cryptos) + stable_value
+    crypto_value = sum(p["value"] for p in cryptos) + stable_value
     skins_invested = sum(p["invested"] for p in skins)
     skins_value = sum(p["value"] for p in skins)
 

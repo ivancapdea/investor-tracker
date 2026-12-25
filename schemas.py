@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta
 from typing import Annotated, Literal, Optional
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 
 def _validate_past_date(value: date) -> date:
@@ -55,6 +55,32 @@ class EditarInversion(BaseModel):
     fee_eur: Optional[Importe] = Field(None, description="Comisión total de la compra en EUR")
 
 
+class FechaCompra(BaseModel):
+    id: int
+    buy_date: FechaPasada
+
+
+class FechasCompra(BaseModel):
+    """Fechas de compra de varias posiciones de cripto a la vez."""
+
+    fechas: list[FechaCompra] = Field(..., min_length=1, max_length=1000)
+
+
+class SaldoEstable(BaseModel):
+    """Esquema de entrada para crear o actualizar el saldo de una moneda estable."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    symbol: Literal["USDT", "USDC", "DAI", "FDUSD", "PYUSD", "EURC", "EURI"]
+    amount: Cantidad = Field(..., description="Cantidad de monedas")
+    location: Optional[str] = Field(None, max_length=40, description="Dónde está guardada (ej: 'KuCoin')")
+
+    @field_validator("location")
+    @classmethod
+    def _empty_location_is_none(cls, value: Optional[str]) -> Optional[str]:
+        return value or None
+
+
 class RegistrarVenta(BaseModel):
     """Esquema de entrada para registrar una venta parcial o total."""
 
@@ -105,6 +131,13 @@ class SkinBackup(_BackupRow):
     prices_updated_at: Optional[datetime] = None
 
 
+class StablecoinBackup(_BackupRow):
+    id: int
+    symbol: str
+    amount: float = Field(gt=0)
+    location: Optional[str] = None
+
+
 class TradeBackup(_BackupRow):
     id: int
     asset_type: Literal["crypto", "skin"]
@@ -149,5 +182,6 @@ class CopiaSeguridad(_BackupRow):
     skin_investments: list[SkinBackup]
     realized_trades: list[TradeBackup]
     portfolio_snapshots: list[SnapshotBackup]
-    # Ausente en copias antiguas: en ese caso se conserva el histórico actual
+    # Ausentes en copias antiguas: en ese caso se conservan los datos actuales
     price_history: Optional[list[PriceHistoryBackup]] = None
+    stablecoin_balances: Optional[list[StablecoinBackup]] = None

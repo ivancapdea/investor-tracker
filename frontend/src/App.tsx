@@ -163,11 +163,13 @@ function App() {
   const summary: PortfolioSummary = useMemo(() => {
     const cryptos = data?.cryptos || [];
     const skins = data?.skins || [];
+    // Las monedas estables suman lo mismo al valor y a lo invertido: no generan PnL
+    const stableValue = (data?.stablecoins || []).reduce((acc, s) => acc + s.value_eur, 0);
 
-    const cryptoInvested = cryptos.reduce((acc, c) => acc + c.total_invested_eur, 0);
+    const cryptoInvested = cryptos.reduce((acc, c) => acc + c.total_invested_eur, stableValue);
     const cryptoValue = cryptos.reduce(
       (acc, c) => acc + getCryptoValuationPrice(c.current_price_eur, valuationMode) * c.amount,
-      0
+      stableValue
     );
     const cryptoPnL = cryptoValue - cryptoInvested;
     const cryptoPnLPct = cryptoInvested > 0 ? (cryptoPnL / cryptoInvested) * 100 : 0;
@@ -391,6 +393,7 @@ function App() {
                 summary={summary}
                 cryptos={data.cryptos}
                 skins={data.skins}
+                stablecoins={data.stablecoins}
                 realizedTrades={data.realized_trades}
                 previousDay={data.previous_day}
                 historySince={data.history_since}
@@ -404,12 +407,14 @@ function App() {
             {activeTab === 'crypto' && (
               <CryptoList
                 cryptos={data.cryptos}
+                stablecoins={data.stablecoins}
                 initialSearch={assetSearch}
                 isAnonymized={isAnonymized}
                 valuationMode={valuationMode}
                 onEdit={handleEditCrypto}
                 onSell={handleSellCrypto}
                 onDelete={handleDeleteCrypto}
+                onRefresh={handleRefresh}
               />
             )}
 

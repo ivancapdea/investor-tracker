@@ -18,6 +18,7 @@ import type {
   AssetTypeSummary,
   CryptoInvestment,
   SkinInvestment,
+  StablecoinBalance,
   PortfolioSummary,
   RealizedTrade,
   ValuationMode,
@@ -45,6 +46,7 @@ interface PortfolioOverviewProps {
   summary: PortfolioSummary;
   cryptos: CryptoInvestment[];
   skins: SkinInvestment[];
+  stablecoins: StablecoinBalance[];
   realizedTrades?: RealizedTrade[];
   previousDay: string | null;
   historySince: string | null;
@@ -209,6 +211,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   summary,
   cryptos,
   skins,
+  stablecoins,
   realizedTrades = [],
   previousDay,
   historySince,
@@ -250,6 +253,8 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
     (acc, s) => acc + getSkinSteamValuationPrice(s, valuationMode) * s.amount,
     0
   );
+
+  const stableTotalValue = stablecoins.reduce((acc, s) => acc + s.value_eur, 0);
 
   // Encontrar el mejor y peor activo por rentabilidad según el modo de valoración activo
   const allAssets: RankedAsset[] = [
@@ -309,6 +314,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
         isSnapshotsLoading={isSnapshotsLoading}
         cryptos={cryptos}
         skins={skins}
+        stablecoins={stablecoins}
         isAnonymized={isAnonymized}
         valuationMode={valuationMode}
       />
@@ -397,6 +403,11 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
           icon={Coins}
           accent="amber"
           data={summary.crypto}
+          valueNote={
+            stableTotalValue > 0
+              ? `Estables: ${formatMaskedCurrency(stableTotalValue, isAnonymized)}`
+              : undefined
+          }
           onClick={() => onSelectTab('crypto')}
           isAnonymized={isAnonymized}
         />

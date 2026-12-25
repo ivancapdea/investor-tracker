@@ -55,6 +55,10 @@ interface AssetTableProps<Item extends AssetItem, Row extends AssetRow<Item>> {
   /** Precio de compra y cotizaciones, lo único que cambia entre tipos de activo. */
   priceColumns: AssetColumn<Row>[];
   extraSummary?: ReactNode;
+  /** Botones propios del tipo de activo, junto a la vista DCA. */
+  actions?: ReactNode;
+  /** Bloque propio del tipo de activo, entre el resumen y las posiciones. */
+  banner?: ReactNode;
   isAnonymized: boolean;
   valuationMode: ValuationMode;
   onEdit: (item: Item) => void;
@@ -109,6 +113,8 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
   initialSearch = '',
   priceColumns,
   extraSummary,
+  actions,
+  banner,
   isAnonymized,
   valuationMode,
   onEdit,
@@ -253,6 +259,7 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+          {actions}
           <div
             className="inline-flex items-center p-0.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs font-medium self-start sm:self-auto"
             title="Alterna entre posiciones sueltas o agrupadas por activo con su precio medio ponderado (DCA)"
@@ -295,6 +302,8 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
           </div>
         </div>
       </div>
+
+      {banner}
 
       {/* Posiciones */}
       <div className="overflow-x-auto rounded-2xl border border-zinc-800 bg-surface shadow-lg">

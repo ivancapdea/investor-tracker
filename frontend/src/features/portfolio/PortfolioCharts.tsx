@@ -15,6 +15,7 @@ import { LineChart, PieChart as PieChartIcon, Info } from 'lucide-react';
 import type {
   CryptoInvestment,
   SkinInvestment,
+  StablecoinBalance,
   PortfolioSnapshot,
   ValuationMode,
 } from '../../types/investments';
@@ -35,6 +36,7 @@ interface PortfolioChartsProps {
   isSnapshotsLoading?: boolean;
   cryptos: CryptoInvestment[];
   skins: SkinInvestment[];
+  stablecoins: StablecoinBalance[];
   isAnonymized: boolean;
   valuationMode: ValuationMode;
 }
@@ -201,6 +203,7 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
   isSnapshotsLoading = false,
   cryptos,
   skins,
+  stablecoins,
   isAnonymized,
   valuationMode,
 }) => {
@@ -271,6 +274,10 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
       }
     }
 
+    for (const { symbol, value_eur } of stablecoins) {
+      grouped.set(symbol, (grouped.get(symbol) || 0) + value_eur);
+    }
+
     const sorted = Array.from(grouped.entries())
       .map(([name, value]) => ({ name, value }))
       .sort((a, b) => b.value - a.value);
@@ -301,7 +308,7 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
     }
 
     return { slices: top6, totalPortfolioEur: total };
-  }, [cryptos, skins, valuationMode]);
+  }, [cryptos, skins, stablecoins, valuationMode]);
 
   const isSingleSnapshot = evolutionData.length === 1;
   const maskClass = privacyClass(isAnonymized);

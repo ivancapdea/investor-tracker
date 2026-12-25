@@ -10,12 +10,13 @@ from database import (
     SessionLocal,
     CryptoInvestment,
     SkinInvestment,
+    StablecoinBalance,
     RealizedTrade,
     PortfolioSnapshot,
     PriceHistory,
 )
 from api_manager import get_usd_to_eur_rate
-from services.portfolio_service import build_active_positions
+from services.portfolio_service import build_active_positions, build_stablecoins
 
 router = APIRouter(prefix="/api/export", tags=["Exports"])
 
@@ -79,6 +80,10 @@ def export_backup_json():
                     "prices_updated_at": s.prices_updated_at.isoformat() if s.prices_updated_at else None,
                 }
                 for s in skins
+            ],
+            "stablecoin_balances": [
+                {"id": b.id, "symbol": b.symbol, "amount": b.amount, "location": b.location}
+                for b in session.query(StablecoinBalance).order_by(StablecoinBalance.id)
             ],
             "realized_trades": [
                 {
@@ -183,6 +188,23 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
                     c["total_value_eur"],
                     c["pnl_eur"],
                     c["pnl_percentage"],
+                ])
+
+            for b in build_stablecoins(session, fx_rate):
+                writer.writerow([
+                    "estable",
+                    _text(b["symbol"]),
+                    _text(b["location"]),
+                    b["amount"],
+                    "",
+                    "",
+                    "",
+                    0.0,
+                    b["value_eur"],
+                    b["price_eur"],
+                    b["value_eur"],
+                    0.0,
+                    0.0,
                 ])
 
             for s in skin_list:

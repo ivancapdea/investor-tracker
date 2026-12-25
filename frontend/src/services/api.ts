@@ -4,10 +4,12 @@ import type {
   NuevaInversionPayload,
   NuevaInversionResponse,
   EditarInversionPayload,
+  FechasCompraResponse,
   RegistrarVentaPayload,
   RegistrarVentaResponse,
   PortfolioSnapshot,
   RestoreResponse,
+  SaldoEstablePayload,
 } from '../types/investments';
 
 // En producción FastAPI sirve el frontend, así que la API está en el mismo origen
@@ -15,7 +17,7 @@ export const API_BASE_URL =
   import.meta.env.VITE_API_URL ||
   (import.meta.env.PROD ? '' : `http://${window.location.hostname}:8000`);
 
-const REQUIRED_API_VERSION = 4;
+const REQUIRED_API_VERSION = 6;
 const RELOADED_FOR_KEY = 'investor_app_reloaded_for';
 // Guardar puede esperar a la consulta del cambio USD/EUR. Un corte prematuro mostraría un error
 // aunque la operación se haya registrado.
@@ -133,6 +135,30 @@ export async function updateInversion(
     { timeout: WRITE_TIMEOUT_MS }
   );
   return response.data;
+}
+
+/**
+ * Pone fecha a varias compras de cripto; el servidor recalcula su coste en euros.
+ */
+export async function saveBuyDates(
+  fechas: { id: number; buy_date: string }[]
+): Promise<FechasCompraResponse> {
+  const response = await apiClient.put<FechasCompraResponse>(
+    '/api/inversiones/fechas-compra',
+    { fechas },
+    { timeout: WRITE_TIMEOUT_MS }
+  );
+  return response.data;
+}
+
+/** Guarda el saldo de una moneda estable: nuevo o, si se indica id, el existente. */
+export async function saveStablecoin(payload: SaldoEstablePayload, id?: number): Promise<void> {
+  if (id === undefined) await apiClient.post('/api/estables', payload);
+  else await apiClient.put(`/api/estables/${id}`, payload);
+}
+
+export async function deleteStablecoin(id: number): Promise<void> {
+  await apiClient.delete(`/api/estables/${id}`);
 }
 
 /**

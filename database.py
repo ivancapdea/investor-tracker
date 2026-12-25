@@ -97,6 +97,15 @@ class SkinInvestment(Base):
                 return f"{name} ({w})"
         return name
 
+class StablecoinBalance(Base):
+    """Saldo de una moneda estable. No es una inversión: cuenta por su valor, sin ganancia ni pérdida."""
+    __tablename__ = 'stablecoin_balances'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    symbol = Column(String, nullable=False)    # ej: 'USDT', 'USDC'
+    amount = Column(Float, nullable=False)
+    location = Column(String, nullable=True)   # dónde está guardada (ej: 'KuCoin')
+
 class RealizedTrade(Base):
     __tablename__ = 'realized_trades'
 

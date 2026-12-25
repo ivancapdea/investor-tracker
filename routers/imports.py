@@ -9,6 +9,7 @@ from database import (
     SessionLocal,
     CryptoInvestment,
     SkinInvestment,
+    StablecoinBalance,
     RealizedTrade,
     PortfolioSnapshot,
     PriceHistory,
@@ -56,6 +57,9 @@ def restore_backup_json(payload: CopiaSeguridad):
     if payload.price_history is not None:
         rows += [PriceHistory(**_to_columns(p)) for p in payload.price_history]
         replaced.append(PriceHistory)
+    if payload.stablecoin_balances is not None:
+        rows += [StablecoinBalance(**_to_columns(b)) for b in payload.stablecoin_balances]
+        replaced.append(StablecoinBalance)
 
     backup = backup_database("pre_restauracion")
     try:
