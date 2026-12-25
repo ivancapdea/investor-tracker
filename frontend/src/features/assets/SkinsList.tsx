@@ -21,6 +21,7 @@ interface SkinsListProps {
   valuationMode: ValuationMode;
   onEdit: (skin: SkinInvestment) => void;
   onSell: (skin: SkinInvestment) => void;
+  onCreateAlert: (skin: SkinInvestment) => void;
   onDelete: (skin: SkinInvestment) => void;
 }
 

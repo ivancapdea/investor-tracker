@@ -10,6 +10,9 @@ import { SellInvestmentModal, type SellableItem } from './components/SellInvestm
 import { PortfolioOverview } from './features/portfolio/PortfolioOverview';
 import { CryptoList } from './features/assets/CryptoList';
 import { SkinsList } from './features/assets/SkinsList';
+import { AlertsButton } from './features/alerts/AlertsButton';
+import { AlertsPanel } from './features/alerts/AlertsPanel';
+import { useAlerts } from './features/alerts/useAlerts';
 import {
   getInversiones,
   deleteInversion,
@@ -53,6 +56,15 @@ function App() {
   // Estados de Modales de Edición y Venta
   const [editingItem, setEditingItem] = useState<EditableItem | null>(null);
   const [sellingItem, setSellingItem] = useState<SellableItem | null>(null);
+
+  const { alerts, reloadAlerts } = useAlerts(data);
+  // Panel de alertas: null = cerrado. assetKey rellena el activo de una alerta nueva
+  const [alertsPanel, setAlertsPanel] = useState<{ assetKey: string | null } | null>(null);
+  const closeAlerts = useCallback(() => setAlertsPanel(null), []);
+  const handleCreateAlert = useCallback(
+    (item: { asset_key: string }) => setAlertsPanel({ assetKey: item.asset_key }),
+    []
+  );
 
   // Estado del Modo Privacidad / Anonimización (persistido en localStorage)
   const [isAnonymized, setIsAnonymized] = useState<boolean>(() => {
@@ -352,6 +364,12 @@ function App() {
               cryptoCount={data?.cryptos.length || 0}
               skinsCount={data?.skins.length || 0}
             />
+            {alerts && (
+              <AlertsButton
+                unread={alerts.unread}
+                onClick={() => setAlertsPanel({ assetKey: null })}
+              />
+            )}
           </div>
         )}
 
@@ -413,6 +431,7 @@ function App() {
                 valuationMode={valuationMode}
                 onEdit={handleEditCrypto}
                 onSell={handleSellCrypto}
+                onCreateAlert={handleCreateAlert}
                 onDelete={handleDeleteCrypto}
                 onRefresh={handleRefresh}
               />
@@ -426,6 +445,7 @@ function App() {
                 valuationMode={valuationMode}
                 onEdit={handleEditSkin}
                 onSell={handleSellSkin}
+                onCreateAlert={handleCreateAlert}
                 onDelete={handleDeleteSkin}
               />
             )}
@@ -459,6 +479,20 @@ function App() {
           usdEurRate={data?.usd_eur_rate}
           onClose={() => setSellingItem(null)}
           onSuccess={() => handleRefresh()}
+        />
+      )}
+
+      {alertsPanel && alerts && (
+        <AlertsPanel
+          data={alerts}
+          initialAssetKey={alertsPanel.assetKey}
+          isAnonymized={isAnonymized}
+          onClose={closeAlerts}
+          onChanged={reloadAlerts}
+          onSelectAsset={(type, name) => {
+            closeAlerts();
+            openTab(type === 'crypto' ? 'crypto' : 'skins', name);
+          }}
         />
       )}
 

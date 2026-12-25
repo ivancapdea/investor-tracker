@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { MoreVertical, ArrowUpRight, Edit3, Trash2 } from 'lucide-react';
+import { MoreVertical, ArrowUpRight, Bell, Edit3, Trash2 } from 'lucide-react';
 
 interface InvestmentActionMenuProps {
   onSell: () => void;
   onEdit: () => void;
+  onCreateAlert: () => void;
   onDelete: () => void;
   itemName: string;
 }
@@ -12,6 +13,7 @@ interface InvestmentActionMenuProps {
 export const InvestmentActionMenu: React.FC<InvestmentActionMenuProps> = ({
   onSell,
   onEdit,
+  onCreateAlert,
   onDelete,
   itemName,
 }) => {
@@ -25,6 +27,11 @@ export const InvestmentActionMenu: React.FC<InvestmentActionMenuProps> = ({
   const handleEditClick = () => {
     setOpen(false);
     onEdit();
+  };
+
+  const handleAlertClick = () => {
+    setOpen(false);
+    onCreateAlert();
   };
 
   const handleDeleteClick = () => {
@@ -75,6 +82,15 @@ export const InvestmentActionMenu: React.FC<InvestmentActionMenuProps> = ({
             >
               <Edit3 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
               <span>Editar posición</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleAlertClick}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800/70 transition-colors"
+            >
+              <Bell className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+              <span>Crear alerta</span>
             </button>
 
             <div className="h-px bg-zinc-800 my-1" />

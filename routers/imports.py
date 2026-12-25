@@ -12,6 +12,7 @@ from database import (
     StablecoinBalance,
     RealizedTrade,
     PortfolioSnapshot,
+    PriceAlert,
     PriceHistory,
     backup_database,
 )
@@ -60,6 +61,9 @@ def restore_backup_json(payload: CopiaSeguridad):
     if payload.stablecoin_balances is not None:
         rows += [StablecoinBalance(**_to_columns(b)) for b in payload.stablecoin_balances]
         replaced.append(StablecoinBalance)
+    if payload.price_alerts is not None:
+        rows += [PriceAlert(**_to_columns(a)) for a in payload.price_alerts]
+        replaced.append(PriceAlert)
 
     backup = backup_database("pre_restauracion")
     try:

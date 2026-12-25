@@ -1,6 +1,9 @@
 import axios from 'axios';
 import type {
+  AlertasResponse,
+  AlertSettings,
   InversionesResponse,
+  NuevaAlertaPayload,
   NuevaInversionPayload,
   NuevaInversionResponse,
   EditarInversionPayload,
@@ -17,7 +20,7 @@ export const API_BASE_URL =
   import.meta.env.VITE_API_URL ||
   (import.meta.env.PROD ? '' : `http://${window.location.hostname}:8000`);
 
-const REQUIRED_API_VERSION = 6;
+const REQUIRED_API_VERSION = 7;
 const RELOADED_FOR_KEY = 'investor_app_reloaded_for';
 // Guardar puede esperar a la consulta del cambio USD/EUR. Un corte prematuro mostraría un error
 // aunque la operación se haya registrado.
@@ -159,6 +162,33 @@ export async function saveStablecoin(payload: SaldoEstablePayload, id?: number):
 
 export async function deleteStablecoin(id: number): Promise<void> {
   await apiClient.delete(`/api/estables/${id}`);
+}
+
+/** Alertas activas, avisos recibidos, ajustes y activos disponibles. */
+export async function getAlerts(): Promise<AlertasResponse> {
+  const response = await apiClient.get<AlertasResponse>('/api/alertas');
+  return response.data;
+}
+
+export async function createAlert(payload: NuevaAlertaPayload): Promise<void> {
+  await apiClient.post('/api/alertas', payload);
+}
+
+export async function deleteAlert(id: number): Promise<void> {
+  await apiClient.delete(`/api/alertas/${id}`);
+}
+
+export async function markAlertEventsRead(): Promise<void> {
+  await apiClient.post('/api/alertas/leidos');
+}
+
+export async function saveAlertSettings(settings: AlertSettings): Promise<void> {
+  await apiClient.put('/api/alertas/ajustes', settings);
+}
+
+/** Muestra una notificación de Windows en el ordenador del servidor. */
+export async function sendTestNotification(): Promise<void> {
+  await apiClient.post('/api/alertas/prueba', null, { timeout: WRITE_TIMEOUT_MS });
 }
 
 /**

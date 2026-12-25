@@ -7,6 +7,8 @@ export type PriceChanges = Partial<
 
 export interface CryptoInvestment {
   id: number;
+  /** Identifica el activo en las alertas: es la misma en todas sus compras. */
+  asset_key: string;
   coin_id: string;
   symbol: string;
   amount: number;
@@ -32,6 +34,7 @@ export type SkinPriceSource = 'csfloat' | 'steam' | 'external' | 'none';
 
 export interface SkinInvestment {
   id: number;
+  asset_key: string;
   market_hash_name: string;
   wear: string | null;
   float_value: number | null;
@@ -86,6 +89,62 @@ export interface InversionesResponse {
   previous_day: string | null;
   /** Primer día (UTC) con precios de skins guardados. */
   history_since: string | null;
+}
+
+/** Activo de la cartera para el que se puede crear una alerta. */
+export interface AlertAsset {
+  asset_type: 'crypto' | 'skin';
+  asset_key: string;
+  asset_name: string;
+  price_eur: number;
+}
+
+export interface NuevaAlertaPayload {
+  asset_type: 'crypto' | 'skin';
+  asset_key: string;
+  target_eur: number;
+}
+
+/** Alerta activa. Desaparece al saltar y queda como aviso. */
+export interface PriceAlert {
+  id: number;
+  asset_type: 'crypto' | 'skin';
+  asset_name: string;
+  direction: 'up' | 'down';
+  target_eur: number;
+  /** null si el activo ya no está en la cartera. */
+  price_eur: number | null;
+}
+
+export interface AlertEvent {
+  id: number;
+  /** 'target': llegó al precio de una alerta; 'move': movimiento brusco. */
+  kind: 'target' | 'move';
+  asset_type: 'crypto' | 'skin';
+  asset_name: string;
+  direction: 'up' | 'down';
+  price_eur: number;
+  target_eur: number | null;
+  change_pct: number | null;
+  /** Día con el que se compara el movimiento; null = hace 24 h. */
+  since: string | null;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface AlertSettings {
+  moves_enabled: boolean;
+  crypto_pct: number;
+  skin_pct: number;
+  windows_enabled: boolean;
+}
+
+export interface AlertasResponse {
+  settings: AlertSettings;
+  unread: number;
+  events: AlertEvent[];
+  alerts: PriceAlert[];
+  assets: AlertAsset[];
 }
 
 export interface DayChange {

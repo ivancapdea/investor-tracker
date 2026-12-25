@@ -2,6 +2,7 @@
 Tests del backend: python -m unittest
 Usan una base temporal y sustituyen las APIs externas; nunca tocan inversiones.db.
 """
+import asyncio
 import os
 import sqlite3
 import tempfile
@@ -22,12 +23,13 @@ import api_manager  # noqa: E402
 import database  # noqa: E402
 import importar_datos  # noqa: E402
 import main  # noqa: E402
-from database import AppSetting, CryptoInvestment, PortfolioSnapshot, PriceHistory, RealizedTrade, SessionLocal, SkinInvestment, StablecoinBalance  # noqa: E402
-from services import portfolio_service as ps  # noqa: E402
+from database import AlertEvent, AppSetting, CryptoInvestment, PortfolioSnapshot, PriceAlert, PriceHistory, RealizedTrade, SessionLocal, SkinInvestment, StablecoinBalance  # noqa: E402
+from services import alerts, notifications, portfolio_service as ps  # noqa: E402
 
 assert Path(_tmp.name) in database.DB_PATH.parents
 
-MODELS = (CryptoInvestment, SkinInvestment, RealizedTrade, PortfolioSnapshot, PriceHistory, StablecoinBalance, AppSetting)
+MODELS = (CryptoInvestment, SkinInvestment, RealizedTrade, PortfolioSnapshot, PriceHistory, StablecoinBalance, PriceAlert,
+          AlertEvent, AppSetting)
 
 
 class FakeNetwork:
@@ -69,7 +71,9 @@ class AppTestCase(unittest.TestCase):
         ps.api_client = api_manager.APIManager()
         for kind in ("crypto", "skins"):
             ps._last_full_start[kind] = 0.0
+        self.toasts = []
         patches = [
+            mock.patch("services.alerts.notify_windows", lambda *text: self.toasts.append(text)),
             mock.patch.object(api_manager.APIManager, "_safe_json_get", lambda c, *a, **k: self.net.get(c, *a, **k)),
             mock.patch.object(api_manager, "fetch_fresh_usd_to_eur_rate", lambda: None),
             mock.patch("routers.investments.get_usd_to_eur_rates_on", self.fx_rates),
@@ -557,6 +561,153 @@ class StablecoinTests(AppTestCase):
         del backup["stablecoin_balances"]
         self.assertEqual(self.client.post("/api/import/json", json=backup).status_code, 200)
         self.assertEqual(len(self.portfolio()["stablecoins"]), 1)
+
+
+class AlertTests(AppTestCase):
+    def setUp(self):
+        super().setUp()
+        self.now = datetime.utcnow()
+
+    def coin(self, price, pct=0, **values):
+        return self.crypto(coingecko_id="bitcoin", last_price_usd=price, last_price_eur=price, prices_updated_at=self.now,
+                           price_changes_json=f'{{"1d": {pct}}}', **values)
+
+    def set_price(self, price, pct=0):
+        with SessionLocal.begin() as s:
+            s.query(CryptoInvestment).update({"last_price_eur": price, "price_changes_json": f'{{"1d": {pct}}}'})
+
+    def new(self, target, key="bitcoin", kind="crypto"):
+        return self.client.post("/api/alertas", json={"asset_type": kind, "asset_key": key, "target_eur": target})
+
+    def state(self):
+        r = self.client.get("/api/alertas")
+        self.assertEqual(r.status_code, 200)
+        return r.json()
+
+    def test_avisa_una_vez_al_llegar_al_precio(self):
+        self.coin(100)
+        self.assertEqual([self.new(t).status_code for t in (120, 80)], [201, 201])
+        self.assertEqual([(a["target_eur"], a["direction"], a["price_eur"]) for a in self.state()["alerts"]],
+                         [(80, "down", 100), (120, "up", 100)])
+        alerts.check_alerts()
+        self.assertEqual(self.toasts, [])
+        self.set_price(121.5)
+        alerts.check_alerts()
+        alerts.check_alerts()
+        self.assertEqual(self.toasts, [("BTC ha subido hasta 121,50 €", "Tu alerta: 120,00 €")])
+        state = self.state()
+        self.assertEqual((state["unread"], [a["target_eur"] for a in state["alerts"]]), (1, [80]))
+        self.client.post("/api/alertas/leidos")
+        self.assertEqual(self.state()["unread"], 0)
+        self.set_price(80)
+        alerts.check_alerts()
+        self.assertEqual(self.toasts[-1], ("BTC ha bajado hasta 80,00 €", "Tu alerta: 80,00 €"))
+        self.assertEqual(self.state()["alerts"], [])
+
+    def test_alertas_no_validas(self):
+        self.coin(100)
+        self.assertEqual(self.new(120).status_code, 201)
+        for target, key, code in ((120, "bitcoin", 400), (100, "bitcoin", 400), (0, "bitcoin", 422), (5, "otra", 404)):
+            self.assertEqual(self.new(target, key).status_code, code)
+        item = self.state()["alerts"][0]["id"]
+        self.assertEqual([self.client.delete(f"/api/alertas/{item}").status_code for _ in range(2)], [200, 404])
+
+    def test_activo_vendido_conserva_la_alerta_sin_precio(self):
+        self.coin(100)
+        self.new(120)
+        with SessionLocal.begin() as s:
+            s.query(CryptoInvestment).delete()
+        alerts.check_alerts()
+        self.assertIsNone(self.state()["alerts"][0]["price_eur"])
+
+    def test_movimiento_brusco_se_avisa_una_vez_al_dia(self):
+        self.coin(100, pct=12.34)
+        self.coin(100, pct=12.34)  # otra compra del mismo activo
+        alerts.check_alerts()
+        alerts.check_alerts()
+        self.assertEqual(self.toasts, [("BTC sube un 12,3 %", "En 24 h. Precio: 100,00 €")])
+        self.set_price(80, pct=-20)
+        alerts.check_alerts()
+        self.assertEqual(self.toasts[-1][0], "BTC baja un 20,0 %")
+        with SessionLocal.begin() as s:
+            s.query(AlertEvent).update({"created_at": self.now - timedelta(hours=25)})
+        alerts.check_alerts()
+        self.assertEqual(len(self.toasts), 3)
+
+    def test_movimientos_que_no_avisan(self):
+        self.coin(100, pct=9.9)                 # por debajo del umbral
+        self.crypto(symbol="DAG", coingecko_id="dag", amount=1, last_price_usd=0.8, last_price_eur=0.8,
+                    prices_updated_at=self.now, price_changes_json='{"1d": 97}')  # menos de 1 euro
+        alerts.check_alerts()
+        self.assertEqual(self.state()["events"], [])
+        settings = {"moves_enabled": False, "crypto_pct": 5, "skin_pct": 5, "windows_enabled": True}
+        self.assertEqual(self.client.put("/api/alertas/ajustes", json=settings).status_code, 200)
+        alerts.check_alerts()
+        self.assertEqual(self.state()["events"], [])
+        self.assertEqual(self.client.put("/api/alertas/ajustes", json={**settings, "crypto_pct": 0}).status_code, 422)
+        self.client.put("/api/alertas/ajustes", json={**settings, "moves_enabled": True, "windows_enabled": False})
+        alerts.check_alerts()
+        self.assertEqual([e["asset_name"] for e in self.state()["events"]], ["BTC"])
+        self.assertEqual(self.toasts, [])
+
+    def test_skins_se_contrastan_con_steam(self):
+        yesterday = (self.now - timedelta(days=1)).strftime("%Y-%m-%d")
+        for name, price, steam_before in (("Confirmada", 12, 10), ("Solo una oferta", 12, 14), ("Céntimos", 0.3, 10)):
+            self.skin(market_hash_name=name, amount=100, last_csfloat_price=price, last_steam_price=13,
+                      prices_updated_at=self.now)
+            with SessionLocal.begin() as s:
+                s.add(PriceHistory(asset_type="skin", asset_key=name, day=yesterday, price_eur=price / 1.2,
+                                   steam_price_eur=steam_before, source="csfloat"))
+        alerts.check_alerts()
+        self.assertEqual([t[0] for t in self.toasts], ["Confirmada sube un 20,0 %"])
+        self.assertEqual(self.state()["events"][0]["since"], yesterday)
+
+    def test_varios_avisos_en_una_notificacion(self):
+        for i in range(5):
+            self.crypto(symbol=f"C{i}", coingecko_id=f"c{i}", last_price_usd=100, last_price_eur=100,
+                        prices_updated_at=self.now, price_changes_json=f'{{"1d": {20 + i}}}')
+        alerts.check_alerts()
+        self.assertEqual(self.toasts, [("5 avisos de precio", "C4 sube un 24,0 %\nC3 sube un 23,0 %\ny 3 más")])
+        self.assertEqual([e["asset_name"] for e in self.state()["events"]], ["C4", "C3", "C2", "C1", "C0"])
+
+    def test_se_comprueban_al_refrescar_precios(self):
+        self.coin(100)
+        self.new(120)
+        self.net.coins = {"bitcoin": {"usd": 150, "eur": 130, "eur_24h_change": 1}}
+        self.assertTrue(ps.start_refresh("crypto", force=True))
+        self.wait_idle()
+        self.assertEqual(self.toasts, [("BTC ha subido hasta 130,00 €", "Tu alerta: 120,00 €")])
+
+    def test_refresco_periodico(self):
+        started = []
+
+        async def sleep(seconds):
+            self.assertEqual(seconds, 15 * 60)
+            if len(started) >= 17:
+                raise asyncio.CancelledError
+
+        with mock.patch.object(main, "start_refresh", lambda kind, force: started.append(kind)), \
+                mock.patch.object(main.asyncio, "sleep", sleep), self.assertRaises(asyncio.CancelledError):
+            asyncio.run(main.periodic_refresh_loop())
+        self.assertEqual(started, ["crypto"] * 16 + ["skins"])
+
+    def test_copia_json_incluye_las_alertas(self):
+        self.coin(100)
+        self.new(120)
+        backup = self.client.get("/api/export/json").json()
+        self.client.delete(f"/api/alertas/{self.state()['alerts'][0]['id']}")
+        self.assertEqual(self.client.post("/api/import/json", json=backup).status_code, 200)
+        self.assertEqual(self.client.get("/api/export/json").json()["price_alerts"], backup["price_alerts"])
+        self.assertEqual(len(backup["price_alerts"]), 1)
+
+    def test_el_nombre_de_un_activo_no_llega_al_comando(self):
+        with mock.patch.object(notifications.subprocess, "run") as run, \
+                mock.patch.object(notifications.sys, "platform", "win32"):
+            run.return_value.returncode = 0
+            self.assertTrue(notifications.notify_windows("$(calc) <x>", "a & b"))
+        command, env = run.call_args.args[0], run.call_args.kwargs["env"]
+        self.assertNotIn("calc", " ".join(command))
+        self.assertIn("<text>$(calc) &lt;x&gt;</text><text>a &amp; b</text>", env["INVESTOR_TOAST_XML"])
 
 
 class ExportTests(AppTestCase):

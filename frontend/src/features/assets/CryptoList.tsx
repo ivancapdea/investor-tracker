@@ -19,6 +19,7 @@ interface CryptoListProps {
   valuationMode: ValuationMode;
   onEdit: (crypto: CryptoInvestment) => void;
   onSell: (crypto: CryptoInvestment) => void;
+  onCreateAlert: (crypto: CryptoInvestment) => void;
   onDelete: (crypto: CryptoInvestment) => void;
   onRefresh: () => Promise<void>;
 }

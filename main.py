@@ -1,5 +1,6 @@
 import os
 import asyncio
+import itertools
 from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 
@@ -12,32 +13,37 @@ import uvicorn
 
 from database import init_db, SessionLocal
 from security import DEV_ORIGIN_REGEX, TOKEN_HEADER, require_access
+from services.alerts import check_alerts
 from services.portfolio_service import (
+    after_refresh,
     backfill_buy_fx_rates,
     ensure_fresh_prices,
-    refresh_market_prices,
     seed_price_history,
+    start_refresh,
 )
+from routers.alerts import router as alerts_router
 from routers.investments import router as investments_router
 from routers.portfolio import router as portfolio_router
 from routers.stablecoins import router as stablecoins_router
 from routers.exports import router as exports_router
 from routers.imports import router as imports_router
 
-SNAPSHOT_INTERVAL_SECONDS = 4 * 60 * 60  # Cada 4 horas
+# CoinGecko da todas las monedas en una consulta; las skins necesitan varias por artículo
+CRYPTO_REFRESH_SECONDS = 15 * 60
+CRYPTO_REFRESHES_PER_SKIN_REFRESH = 16  # las skins, cada 4 horas
+
+# Un refresco registra el snapshot diario y comprueba las alertas
+after_refresh.append(check_alerts)
 
 
-async def periodic_snapshot_loop():
-    """
-    Bucle asíncrono en segundo plano que actualiza cotizaciones y registra el snapshot diario
-    automáticamente cada 4 horas mientras el servidor esté activo.
-    """
-    while True:
+async def periodic_refresh_loop():
+    """Actualiza las cotizaciones en segundo plano mientras el servidor esté activo."""
+    for turn in itertools.count(1):
+        await asyncio.sleep(CRYPTO_REFRESH_SECONDS)
         try:
-            await asyncio.sleep(SNAPSHOT_INTERVAL_SECONDS)
-            await asyncio.to_thread(refresh_market_prices, True)
-        except asyncio.CancelledError:
-            break
+            start_refresh("crypto", force=True)
+            if turn % CRYPTO_REFRESHES_PER_SKIN_REFRESH == 0:
+                start_refresh("skins", force=True)
         except Exception as e:
             print(f"[Scheduler] Error en actualización periódica automática: {e}")
 
@@ -50,13 +56,13 @@ async def lifespan(app: FastAPI):
     with SessionLocal() as session:
         ensure_fresh_prices(session)
 
-    snapshot_task = asyncio.create_task(periodic_snapshot_loop())
+    refresh_task = asyncio.create_task(periodic_refresh_loop())
     try:
         yield
     finally:
-        snapshot_task.cancel()
+        refresh_task.cancel()
         try:
-            await snapshot_task
+            await refresh_task
         except asyncio.CancelledError:
             pass
 
@@ -92,6 +98,7 @@ def health():
 app.include_router(investments_router)
 app.include_router(portfolio_router)
 app.include_router(stablecoins_router)
+app.include_router(alerts_router)
 app.include_router(exports_router)
 app.include_router(imports_router)
 

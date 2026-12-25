@@ -63,6 +63,7 @@ interface AssetTableProps<Item extends AssetItem, Row extends AssetRow<Item>> {
   valuationMode: ValuationMode;
   onEdit: (item: Item) => void;
   onSell: (item: Item) => void;
+  onCreateAlert: (item: Item) => void;
   onDelete: (item: Item) => void;
 }
 
@@ -119,6 +120,7 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
   valuationMode,
   onEdit,
   onSell,
+  onCreateAlert,
   onDelete,
 }: AssetTableProps<Item, Row>) {
   const [searchTerm, setSearchTerm] = useState(initialSearch);
@@ -209,6 +211,7 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
       itemName={label}
       onSell={() => onSell(item)}
       onEdit={() => onEdit(item)}
+      onCreateAlert={() => onCreateAlert(item)}
       onDelete={() => onDelete(item)}
     />
   );

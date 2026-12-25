@@ -81,6 +81,24 @@ class SaldoEstable(BaseModel):
         return value or None
 
 
+class NuevaAlerta(BaseModel):
+    """Precio objetivo de un activo de la cartera."""
+
+    asset_type: Literal["crypto", "skin"]
+    asset_key: str = Field(..., min_length=1, max_length=200, description="Clave del activo en GET /api/alertas")
+    target_eur: Cantidad = Field(..., description="Precio unitario en EUR")
+
+
+Porcentaje = Annotated[float, Field(ge=1, le=1000, allow_inf_nan=False)]
+
+
+class AjustesAlertas(BaseModel):
+    moves_enabled: bool = Field(..., description="Avisar de movimientos bruscos en un día")
+    crypto_pct: Porcentaje
+    skin_pct: Porcentaje
+    windows_enabled: bool = Field(..., description="Mostrar también una notificación de Windows")
+
+
 class RegistrarVenta(BaseModel):
     """Esquema de entrada para registrar una venta parcial o total."""
 
@@ -138,6 +156,14 @@ class StablecoinBackup(_BackupRow):
     location: Optional[str] = None
 
 
+class PriceAlertBackup(_BackupRow):
+    asset_type: Literal["crypto", "skin"]
+    asset_key: str
+    asset_name: str
+    direction: Literal["up", "down"]
+    target_eur: float = Field(gt=0)
+
+
 class TradeBackup(_BackupRow):
     id: int
     asset_type: Literal["crypto", "skin"]
@@ -185,3 +211,4 @@ class CopiaSeguridad(_BackupRow):
     # Ausentes en copias antiguas: en ese caso se conservan los datos actuales
     price_history: Optional[list[PriceHistoryBackup]] = None
     stablecoin_balances: Optional[list[StablecoinBackup]] = None
+    price_alerts: Optional[list[PriceAlertBackup]] = None

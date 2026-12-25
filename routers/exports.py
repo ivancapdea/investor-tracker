@@ -13,6 +13,7 @@ from database import (
     StablecoinBalance,
     RealizedTrade,
     PortfolioSnapshot,
+    PriceAlert,
     PriceHistory,
 )
 from api_manager import get_usd_to_eur_rate
@@ -84,6 +85,16 @@ def export_backup_json():
             "stablecoin_balances": [
                 {"id": b.id, "symbol": b.symbol, "amount": b.amount, "location": b.location}
                 for b in session.query(StablecoinBalance).order_by(StablecoinBalance.id)
+            ],
+            "price_alerts": [
+                {
+                    "asset_type": a.asset_type,
+                    "asset_key": a.asset_key,
+                    "asset_name": a.asset_name,
+                    "direction": a.direction,
+                    "target_eur": a.target_eur,
+                }
+                for a in session.query(PriceAlert).order_by(PriceAlert.id)
             ],
             "realized_trades": [
                 {

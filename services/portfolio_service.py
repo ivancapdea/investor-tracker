@@ -8,9 +8,8 @@ SQLite es la única caché de cotizaciones. Los refrescos se ejecutan en hilos p
 import json
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-from typing import Iterable, NamedTuple, Optional
+from typing import Callable, Iterable, NamedTuple, Optional
 
 from sqlalchemy import func
 
@@ -76,6 +75,9 @@ _last_full_start = {"crypto": 0.0, "skins": 0.0}
 
 api_client = APIManager()
 
+# Funciones que se ejecutan en el hilo del refresco cada vez que terminan de actualizarse precios
+after_refresh: list[Callable[[], None]] = []
+
 
 # ------------------------------------------------------------------------------
 # Programación de refrescos
@@ -109,6 +111,8 @@ def start_refresh(kind: str, ids: Optional[Iterable[int]] = None, force: bool = 
     def run():
         try:
             refresh(force=force, ids=ids)
+            for callback in after_refresh:
+                callback()
         finally:
             with _state_lock:
                 _running[kind] -= 1
@@ -527,6 +531,8 @@ def build_active_positions(session, fx_rate: float, references: SkinReferences =
             previous_price = pos["price_eur"] / (1 + changes["1d"]["pct"] / 100) if "1d" in changes else None
         crypto_list.append({
             "id": c.id,
+            "asset_key": resolve_coingecko_id(c),
+            "asset_name": c.symbol.strip().upper(),
             "coin_id": c.coin_id,
             "coingecko_id": c.coingecko_id,
             "symbol": c.symbol,
@@ -562,6 +568,8 @@ def build_active_positions(session, fx_rate: float, references: SkinReferences =
             previous_price = references.previous[key].price_eur if key in references.previous else None
         skin_list.append({
             "id": s.id,
+            "asset_key": key,
+            "asset_name": s.full_market_hash_name,
             "market_hash_name": s.market_hash_name,
             "wear": s.wear,
             "float_value": s.float_value,
@@ -689,13 +697,3 @@ def record_daily_snapshot(db=None):
             if own_session:
                 session.close()
 
-
-def refresh_market_prices(force: bool = False):
-    """Refresca criptomonedas y skins en paralelo y espera al resultado (tarea periódica)."""
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        for future in [
-            executor.submit(refresh_crypto_prices, force),
-            executor.submit(refresh_skin_prices, force),
-        ]:
-            future.result()
-    record_daily_snapshot()

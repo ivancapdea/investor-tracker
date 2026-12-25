@@ -156,6 +156,34 @@ class PriceHistory(Base):
     steam_price_eur = Column(Float, nullable=True)     # solo skins
     source = Column(String, nullable=False)            # 'coingecko', 'csfloat', 'steam', 'external'...
 
+class PriceAlert(Base):
+    """Precio al que el usuario quiere que se le avise. Se borra al alcanzarse."""
+    __tablename__ = 'price_alerts'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    asset_type = Column(String, nullable=False)        # 'crypto' o 'skin'
+    asset_key = Column(String, nullable=False)         # como en price_history
+    asset_name = Column(String, nullable=False)
+    direction = Column(String, nullable=False)         # 'up': al subir hasta el precio; 'down': al bajar
+    target_eur = Column(Float, nullable=False)
+
+class AlertEvent(Base):
+    """Aviso ya emitido: una alerta alcanzada ('target') o un movimiento brusco ('move')."""
+    __tablename__ = 'alert_events'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    kind = Column(String, nullable=False)
+    asset_type = Column(String, nullable=False)
+    asset_key = Column(String, nullable=False)
+    asset_name = Column(String, nullable=False)
+    direction = Column(String, nullable=False)         # 'up' o 'down'
+    price_eur = Column(Float, nullable=False)          # precio al emitirse
+    target_eur = Column(Float, nullable=True)          # solo 'target'
+    change_pct = Column(Float, nullable=True)          # solo 'move'
+    since = Column(String, nullable=True)              # solo 'move': día de referencia; vacío = hace 24 h
+    is_read = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
 
 # Columnas añadidas después de la primera versión: {tabla: [(columna, tipo)]}
 _MIGRATIONS = {
