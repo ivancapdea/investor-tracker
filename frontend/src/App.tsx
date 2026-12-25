@@ -39,6 +39,8 @@ const REFRESH_POLL_MS = 3000;
 
 function App() {
   const [activeTab, setActiveTab] = useState<TabId>('overview');
+  // Activo elegido en el resumen: su tabla se abre ya filtrada
+  const [assetSearch, setAssetSearch] = useState('');
   const [serverStatus, setServerStatus] = useState<ServerStatus>('checking');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -91,6 +93,11 @@ function App() {
     } catch {
       // Ignorar restricciones locales
     }
+  }, []);
+
+  const openTab = useCallback((tab: TabId, search = '') => {
+    setActiveTab(tab);
+    setAssetSearch(search);
   }, []);
 
   const loadData = useCallback(async (force: boolean = false) => {
@@ -192,7 +199,7 @@ function App() {
       total_pnl_eur: totalPnL,
       total_pnl_percentage: totalPnLPct,
       total_realized_pnl_eur: totalRealizedPnL,
-      day_change: getDayChange(cryptos, skins, data?.previous_day, valuationMode),
+      day_change: getDayChange(cryptos, skins, data?.previous_day ?? null, valuationMode),
       usd_eur_rate: data?.usd_eur_rate,
       crypto: {
         total_value_eur: cryptoValue,
@@ -339,7 +346,7 @@ function App() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <TabSelector
               activeTab={activeTab}
-              onTabChange={setActiveTab}
+              onTabChange={openTab}
               cryptoCount={data?.cryptos.length || 0}
               skinsCount={data?.skins.length || 0}
             />
@@ -385,7 +392,9 @@ function App() {
                 cryptos={data.cryptos}
                 skins={data.skins}
                 realizedTrades={data.realized_trades}
-                onSelectTab={(tab) => setActiveTab(tab)}
+                previousDay={data.previous_day}
+                historySince={data.history_since}
+                onSelectTab={openTab}
                 isAnonymized={isAnonymized}
                 valuationMode={valuationMode}
                 onDeleteTrade={handleDeleteTrade}
@@ -395,6 +404,7 @@ function App() {
             {activeTab === 'crypto' && (
               <CryptoList
                 cryptos={data.cryptos}
+                initialSearch={assetSearch}
                 isAnonymized={isAnonymized}
                 valuationMode={valuationMode}
                 onEdit={handleEditCrypto}
@@ -406,6 +416,7 @@ function App() {
             {activeTab === 'skins' && (
               <SkinsList
                 skins={data.skins}
+                initialSearch={assetSearch}
                 isAnonymized={isAnonymized}
                 valuationMode={valuationMode}
                 onEdit={handleEditSkin}

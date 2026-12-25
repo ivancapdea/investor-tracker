@@ -50,6 +50,8 @@ interface AssetTableProps<Item extends AssetItem, Row extends AssetRow<Item>> {
   groupKey: (item: Item) => string;
   matches: (item: Item, term: string) => boolean;
   searchPlaceholder: string;
+  /** Búsqueda con la que se abre la tabla. */
+  initialSearch?: string;
   /** Precio de compra y cotizaciones, lo único que cambia entre tipos de activo. */
   priceColumns: AssetColumn<Row>[];
   extraSummary?: ReactNode;
@@ -104,6 +106,7 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
   groupKey,
   matches,
   searchPlaceholder,
+  initialSearch = '',
   priceColumns,
   extraSummary,
   isAnonymized,
@@ -112,7 +115,7 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
   onSell,
   onDelete,
 }: AssetTableProps<Item, Row>) {
-  const [searchTerm, setSearchTerm] = useState('');
+  const [searchTerm, setSearchTerm] = useState(initialSearch);
   const [isGrouped, setIsGrouped] = useState(false);
   const [sortState, setSortState] = useState<SortState<string> | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});

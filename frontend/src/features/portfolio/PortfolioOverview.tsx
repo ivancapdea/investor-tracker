@@ -26,6 +26,7 @@ import type {
 import { getSnapshots } from '../../services/api';
 import { PnlCell } from '../../components/PnlCell';
 import { PortfolioCharts } from './PortfolioCharts';
+import { PriceMoversCard } from './PriceMoversCard';
 import {
   formatAmount,
   formatMaskedCurrency,
@@ -33,7 +34,6 @@ import {
   formatMaskedPnl,
   formatMaskedPrice,
   formatShare,
-  formatSince,
   getCryptoValuationPrice,
   getSkinSteamValuationPrice,
   getSkinValuationPrice,
@@ -46,7 +46,10 @@ interface PortfolioOverviewProps {
   cryptos: CryptoInvestment[];
   skins: SkinInvestment[];
   realizedTrades?: RealizedTrade[];
-  onSelectTab: (tab: 'crypto' | 'skins') => void;
+  previousDay: string | null;
+  historySince: string | null;
+  /** Abre la tabla de un tipo de activo, filtrada si se indica una búsqueda. */
+  onSelectTab: (tab: 'crypto' | 'skins', search?: string) => void;
   isAnonymized: boolean;
   valuationMode?: ValuationMode;
   onDeleteTrade?: (tradeId: number) => void;
@@ -207,6 +210,8 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   cryptos,
   skins,
   realizedTrades = [],
+  previousDay,
+  historySince,
   onSelectTab,
   isAnonymized,
   valuationMode = 'gross',
@@ -298,6 +303,16 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
         </div>
       )}
       
+      {/* Gráficos de Evolución Temporal y Distribución por Activo (Recharts) */}
+      <PortfolioCharts
+        snapshots={snapshots}
+        isSnapshotsLoading={isSnapshotsLoading}
+        cryptos={cryptos}
+        skins={skins}
+        isAnonymized={isAnonymized}
+        valuationMode={valuationMode}
+      />
+
       {/* Indicadores principales */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <KpiCard
@@ -320,14 +335,14 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                 <span className={maskClass}>
                   {formatMaskedPercentage(dayChange.pct, isAnonymized)}
                 </span>{' '}
-                {formatSince(dayChange.since)}
+                {dayChange.reference}
                 {dayChange.missing > 0 && ` • ${dayChange.missing} sin referencia`}
               </>
             ) : (
               'Disponible a partir de mañana'
             )
           }
-          title="Cambio de precio de tus posiciones actuales desde el último precio del día anterior. Las compradas después cuentan desde su precio de compra."
+          title="Cambio de precio de tus posiciones actuales: las criptomonedas en las últimas 24 h y las skins desde el último precio del día anterior. Las compradas después cuentan desde su precio de compra."
           isAnonymized={isAnonymized}
         />
         <KpiCard
@@ -365,12 +380,12 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
         />
       </div>
 
-      {/* Gráficos de Evolución Temporal y Distribución por Activo (Recharts) */}
-      <PortfolioCharts
-        snapshots={snapshots}
-        isSnapshotsLoading={isSnapshotsLoading}
+      <PriceMoversCard
         cryptos={cryptos}
         skins={skins}
+        previousDay={previousDay}
+        historySince={historySince}
+        onSelectAsset={onSelectTab}
         isAnonymized={isAnonymized}
         valuationMode={valuationMode}
       />

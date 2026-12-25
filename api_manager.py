@@ -49,6 +49,7 @@ FRANKFURTER_HISTORY_URL = "https://api.frankfurter.dev/v1/{day}?from=USD&to=EUR"
 OPEN_ER_API_URL = "https://open.er-api.com/v6/latest/USD"
 COINGECKO_SEARCH_URL = "https://api.coingecko.com/api/v3/search"
 COINGECKO_PRICE_URL = "https://api.coingecko.com/api/v3/simple/price"
+COINGECKO_MARKETS_URL = "https://api.coingecko.com/api/v3/coins/markets"
 SKINPORT_ITEMS_URL = "https://api.skinport.com/v1/items"
 WAXPEER_PRICES_URL = "https://api.waxpeer.com/v1/prices?game=csgo"
 CSFLOAT_LISTINGS_URL = "https://csfloat.com/api/v1/listings"
@@ -466,8 +467,9 @@ class APIManager:
 
     def get_crypto_prices(self, cg_ids: List[str]) -> tuple[Dict[str, dict], bool]:
         """
-        Consulta en lote los precios (usd, eur) de una lista de IDs de CoinGecko.
-        Retorna ({id: {"usd", "eur"}}, ok). ok=False indica fallo de red o límite de peticiones:
+        Consulta en lote los precios (usd, eur) de una lista de IDs de CoinGecko y su variación
+        en EUR en 24 h (%), None si no la da.
+        Retorna ({id: {"usd", "eur", "change_24h"}}, ok). ok=False indica fallo de red o límite de peticiones:
         en ese caso, que falte una moneda no significa que su ID sea incorrecto.
         """
         ids = sorted({i.strip() for i in cg_ids if i and i.strip()})
@@ -482,7 +484,7 @@ class APIManager:
             COINGECKO_PRICE_URL,
             "CoinGecko",
             headers={"Accept": "application/json"},
-            params={"ids": ",".join(ids), "vs_currencies": "usd,eur"},
+            params={"ids": ",".join(ids), "vs_currencies": "usd,eur", "include_24hr_change": "true"},
             timeout=12,
         )
         if status_code == 429:
@@ -504,8 +506,45 @@ class APIManager:
             eur = float(entry.get("eur") or 0.0)
             if usd <= 0 and eur <= 0:
                 continue
-            prices[cg_id] = {"usd": usd or eur / fx_rate, "eur": eur or usd * fx_rate}
+            prices[cg_id] = {
+                "usd": usd or eur / fx_rate,
+                "eur": eur or usd * fx_rate,
+                "change_24h": entry.get("eur_24h_change"),
+            }
         return prices, True
+
+    def get_crypto_long_changes(self, cg_ids: List[str]) -> Dict[str, dict]:
+        """
+        Variación en EUR (%) a 7 y 30 días: {id: {"7d", "30d"}}. Es un dato complementario:
+        si CoinGecko no responde retorna {} y se vuelve a pedir en el siguiente refresco.
+        """
+        if not cg_ids or time.time() < self.crypto_blocked_until:
+            return {}
+        status_code, data, _ = self._safe_json_get(
+            COINGECKO_MARKETS_URL,
+            "CoinGecko Markets",
+            headers={"Accept": "application/json"},
+            params={
+                "vs_currency": "eur",
+                "ids": ",".join(sorted(cg_ids)),
+                "price_change_percentage": "7d,30d",
+                "per_page": 250,
+            },
+            timeout=12,
+        )
+        if status_code == 429:
+            self.crypto_blocked_until = time.time() + COINGECKO_RATE_LIMIT_COOLDOWN
+        if status_code != 200 or not isinstance(data, list):
+            if status_code > 0:
+                print(f"[CoinGecko Markets] HTTP {status_code}: sin variación a 7 y 30 días.")
+            return {}
+        return {
+            coin["id"]: {
+                period: coin.get(f"price_change_percentage_{period}_in_currency") for period in ("7d", "30d")
+            }
+            for coin in data
+            if isinstance(coin, dict) and coin.get("id")
+        }
 
     def get_skinport_prices(self) -> Dict[str, dict]:
         with self.skinport_lock:

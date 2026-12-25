@@ -35,6 +35,7 @@ class FakeNetwork:
 
     def __init__(self):
         self.coins, self.search, self.csfloat, self.urls = None, [], None, []
+        self.markets = None
 
     def get(self, client, url, source, context="", headers=None, params=None, timeout=10):
         self.urls.append((source, url))
@@ -43,6 +44,8 @@ class FakeNetwork:
         if source == "CoinGecko" and self.coins is not None:
             wanted = params["ids"].split(",")
             return 200, {k: v for k, v in self.coins.items() if k in wanted}, {}
+        if source == "CoinGecko Markets" and self.markets is not None:
+            return (self.markets, None, {}) if isinstance(self.markets, int) else (200, self.markets, {})
         if source == "CoinGecko Search":
             return 200, {"coins": self.search}, {}
         if source == "CSFloat" and self.csfloat is not None:
@@ -337,9 +340,10 @@ class PriceHistoryTests(AppTestCase):
         with SessionLocal() as s:
             return {(h.asset_type, h.asset_key, h.day): h for h in s.query(PriceHistory)}
 
-    def past(self, kind, key, days_ago, price):
+    def past(self, kind, key, days_ago, price, **values):
         with SessionLocal.begin() as s:
-            s.add(PriceHistory(asset_type=kind, asset_key=key, day=self.day(days_ago), price_eur=price, source="x"))
+            s.add(PriceHistory(asset_type=kind, asset_key=key, day=self.day(days_ago), price_eur=price,
+                               **{"source": "csfloat", **values}))
 
     def test_guarda_un_precio_por_activo_y_dia(self):
         self.crypto(), self.crypto(amount=2), self.skin()
@@ -369,22 +373,73 @@ class PriceHistoryTests(AppTestCase):
         self.assertEqual(len(self.history()), 1)
 
     def test_referencia_de_la_variacion_diaria(self):
-        self.crypto(), self.skin(), self.skin(market_hash_name="Nueva", buy_price=7, buy_date=self.day(0))
-        self.skin(market_hash_name="Sin datos")
-        self.past("crypto", "bitcoin", 0, 999)  # hoy no cuenta
-        self.past("crypto", "bitcoin", 3, 80)
-        self.past("crypto", "bitcoin", 5, 70)
+        self.skin(), self.skin(market_hash_name="Nueva", buy_price=7, buy_date=self.day(0))
+        self.skin(market_hash_name="Sin datos"), self.skin(market_hash_name="Otra")
+        self.past("skin", "Caja", 0, 999)  # hoy no cuenta
         self.past("skin", "Caja", 5, 4)  # no se actualizó hace 3 días: vale su último precio
+        self.past("skin", "Otra", 3, 8)
+        self.past("crypto", "bitcoin", 1, 80)  # las criptomonedas no usan el histórico
         data = self.portfolio()
-        self.assertEqual(data["previous_day"], self.day(3))
-        self.assertEqual(data["cryptos"][0]["previous_price_eur"], 80)
-        self.assertEqual([s["previous_price_eur"] for s in data["skins"]], [4, 7, None])
+        self.assertEqual((data["previous_day"], data["history_since"]), (self.day(3), self.day(5)))
+        self.assertEqual([s["previous_price_eur"] for s in data["skins"]], [4, 7, None, 8])
 
     def test_sin_historico_no_hay_referencia(self):
-        self.crypto(buy_date=self.day(0))
+        self.crypto(), self.skin()
         data = self.portfolio()
-        self.assertIsNone(data["previous_day"])
-        self.assertIsNone(data["cryptos"][0]["previous_price_eur"])
+        self.assertEqual((data["previous_day"], data["history_since"]), (None, None))
+        for item in data["cryptos"] + data["skins"]:
+            self.assertEqual((item["previous_price_eur"], item["price_changes"]), (None, {}))
+
+    def test_variacion_de_criptomonedas_segun_coingecko(self):
+        old, new = self.crypto(), self.crypto(buy_date=self.day(0))
+        self.net.coins = {"bitcoin": {"usd": 100, "eur": 90, "eur_24h_change": -10}}
+        self.net.markets = [{"id": "bitcoin", "price_change_percentage_7d_in_currency": 5,
+                             "price_change_percentage_30d_in_currency": None}]
+        ps.refresh_crypto_prices(force=True)
+        items = {c["id"]: c for c in self.portfolio()["cryptos"]}
+        self.assertEqual({k: v["pct"] for k, v in items[old]["price_changes"].items()}, {"1d": -10, "7d": 5})
+        self.assertAlmostEqual(items[old]["previous_price_eur"], 100)
+        self.assertEqual(items[new]["previous_price_eur"], 90)  # comprada hoy: cuenta desde su coste
+
+        # Si falla la segunda consulta se conserva el precio y no se muestra una variación antigua
+        self.net.coins["bitcoin"].update(eur=95, eur_24h_change=1)
+        self.net.markets = 429
+        ps.refresh_crypto_prices(force=True)
+        item = self.portfolio()["cryptos"][0]
+        self.assertEqual((item["current_price_eur"], list(item["price_changes"])), (95, ["1d"]))
+
+    def test_variacion_antigua_no_se_muestra_como_de_hoy(self):
+        self.crypto(last_price_eur=90, price_changes_json='{"1d": 5}',
+                    prices_updated_at=datetime.utcnow() - timedelta(days=2))
+        item = self.portfolio()["cryptos"][0]
+        self.assertEqual((item["price_changes"], item["previous_price_eur"]), ({}, None))
+
+    def test_posicion_sin_variacion_guardada_se_actualiza(self):
+        now = datetime.utcnow()
+        self.crypto(last_price_eur=90, prices_updated_at=now)
+        with SessionLocal() as s:
+            self.assertTrue(ps.has_stale_prices(s, "crypto"))
+        self.net.coins = {"bitcoin": {"usd": 100, "eur": 90}}  # CoinGecko puede no darla
+        ps.refresh_crypto_prices()
+        with SessionLocal() as s:
+            self.assertFalse(ps.has_stale_prices(s, "crypto"))
+
+    def test_variacion_de_skins_segun_el_historico(self):
+        self.skin(last_csfloat_price=12, last_steam_price=18)
+        self.past("skin", "Caja", 1, 10, steam_price_eur=20)
+        self.past("skin", "Caja", 9, 8)  # dentro del margen de 7 días
+        self.past("skin", "Caja", 38, 6)  # demasiado antiguo para 30 días
+        changes = self.portfolio()["skins"][0]["price_changes"]
+        self.assertEqual(sorted(changes), ["1d", "7d"])
+        self.assertAlmostEqual(changes["1d"]["pct"], 20)
+        self.assertAlmostEqual(changes["1d"]["steam_pct"], -10)
+        self.assertAlmostEqual(changes["7d"]["pct"], 50)
+        self.assertIsNone(changes["7d"]["steam_pct"])
+
+    def test_cambiar_de_mercado_no_cuenta_como_variacion(self):
+        self.skin(last_steam_price=15)  # antes se valoraba con CSFloat
+        self.past("skin", "Caja", 1, 10, steam_price_eur=15)
+        self.assertEqual(self.portfolio()["skins"][0]["price_changes"], {})
 
     def test_copia_json_incluye_el_historico(self):
         self.past("skin", "Caja", 1, 4)
@@ -564,6 +619,7 @@ class MigrationTests(unittest.TestCase):
                 columns = [r[1] for r in c.execute(database.text("pragma table_info(crypto_investments)"))]
             engine.dispose()
             self.assertIn("buy_fx_rate", columns)
+            self.assertIn("price_changes_json", columns)
             self.assertEqual(len(list((Path(folder) / "backups").glob("*.db"))), 1)
 
 

@@ -16,6 +16,7 @@ import {
 
 interface SkinsListProps {
   skins: SkinInvestment[];
+  initialSearch?: string;
   isAnonymized: boolean;
   valuationMode: ValuationMode;
   onEdit: (skin: SkinInvestment) => void;
@@ -41,7 +42,7 @@ export const SkinsList: React.FC<SkinsListProps> = ({
   skins,
   isAnonymized,
   valuationMode,
-  ...actions
+  ...tableProps
 }) => {
   const mask = privacyClass(isAnonymized);
 
@@ -142,7 +143,7 @@ export const SkinsList: React.FC<SkinsListProps> = ({
         ]}
         isAnonymized={isAnonymized}
         valuationMode={valuationMode}
-        {...actions}
+        {...tableProps}
       />
 
       {skins.some((s) => getEffectiveSkinPrice(s) === 0) && (

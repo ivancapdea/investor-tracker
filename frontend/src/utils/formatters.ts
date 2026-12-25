@@ -134,7 +134,7 @@ export function formatAmount(value: Numeric, maximumFractionDigits = 8): string 
 }
 
 /** Día 'YYYY-MM-DD' del servidor (UTC) como '22 dic'. */
-function formatShortDay(day: string): string {
+export function formatShortDay(day: string): string {
   return new Date(`${day}T00:00:00Z`).toLocaleDateString('es-ES', {
     timeZone: 'UTC',
     day: 'numeric',
@@ -228,20 +228,27 @@ export function getCryptoValuationPrice(price: number, mode: ValuationMode): num
   return mode === 'net' ? price * 0.998 : price;
 }
 
+/** Referencia común de las criptomonedas (hace 24 h) y las skins (último día con precios). */
+function dayReference(cryptos: number, skins: number, previousDay: string | null): string {
+  if (skins === 0 || !previousDay) return 'en 24 h';
+  const since = formatSince(previousDay);
+  return cryptos === 0 || since === 'desde ayer' ? since : `cripto en 24 h, skins ${since}`;
+}
+
 /**
- * Variación de las posiciones actuales desde el cierre del último día anterior con precios.
- * Las compradas después cuentan desde su precio de compra. Retorna null si aún no hay referencia.
+ * Variación de las posiciones actuales: las criptomonedas en 24 h y las skins desde el último día
+ * anterior con precios. Las compradas después cuentan desde su precio de compra.
+ * Retorna null si aún no hay referencia.
  */
 export function getDayChange(
   cryptos: CryptoInvestment[],
   skins: SkinInvestment[],
-  previousDay: string | null | undefined,
+  previousDay: string | null,
   mode: ValuationMode
 ): DayChange | null {
-  if (!previousDay) return null;
-
   const positions = [
     ...cryptos.map((c) => ({
+      type: 'crypto' as const,
       amount: c.amount,
       now: getCryptoValuationPrice(c.current_price_eur, mode),
       before:
@@ -250,6 +257,7 @@ export function getDayChange(
           : getCryptoValuationPrice(c.previous_price_eur, mode),
     })),
     ...skins.map((s) => ({
+      type: 'skin' as const,
       amount: s.amount,
       now: getSkinValuationPrice(s, mode),
       before:
@@ -264,16 +272,23 @@ export function getDayChange(
   let valueNow = 0;
   let valueBefore = 0;
   let missing = 0;
-  for (const { amount, now, before } of positions) {
+  const counted = { crypto: 0, skin: 0 };
+  for (const { type, amount, now, before } of positions) {
     if (before === null || now <= 0) {
       missing += 1;
       continue;
     }
     valueNow += now * amount;
     valueBefore += before * amount;
+    counted[type] += 1;
   }
   if (valueBefore <= 0) return null;
 
   const eur = valueNow - valueBefore;
-  return { eur, pct: (eur / valueBefore) * 100, since: previousDay, missing };
+  return {
+    eur,
+    pct: (eur / valueBefore) * 100,
+    reference: dayReference(counted.crypto, counted.skin, previousDay),
+    missing,
+  };
 }

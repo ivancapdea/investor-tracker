@@ -1,3 +1,10 @@
+export type ChangePeriod = '1d' | '7d' | '30d';
+
+/** Variación del precio de mercado (%) en los períodos en que se conoce. */
+export type PriceChanges = Partial<
+  Record<ChangePeriod, { pct: number; steam_pct: number | null }>
+>;
+
 export interface CryptoInvestment {
   id: number;
   coin_id: string;
@@ -10,8 +17,9 @@ export interface CryptoInvestment {
   buy_date: string | null;
   fee_eur: number;
   prices_updated_at: string | null;
-  /** Precio de referencia para la variación diaria; null si no se conoce. */
+  /** Precio de hace 24 h, o de compra si es de hoy; null si no se conoce. */
   previous_price_eur: number | null;
+  price_changes: PriceChanges;
   current_price_usd: number;
   current_price_eur: number;
   total_invested_eur: number;
@@ -32,8 +40,9 @@ export interface SkinInvestment {
   buy_date: string | null;
   fee_eur: number;
   prices_updated_at: string | null;
-  /** Precio de referencia para la variación diaria; null si no se conoce. */
+  /** Precio del último día anterior a hoy, o de compra si es posterior; null si no se conoce. */
   previous_price_eur: number | null;
+  price_changes: PriceChanges;
   precio_csfloat?: number | null;
   precio_steam?: number | null;
   precio_skinport?: number | null;
@@ -55,14 +64,17 @@ export interface InversionesResponse {
   skins: SkinInvestment[];
   realized_trades?: RealizedTrade[];
   usd_eur_rate?: number;
-  /** Día (UTC) con el que se compara la variación diaria; null si aún no hay histórico. */
+  /** Día (UTC) con el que se comparan hoy las skins; null si aún no hay histórico. */
   previous_day: string | null;
+  /** Primer día (UTC) con precios de skins guardados. */
+  history_since: string | null;
 }
 
 export interface DayChange {
   eur: number;
   pct: number;
-  since: string;
+  /** Con qué se compara: 'desde ayer', 'en 24 h'... */
+  reference: string;
   /** Posiciones sin precio de referencia, no incluidas en la variación. */
   missing: number;
 }

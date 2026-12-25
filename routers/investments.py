@@ -11,7 +11,7 @@ from services.portfolio_service import (
     ensure_fresh_prices,
     is_refreshing,
     iso_utc,
-    load_previous_prices,
+    load_skin_references,
     record_daily_snapshot,
     resolve_exact_market_hash_name,
     start_refresh,
@@ -20,7 +20,7 @@ from services.portfolio_service import (
 router = APIRouter(prefix="/api", tags=["Investments"])
 
 # El frontend comprueba esta versión para avisar si el servidor en marcha es antiguo
-API_VERSION = 3
+API_VERSION = 4
 
 
 def _validate_asset_type(tipo: str) -> str:
@@ -77,8 +77,8 @@ def get_inversiones(force: bool = False):
         ensure_fresh_prices(session, force=force)
         refreshing = is_refreshing()
         fx_rate = get_usd_to_eur_rate(session)
-        previous_day, previous_prices = load_previous_prices(session)
-        crypto_list, skin_list = build_active_positions(session, fx_rate, previous_day, previous_prices)
+        references = load_skin_references(session)
+        crypto_list, skin_list = build_active_positions(session, fx_rate, references)
 
         realized_trades = (
             session.query(RealizedTrade)
@@ -114,7 +114,9 @@ def get_inversiones(force: bool = False):
             "skins": skin_list,
             "realized_trades": trades_list,
             "usd_eur_rate": round(fx_rate, 6),
-            "previous_day": previous_day,  # día de referencia de la variación diaria
+            # Histórico de skins: último día anterior a hoy, con el que se comparan, y primer día guardado
+            "previous_day": references.previous_day,
+            "history_since": references.since,
         }
     finally:
         session.close()

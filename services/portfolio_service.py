@@ -10,7 +10,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-from typing import Iterable, Optional
+from typing import Iterable, NamedTuple, Optional
 
 from sqlalchemy import func
 
@@ -56,6 +56,8 @@ CACHE_TTL_SECONDS = {"crypto": 900, "skins": 3600}
 AUTO_RETRY_SECONDS = {"crypto": 300, "skins": 900}
 # Espera mínima entre refrescos manuales
 FORCE_COOLDOWN_SECONDS = 10
+# Variación de las skins según el histórico: {período: (días, margen si ese día no se guardó precio)}
+SKIN_CHANGE_PERIODS = {"7d": (7, 3), "30d": (30, 7)}
 
 _MODELS = {"crypto": CryptoInvestment, "skins": SkinInvestment}
 
@@ -120,7 +122,9 @@ def _stale_filter(kind: str):
     """Condición SQL de las posiciones sin precio o con precio caducado."""
     model = _MODELS[kind]
     limit = datetime.utcnow() - timedelta(seconds=CACHE_TTL_SECONDS[kind])
-    return model.prices_updated_at.is_(None) | (model.prices_updated_at < limit)
+    stale = model.prices_updated_at.is_(None) | (model.prices_updated_at < limit)
+    # Posiciones guardadas antes de que existiera la variación de 24 h
+    return stale | model.price_changes_json.is_(None) if kind == "crypto" else stale
 
 
 def has_stale_prices(session, kind: str) -> bool:
@@ -223,6 +227,7 @@ def refresh_crypto_prices(force: bool = False, ids: Optional[list[int]] = None):
             new_ids = [i for i in discovered.values() if i and i not in prices]
             if new_ids:
                 prices.update(api_client.get_crypto_prices(new_ids)[0])
+            long_changes = api_client.get_crypto_long_changes(list(prices))
 
             now_dt = datetime.utcnow()
             updated = 0
@@ -240,6 +245,8 @@ def refresh_crypto_prices(force: bool = False, ids: Optional[list[int]] = None):
                     row.coingecko_id = target["cg_id"]
                     row.last_price_usd = price["usd"]
                     row.last_price_eur = price["eur"]
+                    changes = {"1d": price["change_24h"], **long_changes.get(target["cg_id"], {})}
+                    row.price_changes_json = json.dumps({k: v for k, v in changes.items() if v is not None})
                     row.prices_updated_at = now_dt
                     history.append(_crypto_history_row(row, now_dt.strftime("%Y-%m-%d")))
                     updated += 1
@@ -292,30 +299,76 @@ def seed_price_history() -> None:
         _save_price_history(session, rows)
 
 
-def load_previous_prices(session) -> tuple[Optional[str], dict[tuple[str, str], float]]:
-    """
-    Precios al cierre del último día con datos anterior a hoy (UTC): (día, {(tipo, clave): EUR}).
-    Si un activo no se actualizó ese día se usa su precio anterior, como en su valoración.
-    """
-    today = datetime.utcnow().strftime("%Y-%m-%d")
-    day = session.query(func.max(PriceHistory.day)).filter(PriceHistory.day < today).scalar()
-    if day is None:
-        return None, {}
-    latest = (
-        session.query(
-            PriceHistory.asset_type, PriceHistory.asset_key, func.max(PriceHistory.day).label("day")
-        )
-        .filter(PriceHistory.day <= day)
-        .group_by(PriceHistory.asset_type, PriceHistory.asset_key)
-        .subquery()
+class SkinReferences(NamedTuple):
+    """Precios anteriores de las skins, que no tienen una API que dé su variación."""
+
+    # Primer día guardado, último anterior a hoy (UTC) y {market_hash_name: fila} en ese último día
+    since: Optional[str] = None
+    previous_day: Optional[str] = None
+    previous: dict[str, PriceHistory] = {}
+    # {período: {market_hash_name: fila}}
+    periods: dict[str, dict[str, PriceHistory]] = {}
+
+
+def _latest_skin_prices(session, last_day: str, first_day: str = "") -> dict[str, PriceHistory]:
+    """Último precio guardado de cada skin entre dos días, ambos incluidos."""
+    rows = (
+        session.query(PriceHistory)
+        .filter(PriceHistory.asset_type == "skin", PriceHistory.day.between(first_day, last_day))
+        .order_by(PriceHistory.day)
     )
-    rows = session.query(PriceHistory).join(
-        latest,
-        (PriceHistory.asset_type == latest.c.asset_type)
-        & (PriceHistory.asset_key == latest.c.asset_key)
-        & (PriceHistory.day == latest.c.day),
+    return {r.asset_key: r for r in rows}
+
+
+def load_skin_references(session) -> SkinReferences:
+    now = datetime.utcnow()
+
+    def day(days_ago: int) -> str:
+        return (now - timedelta(days=days_ago)).strftime("%Y-%m-%d")
+
+    since, previous_day = (
+        session.query(func.min(PriceHistory.day), func.max(PriceHistory.day))
+        .filter(PriceHistory.asset_type == "skin", PriceHistory.day < day(0))
+        .one()
     )
-    return day, {(r.asset_type, r.asset_key): r.price_eur for r in rows}
+    if previous_day is None:
+        return SkinReferences()
+    periods = {
+        period: _latest_skin_prices(session, day(days), day(days + margin))
+        for period, (days, margin) in SKIN_CHANGE_PERIODS.items()
+    }
+    # Si una skin no se actualizó ese día se usa su precio anterior, como en su valoración
+    previous = _latest_skin_prices(session, previous_day)
+    periods["1d"] = {key: r for key, r in previous.items() if r.day == previous_day}
+    return SkinReferences(since, previous_day, previous, periods)
+
+
+def _pct_change(now: Optional[float], before: Optional[float]) -> Optional[float]:
+    return (now / before - 1) * 100 if now and before else None
+
+
+def _skin_changes(key: str, pos: dict, steam_price: Optional[float], references: SkinReferences) -> dict:
+    """Variación por período: {"1d": {"pct", "steam_pct"}}. Steam sirve para contrastar la de otro mercado."""
+    changes = {}
+    for period, rows in references.periods.items():
+        before = rows.get(key)
+        # Si el precio viene ahora de otro mercado, la diferencia no es una subida ni una bajada
+        if not before or before.source != pos["source"] or not pos["price"]:
+            continue
+        steam_pct = None if pos["source"] == "steam" else _pct_change(steam_price, before.steam_price_eur)
+        changes[period] = {"pct": _pct_change(pos["price"], before.price_eur), "steam_pct": steam_pct}
+    return changes
+
+
+def _crypto_changes(c: CryptoInvestment) -> dict:
+    """Variación por período según CoinGecko. Se descarta si el precio lleva más de un día sin actualizarse."""
+    if not c.prices_updated_at or datetime.utcnow() - c.prices_updated_at > timedelta(days=1):
+        return {}
+    return {
+        period: {"pct": pct, "steam_pct": None}
+        for period, pct in _load_json_dict(c.price_changes_json).items()
+        if pct > -100
+    }
 
 
 def _load_json_dict(raw: Optional[str]) -> dict:
@@ -448,24 +501,26 @@ def iso_utc(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() + "Z" if value else None
 
 
-def build_active_positions(session, fx_rate: float, previous_day: Optional[str] = None,
-                           previous_prices: Optional[dict] = None):
+def build_active_positions(session, fx_rate: float, references: SkinReferences = SkinReferences()):
     """
     Serializa las posiciones activas. Compartido entre GET /api/inversiones y GET /api/export/csv.
-    previous_price_eur es el precio de referencia para la variación diaria: el del cierre de
-    previous_day o, si la posición se compró después, el de compra. None si no se conoce.
+    - price_changes: variación del precio de mercado por período.
+    - previous_price_eur: precio de referencia para la variación de hoy. En criptomonedas, el de
+      hace 24 h; en skins, el de references.previous_day. Si la posición se compró después, el de
+      compra. None si no se conoce.
     """
-    previous_prices = previous_prices or {}
-
-    def previous_price(kind: str, key: str, buy_date: Optional[str], buy_eur: float) -> Optional[float]:
-        if previous_day and buy_date and buy_date > previous_day:
-            return buy_eur
-        return previous_prices.get((kind, key))
+    today = datetime.utcnow().strftime("%Y-%m-%d")
+    previous_day = references.previous_day
 
     crypto_list = []
     for c in session.query(CryptoInvestment).all():
         pos = _crypto_position(c, fx_rate)
         profit, profit_pct = _pnl(pos["value"], pos["invested"])
+        changes = _crypto_changes(c)
+        if c.buy_date and c.buy_date >= today:
+            previous_price = pos["buy_eur"]
+        else:
+            previous_price = pos["price_eur"] / (1 + changes["1d"]["pct"] / 100) if "1d" in changes else None
         crypto_list.append({
             "id": c.id,
             "coin_id": c.coin_id,
@@ -480,7 +535,8 @@ def build_active_positions(session, fx_rate: float, previous_day: Optional[str] 
             "fee_eur": c.fee_eur or 0.0,
             "current_price_usd": round(pos["price_usd"], 10),
             "current_price_eur": round(pos["price_eur"], 10),
-            "previous_price_eur": previous_price("crypto", resolve_coingecko_id(c), c.buy_date, pos["buy_eur"]),
+            "previous_price_eur": previous_price,
+            "price_changes": changes,
             "prices_updated_at": iso_utc(c.prices_updated_at),
             "total_invested_eur": round(pos["invested"], 2),
             "total_value_eur": round(pos["value"], 2),
@@ -495,6 +551,11 @@ def build_active_positions(session, fx_rate: float, previous_day: Optional[str] 
     for s in session.query(SkinInvestment).all():
         pos = _skin_position(s)
         profit, profit_pct = _pnl(pos["value"], pos["invested"])
+        key = resolve_exact_market_hash_name(s)
+        if previous_day and s.buy_date and s.buy_date > previous_day:
+            previous_price = s.buy_price
+        else:
+            previous_price = references.previous[key].price_eur if key in references.previous else None
         skin_list.append({
             "id": s.id,
             "market_hash_name": s.market_hash_name,
@@ -511,9 +572,8 @@ def build_active_positions(session, fx_rate: float, previous_day: Optional[str] 
             "price_steam_eur": rounded(s.last_steam_price) or 0.0,
             "price_real_eur": round(pos["price"], 2),
             "price_source": pos["source"],
-            "previous_price_eur": previous_price(
-                "skin", resolve_exact_market_hash_name(s), s.buy_date, s.buy_price
-            ),
+            "previous_price_eur": previous_price,
+            "price_changes": _skin_changes(key, pos, s.last_steam_price, references),
             "prices_updated_at": iso_utc(s.prices_updated_at),
             "total_invested_eur": round(pos["invested"], 2),
             "total_value_eur": round(pos["value"], 2),

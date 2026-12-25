@@ -6,6 +6,7 @@ import { formatMaskedPrice, getCryptoValuationPrice, privacyClass } from '../../
 
 interface CryptoListProps {
   cryptos: CryptoInvestment[];
+  initialSearch?: string;
   isAnonymized: boolean;
   valuationMode: ValuationMode;
   onEdit: (crypto: CryptoInvestment) => void;
@@ -23,7 +24,7 @@ export const CryptoList: React.FC<CryptoListProps> = ({
   cryptos,
   isAnonymized,
   valuationMode,
-  ...actions
+  ...tableProps
 }) => {
   const buildRow = (items: CryptoInvestment[]): CryptoRow => {
     const sum = (pick: (c: CryptoInvestment) => number) =>
@@ -97,7 +98,7 @@ export const CryptoList: React.FC<CryptoListProps> = ({
       ]}
       isAnonymized={isAnonymized}
       valuationMode={valuationMode}
-      {...actions}
+      {...tableProps}
     />
   );
 };

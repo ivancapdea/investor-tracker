@@ -34,6 +34,8 @@ class CryptoInvestment(Base):
     last_price_usd = Column(Float, nullable=True)
     last_price_eur = Column(Float, nullable=True)
     prices_updated_at = Column(DateTime, nullable=True)
+    # Variación del precio en EUR según CoinGecko, en %: {"1d": 1.2, "7d": -3.4, "30d": 5.6}
+    price_changes_json = Column(Text, nullable=True)
     # ID resuelto y verificado de CoinGecko (ej: 'aster-2', 'verasity', 'sonic-3')
     coingecko_id = Column(String, nullable=True)
 
@@ -167,6 +169,7 @@ _MIGRATIONS = {
         ("buy_fx_estimated", "BOOLEAN"),
         ("buy_date", "TEXT"),
         ("fee_eur", "FLOAT"),
+        ("price_changes_json", "TEXT"),
     ],
     "portfolio_snapshots": [
         ("min_value_eur", "FLOAT"),
