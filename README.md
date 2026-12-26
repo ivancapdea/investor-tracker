@@ -38,6 +38,14 @@ Se escriben en `.env` y se leen al arrancar:
 
 La copia no incluye `.env` ni los porcentajes de los avisos automáticos. Cada equipo tiene su propia base: los cambios no se sincronizan entre ellos.
 
+## Copias de seguridad
+
+Con la app abierta se guarda una copia al día en `backups/` y se conservan las 30 últimas. El menú «Exportar» indica cuándo se hizo la más reciente. También se guarda una antes de restaurar, de importar o de actualizar la base; esas no se borran.
+
+Para volver a una de ellas: `detener_app.bat`, sustituye `inversiones.db` por el archivo elegido (con ese mismo nombre) e `iniciar_app.vbs`.
+
+Están en el mismo disco que la base. Para protegerte de una avería, exporta de vez en cuando la copia completa y guárdala en otro sitio.
+
 ## Acceso desde el móvil
 
 Con [Tailscale](https://tailscale.com/) en ambos dispositivos y `APP_ACCESS_TOKEN` definida:

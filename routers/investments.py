@@ -3,7 +3,7 @@ from datetime import date, datetime, time, timezone
 
 from fastapi import APIRouter, HTTPException, status
 
-from database import SessionLocal, CryptoInvestment, SkinInvestment, RealizedTrade
+from database import SessionLocal, CryptoInvestment, SkinInvestment, RealizedTrade, last_daily_backup
 from api_manager import get_usd_to_eur_rate, get_usd_to_eur_rates_on, is_usd_to_eur_rate_recent
 from schemas import NuevaInversion, EditarInversion, FechasCompra, RegistrarVenta
 from services.portfolio_service import (
@@ -22,7 +22,7 @@ from services.portfolio_service import (
 router = APIRouter(prefix="/api", tags=["Investments"])
 
 # El frontend comprueba esta versión para avisar si el servidor en marcha es antiguo
-API_VERSION = 8
+API_VERSION = 9
 
 
 def _validate_asset_type(tipo: str) -> str:
@@ -94,10 +94,15 @@ def _set_crypto_buy_date(
 
 
 @router.get("/inversiones")
-def get_inversiones(force: bool = False):
+def get_inversiones(force: bool = False, passive: bool = False):
+    """
+    Cartera completa. Con passive=true no se piden cotizaciones: la página abierta puede consultarla
+    a menudo sin aumentar las peticiones a los mercados.
+    """
     session = SessionLocal()
     try:
-        ensure_fresh_prices(session, force=force)
+        if not passive:
+            ensure_fresh_prices(session, force=force)
         refreshing = is_refreshing()
         fx_rate = get_usd_to_eur_rate(session)
         references = load_skin_references(session)
@@ -130,6 +135,7 @@ def get_inversiones(force: bool = False):
         if not refreshing:
             record_daily_snapshot(session)
 
+        last_backup = last_daily_backup()
         return {
             "api_version": API_VERSION,
             "refreshing": refreshing,
@@ -141,6 +147,7 @@ def get_inversiones(force: bool = False):
             # Histórico de skins: último día anterior a hoy, con el que se comparan, y primer día guardado
             "previous_day": references.previous_day,
             "history_since": references.since,
+            "last_backup_at": last_backup.isoformat() if last_backup else None,
         }
     finally:
         session.close()

@@ -45,6 +45,8 @@ _WEAPON_SKIN = re.compile(
 
 # Antigüedad máxima de un precio antes de refrescarlo
 CACHE_TTL_SECONDS = {"crypto": 900, "skins": 3600}
+# Antigüedad desde la que se avisa de que un precio no es actual: varios refrescos seguidos sin él
+PRICE_STALE_AFTER = {"crypto": timedelta(hours=2), "skins": timedelta(hours=24)}
 # Espera entre refrescos automáticos: evita insistir si una API no responde
 AUTO_RETRY_SECONDS = {"crypto": 300, "skins": 900}
 # Espera mínima entre refrescos manuales
@@ -517,6 +519,13 @@ def iso_utc(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() + "Z" if value else None
 
 
+def _is_price_stale(kind: str, price: float, updated_at: Optional[datetime]) -> bool:
+    """True si se muestra un precio antiguo. Sin cotización no hay precio que envejezca."""
+    if price <= 0:
+        return False
+    return updated_at is None or datetime.utcnow() - updated_at > PRICE_STALE_AFTER[kind]
+
+
 def build_active_positions(session, fx_rate: float, references: SkinReferences = SkinReferences()):
     """
     Serializa las posiciones activas. Compartido entre GET /api/inversiones y GET /api/export/csv.
@@ -557,6 +566,7 @@ def build_active_positions(session, fx_rate: float, references: SkinReferences =
             "previous_price_eur": previous_price,
             "price_changes": changes,
             "prices_updated_at": iso_utc(c.prices_updated_at),
+            "price_stale": _is_price_stale("crypto", pos["price_eur"], c.prices_updated_at),
             "total_invested_eur": round(pos["invested"], 2),
             "total_value_eur": round(pos["value"], 2),
             "pnl_eur": round(profit, 2),
@@ -596,6 +606,7 @@ def build_active_positions(session, fx_rate: float, references: SkinReferences =
             "previous_price_eur": previous_price,
             "price_changes": _skin_changes(key, pos, s.last_steam_price, references),
             "prices_updated_at": iso_utc(s.prices_updated_at),
+            "price_stale": _is_price_stale("skins", pos["price"], s.prices_updated_at),
             "total_invested_eur": round(pos["invested"], 2),
             "total_value_eur": round(pos["value"], 2),
             "pnl_eur": round(profit, 2),

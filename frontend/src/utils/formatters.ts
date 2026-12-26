@@ -151,6 +151,25 @@ export function formatSince(day: string): string {
     : `desde el ${formatShortDay(day)}`;
 }
 
+/** Momento reciente en hora local: 'hoy a las 9:05', 'ayer a las 22:10' o 'el 22 dic a las 22:10'. */
+export function formatMoment(date: Date): string {
+  const time = date.toLocaleTimeString('es-ES', { hour: 'numeric', minute: '2-digit' });
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  let day = `el ${date.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}`;
+  if (date.toDateString() === new Date().toDateString()) day = 'hoy';
+  else if (date.toDateString() === yesterday.toDateString()) day = 'ayer';
+  return `${day} ${date.getHours() === 1 ? 'a la' : 'a las'} ${time}`;
+}
+
+/** Fecha del precio menos reciente; null si ninguno la tiene. */
+export function oldestPriceDate(items: { prices_updated_at: string | null }[]): Date | null {
+  const times = items.flatMap((item) =>
+    item.prices_updated_at ? [new Date(item.prices_updated_at).getTime()] : []
+  );
+  return times.length > 0 ? new Date(Math.min(...times)) : null;
+}
+
 /**
  * Construye el nombre completo de una skin concatenando el desgaste si no está incluido ya.
  */

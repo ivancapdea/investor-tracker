@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
-from database import init_db, SessionLocal
+from database import daily_backup, init_db, SessionLocal
 from security import DEV_ORIGIN_REGEX, TOKEN_HEADER, require_access
 from services.alerts import check_alerts
 from services.portfolio_service import (
@@ -37,10 +37,11 @@ after_refresh.append(check_alerts)
 
 
 async def periodic_refresh_loop():
-    """Actualiza las cotizaciones en segundo plano mientras el servidor esté activo."""
+    """Actualiza las cotizaciones y hace la copia diaria mientras el servidor esté activo."""
     for turn in itertools.count(1):
         await asyncio.sleep(CRYPTO_REFRESH_SECONDS)
         try:
+            await asyncio.to_thread(daily_backup)
             start_refresh("crypto", force=True)
             if turn % CRYPTO_REFRESHES_PER_SKIN_REFRESH == 0:
                 start_refresh("skins", force=True)
@@ -51,6 +52,7 @@ async def periodic_refresh_loop():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    daily_backup()
     backfill_buy_fx_rates()
     seed_price_history()
     with SessionLocal() as session:

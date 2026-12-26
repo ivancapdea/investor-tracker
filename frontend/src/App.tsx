@@ -4,6 +4,7 @@ import { TabSelector } from './components/TabSelector';
 import { LoadingState } from './components/LoadingState';
 import { ErrorState } from './components/ErrorState';
 import { AccessTokenForm } from './components/AccessTokenForm';
+import { StalePricesNotice } from './components/StalePricesNotice';
 import { AddInvestmentModal } from './components/AddInvestmentModal';
 import { EditInvestmentModal, type EditableItem } from './components/EditInvestmentModal';
 import { SellInvestmentModal, type SellableItem } from './components/SellInvestmentModal';
@@ -20,12 +21,14 @@ import {
   getErrorMessage,
   isTokenRequired,
   saveAccessToken,
+  type LoadMode,
 } from './services/api';
 import {
   getEffectiveSkinPrice,
   getCryptoValue,
   getDayChange,
   getSkinValue,
+  oldestPriceDate,
 } from './utils/formatters';
 import type {
   InversionesResponse,
@@ -39,6 +42,10 @@ import type {
 
 // Frecuencia de consulta mientras el servidor actualiza cotizaciones en segundo plano
 const REFRESH_POLL_MS = 3000;
+// Con la página abierta: recoger los precios que el servidor actualiza por su cuenta
+const IDLE_POLL_MS = 5 * 60 * 1000;
+// Sin conexión: volver a intentarlo hasta que el servidor responda
+const RECONNECT_POLL_MS = 15000;
 
 function App() {
   const [activeTab, setActiveTab] = useState<TabId>('overview');
@@ -112,9 +119,9 @@ function App() {
     setAssetSearch(search);
   }, []);
 
-  const loadData = useCallback(async (force: boolean = false) => {
+  const loadData = useCallback(async (mode: LoadMode = 'normal') => {
     try {
-      const response = await getInversiones(force);
+      const response = await getInversiones(mode);
       setData(response);
       setServerStatus('online');
       setErrorMessage(null);
@@ -134,18 +141,23 @@ function App() {
     return () => clearTimeout(timer);
   }, [loadData]);
 
-  // Mientras el servidor refresca cotizaciones, volver a consultar hasta que termine
+  // Mantener al día la página abierta, sin pedir al servidor más refrescos de los que ya hace
+  const isOffline = errorMessage !== null;
+  const isServerRefreshing = !!data?.refreshing;
   useEffect(() => {
-    if (!data?.refreshing) return;
-    const timer = setInterval(() => loadData(), REFRESH_POLL_MS);
+    if (needsToken) return;
+    let delay = IDLE_POLL_MS;
+    if (isServerRefreshing) delay = REFRESH_POLL_MS;
+    if (isOffline) delay = RECONNECT_POLL_MS;
+    const timer = setInterval(() => loadData('passive'), delay);
     return () => clearInterval(timer);
-  }, [data?.refreshing, loadData]);
+  }, [needsToken, isOffline, isServerRefreshing, loadData]);
 
   // Recarga los datos; con force inicia además un refresco de cotizaciones en el servidor
   const handleRefresh = useCallback(
     (force: boolean = false) => {
       setIsLoading(true);
-      return loadData(force);
+      return loadData(force ? 'force' : 'normal');
     },
     [loadData]
   );
@@ -163,13 +175,10 @@ function App() {
   }, [handleRefresh]);
 
   // Antigüedad real de los precios: la cotización menos reciente de la cartera
-  const pricesAsOf = useMemo(() => {
-    const times = [...(data?.cryptos || []), ...(data?.skins || [])]
-      .map((item) => item.prices_updated_at)
-      .filter((value): value is string => value !== null)
-      .map((value) => new Date(value).getTime());
-    return times.length > 0 ? new Date(Math.min(...times)) : null;
-  }, [data]);
+  const pricesAsOf = useMemo(
+    () => oldestPriceDate([...(data?.cryptos || []), ...(data?.skins || [])]),
+    [data]
+  );
 
   // Cálculo memoizado del resumen financiero del portafolio (responde a valuationMode)
   const summary: PortfolioSummary = useMemo(() => {
@@ -336,10 +345,11 @@ function App() {
       {/* Header Superior con control de privacidad y botón de alta */}
       <Header
         serverStatus={serverStatus}
-        isLoading={isLoading || !!data?.refreshing}
+        isLoading={isLoading || isServerRefreshing}
         onRefresh={handleManualRefresh}
         onRestored={() => handleRefresh()}
         pricesAsOf={pricesAsOf}
+        lastBackupAt={data?.last_backup_at}
         isAnonymized={isAnonymized}
         onToggleAnonymized={handleToggleAnonymized}
         onOpenAddModal={() => setIsAddModalOpen(true)}
@@ -381,6 +391,15 @@ function App() {
               Reintentar
             </button>
           </div>
+        )}
+
+        {/* Mientras se actualizan los precios o si no hay conexión, ya se indica de otra forma */}
+        {data && !isLoading && !isServerRefreshing && !isOffline && (
+          <StalePricesNotice
+            cryptos={activeTab === 'skins' ? [] : data.cryptos}
+            skins={activeTab === 'crypto' ? [] : data.skins}
+            onRetry={handleManualRefresh}
+          />
         )}
 
         {/* Estado de Carga Inicial */}

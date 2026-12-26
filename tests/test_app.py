@@ -297,6 +297,28 @@ class ValuationTests(AppTestCase):
         self.crypto()
         self.assertIn(",90.0,,90.0,0.0,0.0", self.client.get("/api/export/csv").text)
 
+    def test_marca_los_precios_que_llevan_tiempo_sin_actualizarse(self):
+        def ago(hours):
+            return {**self.priced, "prices_updated_at": datetime.utcnow() - timedelta(hours=hours)}
+
+        for hours in (1, 3):
+            self.crypto(**ago(hours))
+        self.crypto()  # sin cotización: se avisa aparte
+        for hours in (3, 25):
+            self.skin(last_steam_price=5, prices_updated_at=datetime.utcnow() - timedelta(hours=hours))
+        # Sin lanzar el refresco, que cambiaría las fechas mientras se comprueban
+        data = self.client.get("/api/inversiones?passive=true").json()
+        self.assertEqual([c["price_stale"] for c in data["cryptos"]], [False, True, False])
+        self.assertEqual([s["price_stale"] for s in data["skins"]], [False, True])
+
+    def test_el_sondeo_de_la_pagina_no_consulta_los_mercados(self):
+        self.crypto()
+        self.assertEqual(self.client.get("/api/inversiones?passive=true").status_code, 200)
+        self.wait_idle()
+        self.assertEqual(self.net.urls, [])
+        self.portfolio()
+        self.assertNotEqual(self.net.urls, [])
+
     def test_al_vender_todo_la_grafica_baja_a_cero(self):
         item = self.crypto(**self.priced)
         self.snapshot()
@@ -799,6 +821,7 @@ class AlertTests(AppTestCase):
 
     def test_refresco_periodico(self):
         started = []
+        backups = mock.Mock()
 
         async def sleep(seconds):
             self.assertEqual(seconds, 15 * 60)
@@ -806,9 +829,12 @@ class AlertTests(AppTestCase):
                 raise asyncio.CancelledError
 
         with mock.patch.object(main, "start_refresh", lambda kind, force: started.append(kind)), \
+                mock.patch.object(main, "daily_backup", backups), \
                 mock.patch.object(main.asyncio, "sleep", sleep), self.assertRaises(asyncio.CancelledError):
             asyncio.run(main.periodic_refresh_loop())
         self.assertEqual(started, ["crypto"] * 16 + ["skins"])
+        # Se intenta en cada vuelta: así también se hace si la app lleva días sin reiniciarse
+        self.assertEqual(backups.call_count, 16)
 
     def test_copia_json_incluye_las_alertas(self):
         self.coin(100)
@@ -952,6 +978,76 @@ class BackupTests(AppTestCase):
         body = dict(crypto_investments=[], skin_investments=[row, row], realized_trades=[], portfolio_snapshots=[])
         self.assertEqual(self.client.post("/api/import/json", json=body).status_code, 400)
         self.assertEqual(self.portfolio()["skins"][0]["market_hash_name"], "Caja")
+
+
+class DailyBackupTests(AppTestCase):
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name) / "backups"
+        patch = mock.patch.object(database, "BACKUP_DIR", self.folder)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def names(self, reason="diaria"):
+        return sorted(p.name for p in self.folder.glob(f"*_{reason}.db"))
+
+    def old(self, day, reason="diaria"):
+        self.folder.mkdir(exist_ok=True)
+        (self.folder / f"inversiones_{day}_090000_000000_{reason}.db").touch()
+
+    def test_una_copia_al_dia_con_los_datos(self):
+        self.skin(market_hash_name="Copiada")
+        self.old("20200101")
+        database.daily_backup()
+        database.daily_backup()
+        self.assertEqual(len(self.names()), 2)
+        con = sqlite3.connect(self.folder / self.names()[-1])
+        self.assertEqual(con.execute("select market_hash_name from skin_investments").fetchall(), [("Copiada",)])
+        con.close()
+
+    def test_conserva_las_ultimas_y_no_toca_las_demas(self):
+        for day in range(1, 32):
+            self.old(f"202001{day:02}")
+        self.old("20190101", "pre_migracion")
+        database.daily_backup()
+        self.assertEqual(len(self.names()), 30)
+        self.assertEqual(self.names()[0][:20], "inversiones_20200103")
+        self.assertEqual(len(self.names("pre_migracion")), 1)
+
+    def test_no_borra_ni_lee_archivos_que_no_ha_creado_la_app(self):
+        for day in range(1, 31):
+            self.old(f"202001{day:02}")
+        for name in ("inversiones_20190101_archivo_diaria.db", "inversiones_manual_diaria.db"):
+            (self.folder / name).touch()
+        database.daily_backup()
+        self.assertEqual(len(self.names()), 32)
+        self.assertTrue((self.folder / "inversiones_20190101_archivo_diaria.db").exists())
+        self.assertIsNotNone(self.portfolio()["last_backup_at"])
+
+    def test_reintenta_borrar_las_antiguas_aunque_ya_este_la_de_hoy(self):
+        for day in range(1, 31):
+            self.old(f"202001{day:02}")
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("en uso")):
+            database.daily_backup()
+        self.assertEqual(len(self.names()), 31)
+        database.daily_backup()
+        self.assertEqual(len(self.names()), 30)
+
+    def test_una_copia_fallida_no_cuenta_ni_detiene_la_app(self):
+        self.old("20200101")
+        broken = Path(_tmp.name) / "rota.db"
+        broken.write_text("esto no es una base de datos" * 100, encoding="utf-8")
+        with mock.patch.object(database, "DB_PATH", broken):
+            database.daily_backup()
+        self.assertEqual([p.name for p in self.folder.iterdir()], ["inversiones_20200101_090000_000000_diaria.db"])
+
+    def test_la_app_dice_cuando_se_hizo_la_ultima(self):
+        self.assertIsNone(self.portfolio()["last_backup_at"])
+        database.daily_backup()
+        saved = datetime.fromisoformat(self.portfolio()["last_backup_at"])
+        self.assertLess(abs(time.time() - saved.timestamp()), 60)
 
 
 class ImporterTests(AppTestCase):

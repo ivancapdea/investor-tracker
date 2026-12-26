@@ -20,7 +20,7 @@ export const API_BASE_URL =
   import.meta.env.VITE_API_URL ||
   (import.meta.env.PROD ? '' : `http://${window.location.hostname}:8000`);
 
-const REQUIRED_API_VERSION = 8;
+const REQUIRED_API_VERSION = 9;
 const RELOADED_FOR_KEY = 'investor_app_reloaded_for';
 // Guardar puede esperar a la consulta del cambio USD/EUR. Un corte prematuro mostraría un error
 // aunque la operación se haya registrado.
@@ -82,11 +82,13 @@ export function getErrorMessage(err: unknown, fallback: string): string {
 
 /**
  * Consulta la lista completa de inversiones con los últimos precios guardados.
- * @param force Si es true, el servidor inicia además un refresco de cotizaciones en segundo plano
- *              (la respuesta llega con refreshing=true).
+ * @param mode Con 'force' el servidor inicia además un refresco de cotizaciones en segundo plano
+ *             (la respuesta llega con refreshing=true); con 'passive', solo lee lo guardado.
  */
-export async function getInversiones(force: boolean = false): Promise<InversionesResponse> {
-  const url = force ? '/api/inversiones?force=true' : '/api/inversiones';
+export type LoadMode = 'normal' | 'force' | 'passive';
+
+export async function getInversiones(mode: LoadMode = 'normal'): Promise<InversionesResponse> {
+  const url = mode === 'normal' ? '/api/inversiones' : `/api/inversiones?${mode}=true`;
   const response = await apiClient.get<InversionesResponse>(url);
   checkApiVersion(response.data.api_version);
   return response.data;

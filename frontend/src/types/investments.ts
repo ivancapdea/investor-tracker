@@ -21,6 +21,8 @@ export interface CryptoInvestment {
   buy_date: string | null;
   fee_eur: number;
   prices_updated_at: string | null;
+  /** True si el precio que se muestra es antiguo porque no se ha podido actualizar. */
+  price_stale: boolean;
   /** Precio de hace 24 h, o de compra si es de hoy; null si no se conoce. */
   previous_price_eur: number | null;
   price_changes: PriceChanges;
@@ -45,6 +47,8 @@ export interface SkinInvestment {
   buy_date: string | null;
   fee_eur: number;
   prices_updated_at: string | null;
+  /** True si el precio que se muestra es antiguo porque no se ha podido actualizar. */
+  price_stale: boolean;
   /** Precio del último día anterior a hoy, o de compra si es posterior; null si no se conoce. */
   previous_price_eur: number | null;
   price_changes: PriceChanges;
@@ -91,6 +95,8 @@ export interface InversionesResponse {
   previous_day: string | null;
   /** Primer día (UTC) con precios de skins guardados. */
   history_since: string | null;
+  /** Última copia de seguridad diaria; null si todavía no hay ninguna. */
+  last_backup_at: string | null;
 }
 
 /** Activo de la cartera para el que se puede crear una alerta. */

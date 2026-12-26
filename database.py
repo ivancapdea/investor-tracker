@@ -1,7 +1,8 @@
 import json
 import os
+import re
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import Boolean, create_engine, Column, Integer, String, Float, Text, DateTime, text
@@ -11,6 +12,9 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 # INVESTOR_DB_PATH permite apuntar a otra base (por ejemplo, en los tests).
 DB_PATH = Path(os.getenv("INVESTOR_DB_PATH") or Path(__file__).resolve().parent / "inversiones.db")
 BACKUP_DIR = DB_PATH.parent / "backups"
+# Copias diarias que se conservan. Las hechas antes de migrar, importar o restaurar no se borran
+DAILY_BACKUPS_KEPT = 30
+_DAILY_BACKUP_NAME = re.compile(r"inversiones_(\d{8}_\d{6})_\d{6}_diaria\.db")
 
 engine = create_engine(f"sqlite:///{DB_PATH.as_posix()}", echo=False, connect_args={"timeout": 30})
 Base = declarative_base()
@@ -228,15 +232,48 @@ def backup_database(reason: str) -> Path | None:
         return None
     BACKUP_DIR.mkdir(exist_ok=True)
     target = BACKUP_DIR / f"inversiones_{datetime.now():%Y%m%d_%H%M%S_%f}_{reason}.db"
+    # Hasta que está completa no lleva el nombre definitivo: una copia a medias no debe parecer válida
+    partial = target.with_suffix(".tmp")
     source = sqlite3.connect(DB_PATH)
-    copy = sqlite3.connect(target)
+    copy = sqlite3.connect(partial)
     try:
         source.backup(copy)
-    finally:
         copy.close()
+        partial.replace(target)
+    except Exception:
+        copy.close()
+        partial.unlink(missing_ok=True)
+        raise
+    finally:
         source.close()
     print(f"[DB] Copia de seguridad creada: {target}")
     return target
+
+
+def _daily_backups() -> list[Path]:
+    """Copias diarias hechas por la app, de la más antigua a la más reciente."""
+    return sorted(p for p in BACKUP_DIR.glob("*.db") if _DAILY_BACKUP_NAME.fullmatch(p.name))
+
+
+def daily_backup() -> None:
+    """Guarda una copia al día y borra las diarias más antiguas. Un fallo no detiene la app."""
+    try:
+        today = f"inversiones_{datetime.now():%Y%m%d}_"
+        if not any(p.name.startswith(today) for p in _daily_backups()):
+            backup_database("diaria")
+        for old in _daily_backups()[:-DAILY_BACKUPS_KEPT]:
+            old.unlink()
+    except (sqlite3.Error, OSError) as e:
+        print(f"[DB] No se pudo hacer la copia diaria: {e}")
+
+
+def last_daily_backup() -> datetime | None:
+    """Momento (UTC) de la última copia diaria, según su nombre."""
+    backups = _daily_backups()
+    if not backups:
+        return None
+    moment = _DAILY_BACKUP_NAME.fullmatch(backups[-1].name)[1]
+    return datetime.strptime(moment, "%Y%m%d_%H%M%S").astimezone(timezone.utc)
 
 
 def init_db():

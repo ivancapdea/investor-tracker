@@ -1,5 +1,5 @@
 import { Fragment, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, Layers, Scale, Search, ShieldAlert, type LucideIcon } from 'lucide-react';
+import { ChevronDown, ChevronRight, Clock, Layers, Scale, Search, ShieldAlert, type LucideIcon } from 'lucide-react';
 import type { ValuationMode } from '../types/investments';
 import { compareSortableValues, toggleSortState, type SortState } from '../utils/sorting';
 import {
@@ -7,6 +7,8 @@ import {
   formatMaskedCurrency,
   formatMaskedPercentage,
   formatMaskedPnl,
+  formatMoment,
+  oldestPriceDate,
   pnlColor,
   privacyClass,
   valueOrCost,
@@ -19,6 +21,21 @@ import { SortableHeader } from './SortableHeader';
 interface AssetItem {
   id: number;
   buy_date: string | null;
+  price_stale: boolean;
+  prices_updated_at: string | null;
+}
+
+/** Junto al nombre, si el precio que se muestra es antiguo. */
+function StalePriceMark({ items }: { items: AssetItem[] }) {
+  const stale = items.filter((item) => item.price_stale);
+  if (stale.length === 0) return null;
+  const since = oldestPriceDate(stale);
+  const label = since ? `Precio sin actualizar desde ${formatMoment(since)}` : 'Precio sin actualizar';
+  return (
+    <span role="img" aria-label={label} title={label} className="shrink-0 text-amber-400">
+      <Clock className="w-3.5 h-3.5" />
+    </span>
+  );
 }
 
 /** Una fila: una posición o, en la vista DCA, varios lotes del mismo activo. */
@@ -383,6 +400,7 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
                             >
                               {row.name}
                             </span>
+                            <StalePriceMark items={row.items} />
                             {isMulti && (
                               <button
                                 type="button"

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { ServerStatus, ValuationMode } from '../types/investments';
 import { downloadExportFile, getErrorMessage, restoreBackup } from '../services/api';
+import { formatMoment } from '../utils/formatters';
 
 interface HeaderProps {
   serverStatus: ServerStatus;
@@ -25,11 +26,25 @@ interface HeaderProps {
   onRefresh: () => void;
   onRestored: () => void;
   pricesAsOf: Date | null;
+  /** Última copia diaria del servidor; undefined mientras no se conoce. */
+  lastBackupAt: string | null | undefined;
   isAnonymized: boolean;
   onToggleAnonymized: () => void;
   onOpenAddModal: () => void;
   valuationMode: ValuationMode;
   onToggleValuationMode: (mode: ValuationMode) => void;
+}
+
+// La copia es diaria y se comprueba cada 15 minutos: pasado este tiempo es que está fallando
+const BACKUP_LATE_MS = 25 * 60 * 60 * 1000;
+
+function describeBackup(lastBackupAt: string | null): { text: string; isLate: boolean } {
+  if (!lastBackupAt) return { text: 'Todavía no hay ninguna copia automática', isLate: true };
+  const date = new Date(lastBackupAt);
+  return {
+    text: `Última copia automática: ${formatMoment(date)}`,
+    isLate: Date.now() - date.getTime() > BACKUP_LATE_MS,
+  };
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -38,6 +53,7 @@ export const Header: React.FC<HeaderProps> = ({
   onRefresh,
   onRestored,
   pricesAsOf,
+  lastBackupAt,
   isAnonymized,
   onToggleAnonymized,
   onOpenAddModal,
@@ -46,6 +62,7 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const backup = lastBackupAt === undefined ? null : describeBackup(lastBackupAt);
 
   const handleExport = async (endpoint: string, fallbackPrefix: string, ext: string) => {
     const today = new Date().toISOString().slice(0, 10);
@@ -275,6 +292,18 @@ export const Header: React.FC<HeaderProps> = ({
                     onChange={handleRestoreFile}
                     className="hidden"
                   />
+
+                  {backup && (
+                    <div
+                      title="Se guarda una al día en la carpeta backups y se conservan las 30 últimas"
+                      className={`flex items-center gap-2.5 px-2.5 pt-2 pb-1 mt-1 border-t border-zinc-800/80 text-2xs ${
+                        backup.isLate ? 'text-amber-300' : 'text-zinc-500'
+                      }`}
+                    >
+                      <ShieldCheck className="w-4 h-4 shrink-0" />
+                      {backup.text}
+                    </div>
+                  )}
                 </Popover.Content>
               </Popover.Portal>
             </Popover.Root>
