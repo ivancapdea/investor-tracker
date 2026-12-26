@@ -4,7 +4,6 @@ import type { SkinInvestment, ValuationMode } from '../../types/investments';
 import { AssetTable, type AssetRow } from '../../components/AssetTable';
 import { MarketplacesPopover } from '../../components/MarketplacesPopover';
 import {
-  formatAmount,
   formatMaskedCurrency,
   formatMaskedPrice,
   getEffectiveSkinPrice,
@@ -13,12 +12,13 @@ import {
   getSkinValue,
   privacyClass,
 } from '../../utils/formatters';
+import { containerKind, describeSkins } from './assetDetail';
 
 interface SkinsListProps {
   skins: SkinInvestment[];
-  initialSearch?: string;
   isAnonymized: boolean;
   valuationMode: ValuationMode;
+  onOpen: (skin: SkinInvestment) => void;
   onEdit: (skin: SkinInvestment) => void;
   onSell: (skin: SkinInvestment) => void;
   onCreateAlert: (skin: SkinInvestment) => void;
@@ -29,14 +29,6 @@ interface SkinRow extends AssetRow<SkinInvestment> {
   csfloatPrice: number | null;
   steamPrice: number | null;
   externalPrices: Record<string, number> | undefined;
-}
-
-/** Tipo de artículo cuando no es un arma con desgaste. */
-function containerKind(name: string): string | null {
-  if (/capsule\b|autograph$/i.test(name)) return 'Cápsula';
-  if (/package$/i.test(name)) return 'Paquete';
-  if (/case$/i.test(name)) return 'Caja';
-  return null;
 }
 
 export const SkinsList: React.FC<SkinsListProps> = ({
@@ -52,19 +44,11 @@ export const SkinsList: React.FC<SkinsListProps> = ({
       items.reduce((total, s) => total + pick(s), 0);
     const quoted = items.find((s) => getEffectiveSkinPrice(s) > 0) ?? items[0];
     const amount = sum((s) => s.amount);
-    const floats = items.flatMap((s) => (s.float_value === null ? [] : [s.float_value]));
-    const averageFloat = floats.reduce((total, value) => total + value, 0) / floats.length;
     const kind = quoted.wear ? null : containerKind(quoted.market_hash_name);
-
-    const details = [
-      quoted.wear ?? kind ?? 'Artículo',
-      floats.length > 0 &&
-        `${floats.length > 1 ? 'Float medio' : 'Float'} ${formatAmount(averageFloat, 4)}`,
-    ];
 
     return {
       name: quoted.market_hash_name,
-      subtitle: details.filter(Boolean).join(' · '),
+      subtitle: describeSkins(items),
       avatar: kind ? <Box className="w-4 h-4" /> : <Crosshair className="w-4 h-4" />,
       items,
       amount,

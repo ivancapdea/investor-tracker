@@ -17,8 +17,9 @@ mis_secreto/
 !.env.example
 config.local.json
 
-# Copias de seguridad y registros locales
+# Copias de seguridad, histórico de precios descargado y registros locales
 backups/
+cache/
 *.log
 
 # Exportaciones de la app: contienen la cartera y el repositorio es público

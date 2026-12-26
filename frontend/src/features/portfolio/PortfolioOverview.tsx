@@ -41,6 +41,7 @@ import {
   pnlColor,
   privacyClass,
 } from '../../utils/formatters';
+import type { AssetRef } from '../../utils/useAssetRoute';
 
 interface PortfolioOverviewProps {
   summary: PortfolioSummary;
@@ -50,8 +51,8 @@ interface PortfolioOverviewProps {
   realizedTrades?: RealizedTrade[];
   previousDay: string | null;
   historySince: string | null;
-  /** Abre la tabla de un tipo de activo, filtrada si se indica una búsqueda. */
-  onSelectTab: (tab: 'crypto' | 'skins', search?: string) => void;
+  onSelectTab: (tab: 'crypto' | 'skins') => void;
+  onOpenAsset: (asset: AssetRef) => void;
   isAnonymized: boolean;
   valuationMode?: ValuationMode;
   onDeleteTrade?: (tradeId: number) => void;
@@ -216,6 +217,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   previousDay,
   historySince,
   onSelectTab,
+  onOpenAsset,
   isAnonymized,
   valuationMode = 'gross',
   onDeleteTrade,
@@ -388,7 +390,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
         skins={skins}
         previousDay={previousDay}
         historySince={historySince}
-        onSelectAsset={onSelectTab}
+        onOpenAsset={onOpenAsset}
         isAnonymized={isAnonymized}
         valuationMode={valuationMode}
       />

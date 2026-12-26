@@ -24,6 +24,7 @@ def get_alerts():
                     "id": e.id,
                     "kind": e.kind,
                     "asset_type": e.asset_type,
+                    "asset_key": e.asset_key,
                     "asset_name": e.asset_name,
                     "direction": e.direction,
                     "price_eur": e.price_eur,
@@ -39,6 +40,7 @@ def get_alerts():
                 {
                     "id": a.id,
                     "asset_type": a.asset_type,
+                    "asset_key": a.asset_key,
                     "asset_name": a.asset_name,
                     "direction": a.direction,
                     "target_eur": a.target_eur,

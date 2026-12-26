@@ -117,6 +117,7 @@ export interface NuevaAlertaPayload {
 export interface PriceAlert {
   id: number;
   asset_type: 'crypto' | 'skin';
+  asset_key: string;
   asset_name: string;
   direction: 'up' | 'down';
   target_eur: number;
@@ -129,6 +130,7 @@ export interface AlertEvent {
   /** 'target': llegó al precio de una alerta; 'move': movimiento brusco. */
   kind: 'target' | 'move';
   asset_type: 'crypto' | 'skin';
+  asset_key: string;
   asset_name: string;
   direction: 'up' | 'down';
   price_eur: number;
@@ -153,6 +155,15 @@ export interface AlertasResponse {
   events: AlertEvent[];
   alerts: PriceAlert[];
   assets: AlertAsset[];
+}
+
+/** De dónde sale el histórico de precios de un activo; 'app' son los guardados por la aplicación. */
+export type PriceHistorySource = 'binance' | 'kucoin' | 'coingecko' | 'csfloat' | 'app';
+
+export interface PriceHistoryResponse {
+  /** Precio en euros de cada día (UTC), del más antiguo al más reciente. */
+  points: [day: string, priceEur: number][];
+  sources: PriceHistorySource[];
 }
 
 export interface DayChange {

@@ -15,9 +15,9 @@ import { StablecoinStrip } from './StablecoinStrip';
 interface CryptoListProps {
   cryptos: CryptoInvestment[];
   stablecoins: StablecoinBalance[];
-  initialSearch?: string;
   isAnonymized: boolean;
   valuationMode: ValuationMode;
+  onOpen: (crypto: CryptoInvestment) => void;
   onEdit: (crypto: CryptoInvestment) => void;
   onSell: (crypto: CryptoInvestment) => void;
   onCreateAlert: (crypto: CryptoInvestment) => void;

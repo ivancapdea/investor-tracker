@@ -51,9 +51,15 @@ OPEN_ER_API_URL = "https://open.er-api.com/v6/latest/USD"
 COINGECKO_SEARCH_URL = "https://api.coingecko.com/api/v3/search"
 COINGECKO_PRICE_URL = "https://api.coingecko.com/api/v3/simple/price"
 COINGECKO_MARKETS_URL = "https://api.coingecko.com/api/v3/coins/markets"
+COINGECKO_CHART_URL = "https://api.coingecko.com/api/v3/coins/{cg_id}/market_chart"
+# Datos públicos de mercado, sin cuenta ni clave
+BINANCE_KLINES_URL = "https://data-api.binance.vision/api/v3/klines"
+KUCOIN_CANDLES_URL = "https://api.kucoin.com/api/v1/market/candles"
 SKINPORT_ITEMS_URL = "https://api.skinport.com/v1/items"
 WAXPEER_PRICES_URL = "https://api.waxpeer.com/v1/prices?game=csgo"
 CSFLOAT_LISTINGS_URL = "https://csfloat.com/api/v1/listings"
+# La usa la propia web de CSFloat, pero no está documentada: puede cambiar sin aviso
+CSFLOAT_SALES_URL = "https://csfloat.com/api/v1/history/{name}/graph"
 STEAM_PRICEOVERVIEW_URL = "https://steamcommunity.com/market/priceoverview/"
 STEAMWEBAPI_ITEM_URL = "https://www.steamwebapi.com/steam/api/item"
 
@@ -141,6 +147,14 @@ CANONICAL_MARKET_NAMES: Dict[str, str] = {
 _fx_lock = threading.Lock()
 _fx_history: Dict[str, float] = {}
 _fx_retry_at: float = 0.0
+
+
+def _utc_day(timestamp: float) -> str:
+    return datetime.fromtimestamp(timestamp, timezone.utc).strftime("%Y-%m-%d")
+
+
+def _utc_timestamp(day: date) -> int:
+    return int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp())
 
 
 # ==============================================================================
@@ -566,6 +580,75 @@ class APIManager:
             }
             for coin in data
             if isinstance(coin, dict) and coin.get("id")
+        }
+
+    def get_binance_daily(self, ticker: str, start: date) -> Dict[str, float]:
+        """Precio de cierre en USDT de cada día (UTC) desde start. Vacío si el par no existe o falla."""
+        prices: Dict[str, float] = {}
+        since = _utc_timestamp(start)
+        while True:
+            _, data, _ = self._safe_json_get(
+                BINANCE_KLINES_URL,
+                "Binance",
+                ticker,
+                params={"symbol": f"{ticker}USDT", "interval": "1d", "startTime": since * 1000, "limit": 1000},
+            )
+            if not isinstance(data, list) or not data:
+                return prices
+            prices.update({_utc_day(candle[0] / 1000): float(candle[4]) for candle in data})
+            if len(data) < 1000:
+                return prices
+            since = data[-1][0] // 1000 + 86400
+
+    def get_kucoin_daily(self, ticker: str, start: date) -> Dict[str, float]:
+        """Precio de cierre en USDT de cada día (UTC) desde start. Vacío si el par no existe o falla."""
+        prices: Dict[str, float] = {}
+        now = int(time.time())
+        page = 1500 * 86400  # máximo de velas por consulta
+        for since in range(_utc_timestamp(start), now, page):
+            _, data, _ = self._safe_json_get(
+                KUCOIN_CANDLES_URL,
+                "KuCoin",
+                ticker,
+                params={
+                    "symbol": f"{ticker}-USDT", "type": "1day",
+                    "startAt": since, "endAt": min(since + page - 1, now),
+                },
+            )
+            candles = data.get("data") if isinstance(data, dict) else None
+            if candles is None:
+                break
+            prices.update({_utc_day(int(candle[0])): float(candle[2]) for candle in candles})
+        return prices
+
+    def get_coingecko_daily(self, cg_id: str) -> Dict[str, float]:
+        """Precio en EUR de cada día (UTC) del último año, el máximo sin cuenta de pago."""
+        if time.time() < self.crypto_blocked_until:
+            return {}
+        status_code, data, _ = self._safe_json_get(
+            COINGECKO_CHART_URL.format(cg_id=urllib.parse.quote(cg_id, safe="")),
+            "CoinGecko Chart",
+            headers={"Accept": "application/json"},
+            params={"vs_currency": "eur", "days": 365, "interval": "daily"},
+        )
+        if status_code == 429:
+            self.crypto_blocked_until = time.time() + COINGECKO_RATE_LIMIT_COOLDOWN
+        points = data.get("prices") if isinstance(data, dict) else None
+        return {_utc_day(moment / 1000): float(price) for moment, price in points or [] if price}
+
+    def get_csfloat_sales(self, market_hash_name: str) -> Dict[str, float]:
+        """Precio medio en USD de las ventas de cada día (UTC) en CSFloat; faltan los días sin ventas."""
+        _, data, _ = self._safe_json_get(
+            CSFLOAT_SALES_URL.format(name=urllib.parse.quote(market_hash_name, safe="")),
+            "CSFloat Ventas",
+            market_hash_name,
+        )
+        if not isinstance(data, list):
+            return {}
+        return {
+            sale["day"][:10]: float(sale["avg_price"]) / 100
+            for sale in data
+            if isinstance(sale, dict) and sale.get("day") and sale.get("avg_price")
         }
 
     def get_skinport_prices(self) -> Dict[str, dict]:

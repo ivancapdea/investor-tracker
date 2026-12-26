@@ -142,6 +142,16 @@ export function formatShortDay(day: string): string {
   });
 }
 
+/** Día 'YYYY-MM-DD' del servidor (UTC) como '22 dic 2024'. */
+export function formatDay(day: string): string {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString('es-ES', {
+    timeZone: 'UTC',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
 /** Referencia de la variación diaria: 'desde ayer' o 'desde el 22 dic'. */
 export function formatSince(day: string): string {
   const yesterday = new Date();
@@ -205,7 +215,7 @@ export function getEffectiveSkinPrice(item: SkinInvestment): number {
  * Descuenta de un precio de skin la comisión de venta de su mercado:
  * CSFloat 2 %, Steam 13,04 % (precio / 1,15) y otros mercados 5 %.
  */
-function applySkinFee(price: number, source: SkinInvestment['price_source']): number {
+export function applySkinFee(price: number, source: SkinInvestment['price_source']): number {
   if (source === 'csfloat') return price * 0.98;
   if (source === 'steam') return price / 1.15;
   if (source === 'external') return price * 0.95;

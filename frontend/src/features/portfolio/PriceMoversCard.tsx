@@ -7,6 +7,7 @@ import {
   TrendingUp,
   TriangleAlert,
 } from 'lucide-react';
+import { DivergingBar } from '../../components/DivergingBar';
 import type {
   ChangePeriod,
   CryptoInvestment,
@@ -31,6 +32,7 @@ import {
   type PriceMover,
   type PriceMovers,
 } from '../../utils/priceMovers';
+import type { AssetRef } from '../../utils/useAssetRoute';
 
 const PERIODS = [
   { id: '1d', label: '24 h', days: 1 },
@@ -68,7 +70,7 @@ function moverTitle(mover: PriceMover, isAnonymized: boolean): string {
     mover.name,
     `Precio: ${formatMaskedPrice(mover.price, isAnonymized)}`,
     `Tu PnL desde la compra: ${formatMaskedPnl(mover.pnlEur, isAnonymized)} (${formatMaskedPercentage(mover.pnlPct, isAnonymized)})`,
-    'Pulsa para verlo en la tabla',
+    'Pulsa para ver su ficha',
   ].join('\n');
 }
 
@@ -156,16 +158,11 @@ const MoversList: React.FC<ViewProps> = ({ groups, onSelect, isAnonymized }) => 
   );
 };
 
-// Hueco a cada lado de las barras para que quepa su porcentaje
-const BAR_LABEL_PX = 66;
-
 /** Barras a ambos lados del cero, con la misma escala en cripto y skins para poder compararlas. */
 const MoversBars: React.FC<ViewProps> = ({ groups, onSelect, isAnonymized }) => {
   const all = groups.flatMap((g) => [...g.movers.up, ...g.movers.down]);
   const highest = Math.max(0, ...all.map((m) => m.pct));
   const lowest = Math.max(0, ...all.map((m) => -m.pct));
-  const range = highest + lowest;
-  const zero = range > 0 ? (lowest / range) * 100 : 0;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-10 gap-y-6">
@@ -181,55 +178,36 @@ const MoversBars: React.FC<ViewProps> = ({ groups, onSelect, isAnonymized }) => 
             {rows.length === 0 && movers.hasData && (
               <p className="py-3 text-xs text-zinc-500">Ningún cambio</p>
             )}
-            {rows.map((mover) => {
-              const isUp = mover.pct > 0;
-              const width = `max(2px, ${(Math.abs(mover.pct) / range) * 100}%)`;
-              const side = isUp ? 'left' : 'right';
-              const start = isUp ? zero : 100 - zero;
-              return (
-                <button
-                  key={mover.name}
-                  type="button"
-                  onClick={() => onSelect(mover)}
-                  title={moverTitle(mover, isAnonymized)}
-                  className="w-full h-8 grid grid-cols-[6.5rem_minmax(0,1fr)] sm:grid-cols-[11rem_minmax(0,1fr)] items-center gap-3 text-left hover:bg-surface-hover transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <span className="truncate font-medium text-zinc-100">{mover.name}</span>
-                    {mover.opposingSteamPct !== null && (
-                      <span
-                        role="img"
-                        aria-label={unconfirmedText(mover.opposingSteamPct)}
-                        title={`${unconfirmedText(mover.opposingSteamPct)}. ${UNCONFIRMED_HELP}`}
-                        className="shrink-0 text-amber-400"
-                      >
-                        <TriangleAlert className="w-3.5 h-3.5" />
-                      </span>
-                    )}
-                  </span>
-                  <span
-                    className="relative block h-3.5"
-                    style={{
-                      marginLeft: lowest > 0 ? BAR_LABEL_PX : 0,
-                      marginRight: highest > 0 ? BAR_LABEL_PX : 0,
-                    }}
-                  >
-                    {/* Línea del cero, continua entre filas */}
-                    <span className="absolute -inset-y-[9px] w-px bg-zinc-700" style={{ left: `${zero}%` }} />
+            {rows.map((mover) => (
+              <button
+                key={mover.name}
+                type="button"
+                onClick={() => onSelect(mover)}
+                title={moverTitle(mover, isAnonymized)}
+                className="w-full h-8 grid grid-cols-[6.5rem_minmax(0,1fr)] sm:grid-cols-[11rem_minmax(0,1fr)] items-center gap-3 text-left hover:bg-surface-hover transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-1.5 min-w-0">
+                  <span className="truncate font-medium text-zinc-100">{mover.name}</span>
+                  {mover.opposingSteamPct !== null && (
                     <span
-                      className={`absolute inset-y-0 ${isUp ? 'bg-emerald-500 rounded-r' : 'bg-rose-500 rounded-l'}`}
-                      style={{ [side]: `${start}%`, width }}
-                    />
-                    <span
-                      className={`absolute top-1/2 -translate-y-1/2 px-1.5 text-xs text-zinc-300 whitespace-nowrap ${privacyClass(isAnonymized)}`}
-                      style={{ [side]: `calc(${start}% + ${width})` }}
+                      role="img"
+                      aria-label={unconfirmedText(mover.opposingSteamPct)}
+                      title={`${unconfirmedText(mover.opposingSteamPct)}. ${UNCONFIRMED_HELP}`}
+                      className="shrink-0 text-amber-400"
                     >
-                      {formatMaskedPercentage(mover.pct, isAnonymized)}
+                      <TriangleAlert className="w-3.5 h-3.5" />
                     </span>
-                  </span>
-                </button>
-              );
-            })}
+                  )}
+                </span>
+                <DivergingBar
+                  pct={mover.pct}
+                  lowest={lowest}
+                  highest={highest}
+                  zeroLineClass="-inset-y-[9px]"
+                  isAnonymized={isAnonymized}
+                />
+              </button>
+            ))}
           </div>
         );
       })}
@@ -262,7 +240,7 @@ interface PriceMoversCardProps {
   previousDay: string | null;
   /** Primer día con precios de skins guardados. */
   historySince: string | null;
-  onSelectAsset: (tab: AssetKind, name: string) => void;
+  onOpenAsset: (asset: AssetRef) => void;
   isAnonymized: boolean;
   valuationMode: ValuationMode;
 }
@@ -273,7 +251,7 @@ export const PriceMoversCard: React.FC<PriceMoversCardProps> = ({
   skins,
   previousDay,
   historySince,
-  onSelectAsset,
+  onOpenAsset,
   isAnonymized,
   valuationMode,
 }) => {
@@ -323,7 +301,8 @@ export const PriceMoversCard: React.FC<PriceMoversCardProps> = ({
 
   const viewProps: ViewProps = {
     groups,
-    onSelect: (mover) => onSelectAsset(mover.kind, mover.name),
+    onSelect: ({ kind, assetKey }) =>
+      onOpenAsset({ type: kind === 'crypto' ? 'crypto' : 'skin', key: assetKey }),
     isAnonymized,
   };
 

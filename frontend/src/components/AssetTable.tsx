@@ -1,5 +1,5 @@
 import { Fragment, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, Clock, Layers, Scale, Search, ShieldAlert, type LucideIcon } from 'lucide-react';
+import { ChevronDown, ChevronRight, Layers, Scale, Search, ShieldAlert, type LucideIcon } from 'lucide-react';
 import type { ValuationMode } from '../types/investments';
 import { compareSortableValues, toggleSortState, type SortState } from '../utils/sorting';
 import {
@@ -7,8 +7,6 @@ import {
   formatMaskedCurrency,
   formatMaskedPercentage,
   formatMaskedPnl,
-  formatMoment,
-  oldestPriceDate,
   pnlColor,
   privacyClass,
   valueOrCost,
@@ -16,6 +14,7 @@ import {
 import { InvestmentActionMenu } from './InvestmentActionMenu';
 import { PnlCell } from './PnlCell';
 import { SortableHeader } from './SortableHeader';
+import { StalePriceMark } from './StalePriceMark';
 
 /** Lo que la tabla necesita saber de cada posición guardada. */
 interface AssetItem {
@@ -23,19 +22,6 @@ interface AssetItem {
   buy_date: string | null;
   price_stale: boolean;
   prices_updated_at: string | null;
-}
-
-/** Junto al nombre, si el precio que se muestra es antiguo. */
-function StalePriceMark({ items }: { items: AssetItem[] }) {
-  const stale = items.filter((item) => item.price_stale);
-  if (stale.length === 0) return null;
-  const since = oldestPriceDate(stale);
-  const label = since ? `Precio sin actualizar desde ${formatMoment(since)}` : 'Precio sin actualizar';
-  return (
-    <span role="img" aria-label={label} title={label} className="shrink-0 text-amber-400">
-      <Clock className="w-3.5 h-3.5" />
-    </span>
-  );
 }
 
 /** Una fila: una posición o, en la vista DCA, varios lotes del mismo activo. */
@@ -68,8 +54,6 @@ interface AssetTableProps<Item extends AssetItem, Row extends AssetRow<Item>> {
   groupKey: (item: Item) => string;
   matches: (item: Item, term: string) => boolean;
   searchPlaceholder: string;
-  /** Búsqueda con la que se abre la tabla. */
-  initialSearch?: string;
   /** Precio de compra y cotizaciones, lo único que cambia entre tipos de activo. */
   priceColumns: AssetColumn<Row>[];
   extraSummary?: ReactNode;
@@ -79,6 +63,8 @@ interface AssetTableProps<Item extends AssetItem, Row extends AssetRow<Item>> {
   banner?: ReactNode;
   isAnonymized: boolean;
   valuationMode: ValuationMode;
+  /** Abre la ficha del activo. */
+  onOpen: (item: Item) => void;
   onEdit: (item: Item) => void;
   onSell: (item: Item) => void;
   onCreateAlert: (item: Item) => void;
@@ -129,19 +115,19 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
   groupKey,
   matches,
   searchPlaceholder,
-  initialSearch = '',
   priceColumns,
   extraSummary,
   actions,
   banner,
   isAnonymized,
   valuationMode,
+  onOpen,
   onEdit,
   onSell,
   onCreateAlert,
   onDelete,
 }: AssetTableProps<Item, Row>) {
-  const [searchTerm, setSearchTerm] = useState(initialSearch);
+  const [searchTerm, setSearchTerm] = useState('');
   const [isGrouped, setIsGrouped] = useState(false);
   const [sortState, setSortState] = useState<SortState<string> | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -394,12 +380,14 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span
-                              className="font-bold text-zinc-100 truncate max-w-[180px] xl:max-w-[220px]"
-                              title={row.name}
+                            <button
+                              type="button"
+                              onClick={() => onOpen(row.items[0])}
+                              title={`${row.name}: ver su ficha`}
+                              className="font-bold text-zinc-100 text-left truncate max-w-[180px] xl:max-w-[220px] hover:underline underline-offset-4 decoration-zinc-500 cursor-pointer"
                             >
                               {row.name}
-                            </span>
+                            </button>
                             <StalePriceMark items={row.items} />
                             {isMulti && (
                               <button

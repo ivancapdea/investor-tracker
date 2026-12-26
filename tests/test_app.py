@@ -9,7 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 from urllib.parse import quote
@@ -24,7 +24,7 @@ import database  # noqa: E402
 import importar_datos  # noqa: E402
 import main  # noqa: E402
 from database import AlertEvent, AppSetting, CryptoInvestment, PortfolioSnapshot, PriceAlert, PriceHistory, RealizedTrade, SessionLocal, SkinInvestment, StablecoinBalance  # noqa: E402
-from services import alerts, notifications, portfolio_service as ps  # noqa: E402
+from services import alerts, notifications, portfolio_service as ps, price_series  # noqa: E402
 
 assert Path(_tmp.name) in database.DB_PATH.parents
 
@@ -38,9 +38,13 @@ class FakeNetwork:
     def __init__(self):
         self.coins, self.search, self.csfloat, self.urls = None, [], None, []
         self.markets = None
+        self.series = {}  # {fuente: función(url, params) -> JSON o None}, para el histórico
 
     def get(self, client, url, source, context="", headers=None, params=None, timeout=10):
         self.urls.append((source, url))
+        if source in self.series:
+            data = self.series[source](url, params or {})
+            return (200, data, {}) if data is not None else (400, None, {})
         if source == "CoinGecko" and isinstance(self.coins, int):
             return self.coins, None, {}
         if source == "CoinGecko" and self.coins is not None:
@@ -745,6 +749,13 @@ class AlertTests(AppTestCase):
         self.assertEqual(self.toasts[-1], ("BTC ha bajado hasta 80,00 €", "Tu alerta: 80,00 €"))
         self.assertEqual(self.state()["alerts"], [])
 
+    def test_indica_de_que_activo_son(self):
+        self.coin(100, pct=30)
+        self.new(120)
+        alerts.check_alerts()
+        state = self.state()
+        self.assertEqual([a["asset_key"] for a in state["alerts"] + state["events"]], ["bitcoin", "bitcoin"])
+
     def test_alertas_no_validas(self):
         self.coin(100)
         self.assertEqual(self.new(120).status_code, 201)
@@ -1048,6 +1059,192 @@ class DailyBackupTests(AppTestCase):
         database.daily_backup()
         saved = datetime.fromisoformat(self.portfolio()["last_backup_at"])
         self.assertLess(abs(time.time() - saved.timestamp()), 60)
+
+
+def day_ago(days):
+    return (datetime.now(timezone.utc) - timedelta(days=days)).date()
+
+
+def epoch(day):
+    return int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp())
+
+
+class PriceSeriesTests(AppTestCase):
+    """Histórico de precios de la ficha de un activo."""
+
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        for p in (
+            mock.patch.object(price_series, "CACHE_DIR", Path(folder.name) / "cache"),
+            # Un dólar vale 0,5 EUR hasta hace 100 días y 0,8 desde entonces
+            mock.patch.object(price_series, "get_usd_to_eur_rates_on", lambda days: {
+                d: 0.5 if d < day_ago(100).isoformat() else 0.8 for d in days}),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def coin(self, symbol="BTC", cg_id="bitcoin", price_usd=100, **values):
+        base = dict(symbol=symbol, coin_id=cg_id, coingecko_id=cg_id, last_price_usd=price_usd,
+                    last_price_eur=price_usd * 0.8, prices_updated_at=datetime.utcnow(),
+                    price_changes_json="{}")
+        return self.crypto(**{**base, **values})
+
+    def binance(self, **pairs):
+        """pairs: {par: (días desde el primer precio, precio)}; cotiza hasta hoy o hasta `end` días atrás."""
+        def reply(url, params):
+            if params["symbol"] not in pairs:
+                return None
+            first, price, end = (*pairs[params["symbol"]], 0)[:3]
+            start = params["startTime"] // 1000
+            days = [day_ago(n) for n in range(first, end - 1, -1) if epoch(day_ago(n)) >= start]
+            return [[epoch(d) * 1000, "0", "0", "0", str(price)] for d in days[:1000]]
+        self.net.series["Binance"] = reply
+
+    def kucoin(self, **pairs):
+        def reply(url, params):
+            if params["symbol"] not in {p.replace("_", "-") for p in pairs}:
+                return {"code": "400100", "msg": "Unsupported trading pair."}
+            first, price = pairs[params["symbol"].replace("-", "_")]
+            days = [day_ago(n) for n in range(0, first + 1)]
+            return {"code": "200000", "data": [
+                [str(epoch(d)), "0", str(price)] for d in days if params["startAt"] <= epoch(d) <= params["endAt"]]}
+        self.net.series["KuCoin"] = reply
+
+    def series(self, key="bitcoin", asset_type="crypto"):
+        r = self.client.get("/api/historico", params={"asset_type": asset_type, "asset_key": key})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def requests(self, source):
+        return sum(s == source for s, _ in self.net.urls)
+
+    def test_criptomoneda_en_euros_con_el_cambio_de_cada_dia(self):
+        self.coin()
+        self.binance(BTCUSDT=(3000, 100))
+        data = self.series()
+        points = dict(data["points"])
+        self.assertEqual(points[day_ago(0).isoformat()], 80)
+        self.assertEqual(points[day_ago(200).isoformat()], 50)
+        self.assertEqual(data["sources"], ["binance"])
+        self.assertEqual(data["points"], sorted(data["points"]))
+        # Sin compras más antiguas basta con un año
+        self.assertEqual(data["points"][0][0], day_ago(365).isoformat())
+
+    def test_empieza_un_mes_antes_de_la_primera_compra(self):
+        self.coin(buy_date=day_ago(1500).isoformat())
+        self.coin(buy_date=day_ago(20).isoformat())
+        self.binance(BTCUSDT=(3000, 100))
+        points = self.series()["points"]
+        self.assertEqual(points[0][0], day_ago(1530).isoformat())
+        self.assertEqual(len(points), 1531)  # más de una página
+
+    def test_moneda_que_cambio_de_nombre(self):
+        self.coin("SONIC", "sonic-3", 1, buy_date=day_ago(900).isoformat())
+        self.binance(SUSDT=(300, 1), FTMUSDT=(2000, 2, 290))
+        points = dict(self.series("sonic-3")["points"])
+        self.assertEqual(points[day_ago(301).isoformat()], 1)  # 2 USD a 0,5
+        self.assertEqual(points[day_ago(295).isoformat()], 0.5)  # manda el nombre actual
+        self.assertEqual(min(points), day_ago(930).isoformat())
+
+    def test_descarta_otra_moneda_con_el_mismo_simbolo(self):
+        self.coin(price_usd=100)
+        self.binance(BTCUSDT=(3000, 7))
+        self.net.series["CoinGecko Chart"] = lambda url, params: {
+            "prices": [[epoch(day_ago(n)) * 1000, 60] for n in range(365, -1, -1)]}
+        data = self.series()
+        self.assertEqual({p for _, p in data["points"]}, {60})
+        self.assertEqual(data["sources"], ["coingecko"])
+
+    def test_descarta_un_par_que_dejo_de_cotizar(self):
+        self.coin()
+        self.binance(BTCUSDT=(3000, 100, 60))
+        self.kucoin(BTC_USDT=(3000, 101))
+        self.assertEqual(self.series()["sources"], ["kucoin"])
+
+    def test_completa_los_dias_que_faltan_con_otra_fuente(self):
+        self.coin(buy_date=day_ago(1800).isoformat())
+        self.binance(BTCUSDT=(50, 100))
+        self.kucoin(BTC_USDT=(3000, 110))
+        data = self.series()
+        points = dict(data["points"])
+        self.assertEqual(points[day_ago(50).isoformat()], 80)
+        self.assertEqual(points[day_ago(51).isoformat()], 88)
+        self.assertEqual(len(points), 1831)
+        self.assertEqual(data["sources"], ["binance", "kucoin"])
+
+    def test_skin_con_las_ventas_de_csfloat(self):
+        self.skin(market_hash_name="AK-47 | Redline", wear="Field-Tested")
+        self.net.series["CSFloat Ventas"] = lambda url, params: [
+            {"count": 3, "day": f"{day_ago(1)}T00:00:00Z", "avg_price": 250},
+            {"count": 1, "day": f"{day_ago(900)}T00:00:00Z", "avg_price": 100.0},
+        ]
+        data = self.series("AK-47 | Redline (Field-Tested)", "skin")
+        self.assertEqual(data["points"], [[day_ago(900).isoformat(), 0.5], [day_ago(1).isoformat(), 2.0]])
+        self.assertEqual(data["sources"], ["csfloat"])
+        self.assertIn("AK-47%20%7C%20Redline%20%28Field-Tested%29", self.net.urls[-1][1])
+
+    def test_skin_descarta_ventas_atipicas_pero_no_un_cambio_de_precio(self):
+        self.skin(market_hash_name="AK-47 | Redline", wear="Field-Tested")
+        cents = {n: 200 for n in range(60, 30, -1)} | {n: 900 for n in range(30, 0, -1)}  # sube y se mantiene
+        cents |= {45: 40000, 44: 9000, 20: 10}  # unidades con pegatinas o float raros, y un error
+        self.net.series["CSFloat Ventas"] = lambda url, params: [
+            {"count": 1, "day": f"{day_ago(n)}T00:00:00Z", "avg_price": c} for n, c in cents.items()]
+        days = {day for day, _ in self.series("AK-47 | Redline (Field-Tested)", "skin")["points"]}
+        self.assertEqual({day_ago(n).isoformat() for n in cents} - days,
+                         {day_ago(n).isoformat() for n in (45, 44, 20)})
+
+    def test_no_repite_la_descarga_y_la_conserva_si_la_fuente_falla(self):
+        self.coin()
+        self.binance(BTCUSDT=(3000, 100))
+        first = self.series()
+        self.assertEqual(self.series(), first)
+        self.assertEqual(self.requests("Binance"), 1)
+        self.net.series.clear()
+        with mock.patch.object(price_series, "CACHE_SECONDS", 0):
+            self.assertEqual(self.series()["points"], first["points"])
+        self.assertGreater(self.requests("Binance"), 1)
+
+    def test_un_historico_incompleto_se_reintenta_antes(self):
+        self.coin(buy_date=day_ago(900).isoformat())
+        self.net.series["CoinGecko Chart"] = lambda url, params: {
+            "prices": [[epoch(day_ago(n)) * 1000, 80] for n in range(365, -1, -1)]}
+        self.assertEqual(self.series()["sources"], ["coingecko"])  # los exchanges no responden
+        self.binance(BTCUSDT=(3000, 100))
+        self.assertEqual(self.series()["points"][0][0], day_ago(365).isoformat())
+        with mock.patch.object(price_series, "RETRY_SECONDS", 0):
+            self.assertEqual(self.series()["points"][0][0], day_ago(930).isoformat())
+
+    def test_vuelve_a_descargar_si_se_anade_una_compra_mas_antigua(self):
+        self.coin()
+        self.binance(BTCUSDT=(3000, 100))
+        self.series()
+        self.coin(buy_date=day_ago(700).isoformat())
+        self.assertEqual(self.series()["points"][0][0], day_ago(730).isoformat())
+
+    def test_una_descarga_guardada_ilegible_se_rehace(self):
+        self.coin()
+        self.binance(BTCUSDT=(3000, 100))
+        self.series()
+        for path in price_series.CACHE_DIR.iterdir():
+            path.write_text("{", encoding="utf-8")
+        self.assertEqual(len(self.series()["points"]), 366)
+
+    def test_sin_fuentes_usa_los_precios_que_guarda_la_app(self):
+        self.coin()
+        with SessionLocal.begin() as s:
+            for days, price in ((2, 70), (1, 75)):
+                s.add(PriceHistory(asset_type="crypto", asset_key="bitcoin", day=day_ago(days).isoformat(),
+                                   price_eur=price, source="coingecko"))
+        data = self.series()
+        self.assertEqual(data["points"], [[day_ago(2).isoformat(), 70], [day_ago(1).isoformat(), 75]])
+        self.assertEqual(data["sources"], ["app"])
+
+    def test_solo_consulta_activos_de_la_cartera(self):
+        r = self.client.get("/api/historico", params={"asset_type": "crypto", "asset_key": "bitcoin"})
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(self.net.urls, [])
 
 
 class ImporterTests(AppTestCase):

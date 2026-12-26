@@ -1,7 +1,8 @@
 # Investment Tracker
 
 Aplicación local para seguir una cartera de criptomonedas y skins de CS2: valor en euros, ganancias y
-pérdidas, evolución diaria, movimientos de precio y alertas. Los datos se guardan en tu ordenador, en
+pérdidas, evolución diaria, movimientos de precio, alertas y una ficha por activo con su precio
+histórico y tus compras. Los datos se guardan en tu ordenador, en
 una base SQLite que no se sube al repositorio.
 
 Backend en FastAPI y SQLAlchemy; interfaz en React, Vite y Tailwind.
@@ -29,6 +30,15 @@ Se escriben en `.env` y se leen al arrancar:
 | `CSFLOAT_API_KEY` | Precios de CSFloat. Sin ella, las skins usan Steam y otros mercados. |
 | `STEAMWEBAPI_KEY` | Precios de más mercados de skins. |
 | `APP_ACCESS_TOKEN` | Clave para entrar desde otros dispositivos. Vacía, la app solo responde en este equipo. |
+
+## De dónde salen los precios
+
+| | Precio actual | Histórico de la ficha |
+|---|---|---|
+| Criptomonedas | CoinGecko | Binance y KuCoin; si no cotizan ahí, CoinGecko (solo el último año) |
+| Skins | CSFloat, Steam y otros mercados | Ventas en CSFloat, sin las de precio atípico |
+
+El histórico se descarga al abrir cada ficha y se guarda en `cache/`. Puedes borrar esa carpeta: se vuelve a crear. La dirección de CSFloat para el histórico no está documentada, así que podría dejar de funcionar.
 
 ## Llevar la cartera a otro ordenador
 
@@ -69,5 +79,5 @@ Los tests usan una base temporal y no llaman a servicios externos.
 
 ## Qué no se sube
 
-`.gitignore` excluye la base de datos, `backups/`, `.env`, los CSV, las copias JSON y los registros.
+`.gitignore` excluye la base de datos, `backups/`, `cache/`, `.env`, los CSV, las copias JSON y los registros.
 Antes de publicar cambios, revisa con `git status` que no aparezca ninguno.

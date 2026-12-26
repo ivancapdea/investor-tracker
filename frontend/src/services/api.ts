@@ -11,6 +11,7 @@ import type {
   RegistrarVentaPayload,
   RegistrarVentaResponse,
   PortfolioSnapshot,
+  PriceHistoryResponse,
   RestoreResponse,
   SaldoEstablePayload,
 } from '../types/investments';
@@ -20,7 +21,7 @@ export const API_BASE_URL =
   import.meta.env.VITE_API_URL ||
   (import.meta.env.PROD ? '' : `http://${window.location.hostname}:8000`);
 
-const REQUIRED_API_VERSION = 9;
+const REQUIRED_API_VERSION = 10;
 const RELOADED_FOR_KEY = 'investor_app_reloaded_for';
 // Guardar puede esperar a la consulta del cambio USD/EUR. Un corte prematuro mostraría un error
 // aunque la operación se haya registrado.
@@ -231,6 +232,22 @@ export async function deleteRealizedTrade(
   const response = await apiClient.delete<{ status: string; id: number }>(
     `/api/realized-trades/${tradeId}`
   );
+  return response.data;
+}
+
+/**
+ * Consulta el precio diario de un activo. La primera vez el servidor tiene que descargarlo.
+ */
+export async function getPriceHistory(
+  assetType: 'crypto' | 'skin',
+  assetKey: string,
+  signal: AbortSignal
+): Promise<PriceHistoryResponse> {
+  const response = await apiClient.get<PriceHistoryResponse>('/api/historico', {
+    params: { asset_type: assetType, asset_key: assetKey },
+    timeout: 60000,
+    signal,
+  });
   return response.data;
 }
 

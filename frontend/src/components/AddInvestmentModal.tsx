@@ -13,8 +13,14 @@ import { formatPrice, parseNumber, parseOptionalNumber, todayIso } from '../util
 import { useDelayedClose } from '../utils/useDelayedClose';
 import type { NuevaInversionPayload } from '../types/investments';
 
+/** Activo con el que se abre el formulario, para añadir otra compra. */
+export type InvestmentPreset =
+  | { tipo: 'crypto'; symbol: string; coinId: string }
+  | { tipo: 'skin'; marketHashName: string; wear: string };
+
 interface AddInvestmentModalProps {
   isOpen: boolean;
+  preset?: InvestmentPreset;
   onClose: () => void;
   onSuccess: () => void;
   usdEurRate?: number;
@@ -46,21 +52,24 @@ const CS_WEARS = [
 
 export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
   isOpen,
+  preset,
   onClose,
   onSuccess,
   usdEurRate,
 }) => {
-  const [assetType, setAssetType] = useState<'crypto' | 'skin'>('crypto');
+  const cryptoPreset = preset?.tipo === 'crypto' ? preset : null;
+  const skinPreset = preset?.tipo === 'skin' ? preset : null;
+  const [assetType, setAssetType] = useState<'crypto' | 'skin'>(preset?.tipo ?? 'crypto');
 
   // Campos Crypto
-  const [symbol, setSymbol] = useState('');
-  const [coinId, setCoinId] = useState('');
+  const [symbol, setSymbol] = useState(cryptoPreset?.symbol ?? '');
+  const [coinId, setCoinId] = useState(cryptoPreset?.coinId ?? '');
   const [cryptoAmount, setCryptoAmount] = useState('');
   const [cryptoBuyPriceEur, setCryptoBuyPriceEur] = useState('');
 
   // Campos CS Skin
-  const [marketHashName, setMarketHashName] = useState('');
-  const [wear, setWear] = useState('Field-Tested');
+  const [marketHashName, setMarketHashName] = useState(skinPreset?.marketHashName ?? '');
+  const [wear, setWear] = useState(skinPreset?.wear ?? 'Field-Tested');
   const [floatValue, setFloatValue] = useState('');
   const [skinAmount, setSkinAmount] = useState('1');
   const [skinBuyPriceEur, setSkinBuyPriceEur] = useState('');

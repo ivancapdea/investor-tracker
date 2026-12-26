@@ -20,6 +20,7 @@ export type AssetKind = 'crypto' | 'skins';
 
 export interface PriceMover {
   kind: AssetKind;
+  assetKey: string;
   name: string;
   price: number;
   /** Variación del precio de mercado en el período. */
@@ -41,6 +42,7 @@ export interface PriceMovers {
 
 /** Lo común a una posición de cualquier tipo. */
 interface Lot {
+  assetKey: string;
   name: string;
   amount: number;
   marketPrice: number;
@@ -65,7 +67,7 @@ function getMovers(
 
   const movers: PriceMover[] = [];
   for (const [name, group] of assets) {
-    const { marketPrice, price, changes } = group[0];
+    const { assetKey, marketPrice, price, changes } = group[0];
     const { pct, steam_pct: steamPct } = changes[period]!;
     const before = 1 + pct / 100;
     const unitChange = marketPrice - marketPrice / before;
@@ -78,6 +80,7 @@ function getMovers(
     const pnlEur = valueEur - investedEur;
     movers.push({
       kind,
+      assetKey,
       name,
       price,
       pct,
@@ -102,6 +105,7 @@ export function getCryptoMovers(
   mode: ValuationMode
 ): PriceMovers {
   const lots = cryptos.map((c) => ({
+    assetKey: c.asset_key,
     name: c.symbol.trim().toUpperCase(),
     amount: c.amount,
     marketPrice: c.current_price_eur,
@@ -118,6 +122,7 @@ export function getSkinMovers(
   mode: ValuationMode
 ): PriceMovers {
   const lots = skins.map((s) => ({
+    assetKey: s.asset_key,
     name: getFullSkinName(s),
     amount: s.amount,
     marketPrice: getEffectiveSkinPrice(s),

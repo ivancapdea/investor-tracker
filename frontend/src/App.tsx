@@ -1,14 +1,16 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { Activity, useState, useEffect, useCallback, useMemo } from 'react';
 import { Header } from './components/Header';
 import { TabSelector } from './components/TabSelector';
 import { LoadingState } from './components/LoadingState';
 import { ErrorState } from './components/ErrorState';
 import { AccessTokenForm } from './components/AccessTokenForm';
 import { StalePricesNotice } from './components/StalePricesNotice';
-import { AddInvestmentModal } from './components/AddInvestmentModal';
+import { AddInvestmentModal, type InvestmentPreset } from './components/AddInvestmentModal';
 import { EditInvestmentModal, type EditableItem } from './components/EditInvestmentModal';
 import { SellInvestmentModal, type SellableItem } from './components/SellInvestmentModal';
 import { PortfolioOverview } from './features/portfolio/PortfolioOverview';
+import { AssetPage } from './features/assets/AssetPage';
+import { getCryptoDetail, getSkinDetail } from './features/assets/assetDetail';
 import { CryptoList } from './features/assets/CryptoList';
 import { SkinsList } from './features/assets/SkinsList';
 import { AlertsButton } from './features/alerts/AlertsButton';
@@ -25,11 +27,13 @@ import {
 } from './services/api';
 import {
   getEffectiveSkinPrice,
+  formatSince,
   getCryptoValue,
   getDayChange,
   getSkinValue,
   oldestPriceDate,
 } from './utils/formatters';
+import { useAssetRoute, type AssetRef } from './utils/useAssetRoute';
 import type {
   InversionesResponse,
   PortfolioSummary,
@@ -47,10 +51,16 @@ const IDLE_POLL_MS = 5 * 60 * 1000;
 // Sin conexión: volver a intentarlo hasta que el servidor responda
 const RECONNECT_POLL_MS = 15000;
 
+const TAB_NAMES: Record<TabId, string> = {
+  overview: 'Resumen',
+  crypto: 'Criptomonedas',
+  skins: 'CS Skins',
+};
+const tabOf = (asset: AssetRef): TabId => (asset.type === 'crypto' ? 'crypto' : 'skins');
+
 function App() {
-  const [activeTab, setActiveTab] = useState<TabId>('overview');
-  // Activo elegido en el resumen: su tabla se abre ya filtrada
-  const [assetSearch, setAssetSearch] = useState('');
+  const { asset, openAsset, closeAsset, forgetScroll } = useAssetRoute();
+  const [activeTab, setActiveTab] = useState<TabId>(() => (asset ? tabOf(asset) : 'overview'));
   const [serverStatus, setServerStatus] = useState<ServerStatus>('checking');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -59,6 +69,8 @@ function App() {
 
   // Estado del Modal de Nueva Inversión
   const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
+  // Desde la ficha de un activo, con sus datos ya puestos
+  const [addPreset, setAddPreset] = useState<InvestmentPreset | null>(null);
 
   // Estados de Modales de Edición y Venta
   const [editingItem, setEditingItem] = useState<EditableItem | null>(null);
@@ -114,10 +126,31 @@ function App() {
     }
   }, []);
 
-  const openTab = useCallback((tab: TabId, search = '') => {
-    setActiveTab(tab);
-    setAssetSearch(search);
-  }, []);
+  const openTab = useCallback(
+    (tab: TabId) => {
+      setActiveTab(tab);
+      if (!asset) return;
+      forgetScroll();
+      closeAsset();
+    },
+    [asset, closeAsset, forgetScroll]
+  );
+
+  // Compras del activo cuya ficha está abierta
+  const assetLots = useMemo(() => {
+    const isOpen = (item: { asset_key: string }) => item.asset_key === asset?.key;
+    return {
+      cryptos: asset?.type === 'crypto' ? (data?.cryptos ?? []).filter(isOpen) : [],
+      skins: asset?.type === 'skin' ? (data?.skins ?? []).filter(isOpen) : [],
+    };
+  }, [asset, data]);
+  const isAssetShown = assetLots.cryptos.length + assetLots.skins.length > 0;
+
+  // Vendido, eliminado o de una dirección antigua: se vuelve a la lista
+  const isAssetMissing = asset !== null && data !== null && !isAssetShown;
+  useEffect(() => {
+    if (isAssetMissing) closeAsset();
+  }, [isAssetMissing, closeAsset]);
 
   const loadData = useCallback(async (mode: LoadMode = 'normal') => {
     try {
@@ -340,6 +373,18 @@ function App() {
     [handleRefresh]
   );
 
+  const assetPageProps = {
+    backLabel: TAB_NAMES[activeTab],
+    alerts: (alerts?.alerts ?? []).filter(
+      (a) => a.asset_type === asset?.type && a.asset_key === asset.key
+    ),
+    isAnonymized,
+    valuationMode,
+    onBack: closeAsset,
+    onCreateAlert: handleCreateAlert,
+    onAlertsChanged: reloadAlerts,
+  };
+
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans selection:bg-emerald-500/20 selection:text-emerald-300">
       {/* Header Superior con control de privacidad y botón de alta */}
@@ -396,8 +441,8 @@ function App() {
         {/* Mientras se actualizan los precios o si no hay conexión, ya se indica de otra forma */}
         {data && !isLoading && !isServerRefreshing && !isOffline && (
           <StalePricesNotice
-            cryptos={activeTab === 'skins' ? [] : data.cryptos}
-            skins={activeTab === 'crypto' ? [] : data.skins}
+            cryptos={isAssetShown ? assetLots.cryptos : activeTab === 'skins' ? [] : data.cryptos}
+            skins={isAssetShown ? assetLots.skins : activeTab === 'crypto' ? [] : data.skins}
             onRetry={handleManualRefresh}
           />
         )}
@@ -417,9 +462,40 @@ function App() {
         {/* Acceso desde otro dispositivo: el servidor pide la clave */}
         {needsToken && !isLoading && <AccessTokenForm onSubmit={handleSubmitToken} />}
 
-        {/* Vistas según pestaña activa cuando hay datos */}
+        {/* Ficha de un activo */}
+        {data && assetLots.cryptos.length > 0 && (
+          <AssetPage
+            key={assetLots.cryptos[0].asset_key}
+            detail={getCryptoDetail(assetLots.cryptos, valuationMode)}
+            changeReference="en 24 h"
+            onAddPurchase={(c) =>
+              setAddPreset({ tipo: 'crypto', symbol: c.symbol, coinId: c.coin_id })
+            }
+            onEdit={handleEditCrypto}
+            onSell={handleSellCrypto}
+            onDelete={handleDeleteCrypto}
+            {...assetPageProps}
+          />
+        )}
+        {data && assetLots.skins.length > 0 && (
+          <AssetPage
+            key={assetLots.skins[0].asset_key}
+            detail={getSkinDetail(assetLots.skins, valuationMode)}
+            changeReference={data.previous_day ? formatSince(data.previous_day) : ''}
+            onAddPurchase={(s) =>
+              setAddPreset({ tipo: 'skin', marketHashName: s.market_hash_name, wear: s.wear ?? '' })
+            }
+            onEdit={handleEditSkin}
+            onSell={handleSellSkin}
+            onDelete={handleDeleteSkin}
+            {...assetPageProps}
+          />
+        )}
+
+        {/* Vistas según pestaña activa cuando hay datos. Con una ficha abierta se ocultan sin
+            desmontarlas: al volver conservan su búsqueda, orden y posición */}
         {data && (
-          <>
+          <Activity mode={isAssetShown ? 'hidden' : 'visible'}>
             {activeTab === 'overview' && (
               <PortfolioOverview
                 summary={summary}
@@ -430,6 +506,7 @@ function App() {
                 previousDay={data.previous_day}
                 historySince={data.history_since}
                 onSelectTab={openTab}
+                onOpenAsset={openAsset}
                 isAnonymized={isAnonymized}
                 valuationMode={valuationMode}
                 onDeleteTrade={handleDeleteTrade}
@@ -440,9 +517,9 @@ function App() {
               <CryptoList
                 cryptos={data.cryptos}
                 stablecoins={data.stablecoins}
-                initialSearch={assetSearch}
                 isAnonymized={isAnonymized}
                 valuationMode={valuationMode}
+                onOpen={(c) => openAsset({ type: 'crypto', key: c.asset_key })}
                 onEdit={handleEditCrypto}
                 onSell={handleSellCrypto}
                 onCreateAlert={handleCreateAlert}
@@ -454,16 +531,16 @@ function App() {
             {activeTab === 'skins' && (
               <SkinsList
                 skins={data.skins}
-                initialSearch={assetSearch}
                 isAnonymized={isAnonymized}
                 valuationMode={valuationMode}
+                onOpen={(s) => openAsset({ type: 'skin', key: s.asset_key })}
                 onEdit={handleEditSkin}
                 onSell={handleSellSkin}
                 onCreateAlert={handleCreateAlert}
                 onDelete={handleDeleteSkin}
               />
             )}
-          </>
+          </Activity>
         )}
       </main>
 
@@ -474,6 +551,15 @@ function App() {
         onSuccess={() => handleRefresh()}
         usdEurRate={data?.usd_eur_rate}
       />
+      {addPreset && (
+        <AddInvestmentModal
+          isOpen
+          preset={addPreset}
+          onClose={() => setAddPreset(null)}
+          onSuccess={() => handleRefresh()}
+          usdEurRate={data?.usd_eur_rate}
+        />
+      )}
 
       {/* Modal para Editar Inversión */}
       {editingItem && (
@@ -503,9 +589,11 @@ function App() {
           isAnonymized={isAnonymized}
           onClose={closeAlerts}
           onChanged={reloadAlerts}
-          onSelectAsset={(type, name) => {
+          onOpenAsset={(ref) => {
             closeAlerts();
-            openTab(type === 'crypto' ? 'crypto' : 'skins', name);
+            const owned: { asset_key: string }[] = ref.type === 'crypto' ? data!.cryptos : data!.skins;
+            if (owned.some((item) => item.asset_key === ref.key)) openAsset(ref);
+            else openTab(tabOf(ref));
           }}
         />
       )}
@@ -514,7 +602,7 @@ function App() {
       <footer className="border-t border-zinc-800/80 bg-zinc-950/60 py-6 text-center text-xs text-zinc-500">
         <div className="max-w-page mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>Investment Tracker &copy; 2026</span>
-          <span>Precios de CoinGecko, CSFloat, Steam y otros mercados de skins</span>
+          <span>Precios de CoinGecko, Binance, KuCoin, CSFloat, Steam y otros mercados de skins</span>
         </div>
       </footer>
     </div>

@@ -22,7 +22,7 @@ from services.portfolio_service import (
 router = APIRouter(prefix="/api", tags=["Investments"])
 
 # El frontend comprueba esta versión para avisar si el servidor en marcha es antiguo
-API_VERSION = 9
+API_VERSION = 10
 
 
 def _validate_asset_type(tipo: str) -> str:
