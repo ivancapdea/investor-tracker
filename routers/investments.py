@@ -1,9 +1,10 @@
+import math
 from datetime import date, datetime, time, timezone
 
 from fastapi import APIRouter, HTTPException, status
 
 from database import SessionLocal, CryptoInvestment, SkinInvestment, RealizedTrade
-from api_manager import get_usd_to_eur_rate, get_usd_to_eur_rates_on
+from api_manager import get_usd_to_eur_rate, get_usd_to_eur_rates_on, is_usd_to_eur_rate_recent
 from schemas import NuevaInversion, EditarInversion, FechasCompra, RegistrarVenta
 from services.portfolio_service import (
     build_active_positions,
@@ -21,7 +22,7 @@ from services.portfolio_service import (
 router = APIRouter(prefix="/api", tags=["Investments"])
 
 # El frontend comprueba esta versión para avisar si el servidor en marcha es antiguo
-API_VERSION = 7
+API_VERSION = 8
 
 
 def _validate_asset_type(tipo: str) -> str:
@@ -62,13 +63,14 @@ def _fx_rate_for(session, day: date | None, rates: dict[str, float] | None = Non
         rate = (get_usd_to_eur_rates_on([key]) if rates is None else rates).get(key)
         if rate:
             return rate, False
-        return get_usd_to_eur_rate(session), True
-    return get_usd_to_eur_rate(session), day is None
+    # Sin fecha, o sin el cambio de esa fecha, solo queda el último conocido
+    rate = get_usd_to_eur_rate(session)
+    return rate, day is None or day < date.today() or not is_usd_to_eur_rate_recent(session)
 
 
 def _fx_warning(estimated: bool, day: date | None) -> str:
     if estimated and day is not None:
-        return " No se pudo consultar el cambio USD/EUR de esa fecha: se ha usado el actual."
+        return " No se pudo consultar el cambio USD/EUR de esa fecha: se ha usado uno aproximado."
     return ""
 
 
@@ -83,6 +85,9 @@ def _set_crypto_buy_date(
         record.buy_fx_rate = fx_rate
     else:
         warning = " No se pudo consultar el cambio USD/EUR de esa fecha: se mantiene el anterior."
+    # Lo pagado en euros no cambia con la fecha: se ajusta su equivalente en dólares
+    if record.paid_price_eur is not None:
+        record.buy_price = record.paid_price_eur / record.buy_fx_rate
     record.buy_fx_estimated = estimated
     record.buy_date = day.isoformat()
     return warning
@@ -162,6 +167,7 @@ def post_inversion(item: NuevaInversion):
                 symbol=symbol,
                 amount=item.amount,
                 buy_price=item.buy_price / fx_rate if item.buy_currency == "EUR" else item.buy_price,
+                paid_price_eur=item.buy_price if item.buy_currency == "EUR" else None,
                 buy_fx_rate=fx_rate,
                 buy_fx_estimated=estimated,
                 buy_date=buy_date,
@@ -212,6 +218,11 @@ def _update_crypto(session, record: CryptoInvestment, payload: EditarInversion) 
     if coin_id and coin_id != record.coin_id:
         record.coin_id = coin_id
         asset_changed = True
+
+    # El formulario reenvía el precio en USD aunque no se haya tocado
+    if not math.isclose(payload.buy_price, record.buy_price):
+        record.buy_price = payload.buy_price
+        record.paid_price_eur = None
 
     warning = ""
     if "buy_date" in payload.model_fields_set:
@@ -310,8 +321,8 @@ def update_inversion(tipo: str, item_id: int, payload: EditarInversion):
             asset_changed, warning = _update_crypto(session, record, payload)
         else:
             record.amount = _whole_units(payload.amount)
+            record.buy_price = payload.buy_price
             asset_changed = _update_skin(record, payload)
-        record.buy_price = payload.buy_price
         if "fee_eur" in payload.model_fields_set:
             record.fee_eur = payload.fee_eur or 0.0
         session.commit()
@@ -376,8 +387,9 @@ def registrar_venta(tipo: str, item_id: int, payload: RegistrarVenta):
 
         warning = ""
         if tipo_clean == "crypto":
-            sell_fx, estimated = _fx_rate_for(session, payload.sold_on or date.today())
-            warning = _fx_warning(estimated, payload.sold_on)
+            sold_on = payload.sold_on or date.today()
+            sell_fx, estimated = _fx_rate_for(session, sold_on)
+            warning = _fx_warning(estimated, sold_on)
             amount_sold = min(payload.amount_sold, record.amount)
             buy_price_eur = crypto_buy_price_eur(record, sell_fx)
             sell_price_eur = payload.sell_price * sell_fx

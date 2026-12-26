@@ -25,6 +25,7 @@ export interface EditableItem {
   amount: number;
   buy_price: number; // USD para crypto, EUR para skins
   buy_price_eur: number;
+  paid_price_eur?: number | null;
   buy_fx_estimated?: boolean;
   buy_date: string | null;
   fee_eur: number;
@@ -289,7 +290,11 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
                     className="field pl-9"
                   />
                 </div>
-                {buyDate && (buyDate !== item.buy_date || item.buy_fx_estimated) ? (
+                {item.paid_price_eur != null && cryptoBuyPriceUsd === toInputValue(item.buy_price) ? (
+                  <p className="mt-1 text-2xs text-zinc-400">
+                    Compra hecha en euros: {formatPrice(item.paid_price_eur)} por unidad, aunque cambies la fecha.
+                  </p>
+                ) : buyDate && (buyDate !== item.buy_date || item.buy_fx_estimated) ? (
                   <p className="mt-1 text-2xs text-zinc-400">
                     El coste en euros se calculará con el cambio USD/EUR de la fecha de compra.
                   </p>

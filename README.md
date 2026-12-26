@@ -1,0 +1,65 @@
+# Investment Tracker
+
+Aplicación local para seguir una cartera de criptomonedas y skins de CS2: valor en euros, ganancias y
+pérdidas, evolución diaria, movimientos de precio y alertas. Los datos se guardan en tu ordenador, en
+una base SQLite que no se sube al repositorio.
+
+Backend en FastAPI y SQLAlchemy; interfaz en React, Vite y Tailwind.
+
+## Instalación (Windows)
+
+1. Instala [Python 3.14](https://www.python.org/downloads/) (marca «Add python.exe to PATH») y [Node.js 24](https://nodejs.org/).
+2. Clona el repositorio:
+
+   ```
+   git clone https://github.com/ivancapdea/investor-tracker.git
+   ```
+
+3. Ejecuta `instalar.bat`. Instala las dependencias, compila la interfaz y crea `.env`.
+4. Abre la aplicación con `iniciar_app.vbs`. Se inicia en segundo plano en `http://localhost:8000`, con la cartera vacía.
+
+Para cerrarla usa `detener_app.bat`. Tras descargar una versión nueva: `detener_app.bat`, `instalar.bat` e `iniciar_app.vbs`.
+
+## Claves (opcional)
+
+Se escriben en `.env` y se leen al arrancar:
+
+| Variable | Para qué sirve |
+|---|---|
+| `CSFLOAT_API_KEY` | Precios de CSFloat. Sin ella, las skins usan Steam y otros mercados. |
+| `STEAMWEBAPI_KEY` | Precios de más mercados de skins. |
+| `APP_ACCESS_TOKEN` | Clave para entrar desde otros dispositivos. Vacía, la app solo responde en este equipo. |
+
+## Llevar la cartera a otro ordenador
+
+1. En el equipo actual: «Exportar» → «Copia completa (.json)».
+2. Pasa el archivo por un medio privado (USB, nube personal). Contiene toda la cartera: no lo subas al repositorio.
+3. En el equipo nuevo: «Exportar» → «Restaurar copia (.json)».
+
+La copia no incluye `.env` ni los porcentajes de los avisos automáticos. Cada equipo tiene su propia base: los cambios no se sincronizan entre ellos.
+
+## Acceso desde el móvil
+
+Con [Tailscale](https://tailscale.com/) en ambos dispositivos y `APP_ACCESS_TOKEN` definida:
+
+```
+tailscale serve --bg 8000
+```
+
+## Desarrollo
+
+`iniciar_app.bat` arranca el backend con recarga automática y Vite en `http://localhost:5173`.
+
+```
+python -m unittest
+cd frontend
+npm run lint
+npm run build
+```
+
+Los tests usan una base temporal y no llaman a servicios externos.
+
+## Qué no se sube
+
+`.gitignore` excluye la base de datos, `backups/`, `.env`, los CSV, las copias JSON y los registros.
+Antes de publicar cambios, revisa con `git status` que no aparezca ninguno.

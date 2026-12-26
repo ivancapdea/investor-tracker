@@ -1,5 +1,5 @@
 import { Fragment, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, Layers, Scale, Search, type LucideIcon } from 'lucide-react';
+import { ChevronDown, ChevronRight, Layers, Scale, Search, ShieldAlert, type LucideIcon } from 'lucide-react';
 import type { ValuationMode } from '../types/investments';
 import { compareSortableValues, toggleSortState, type SortState } from '../utils/sorting';
 import {
@@ -9,6 +9,7 @@ import {
   formatMaskedPnl,
   pnlColor,
   privacyClass,
+  valueOrCost,
 } from '../utils/formatters';
 import { InvestmentActionMenu } from './InvestmentActionMenu';
 import { PnlCell } from './PnlCell';
@@ -198,7 +199,8 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
 
   const all = items.map((item) => buildRow([item]));
   const totalInvested = all.reduce((sum, row) => sum + row.investedEur, 0);
-  const totalValue = all.reduce((sum, row) => sum + row.valueEur, 0);
+  const totalValue = all.reduce((sum, row) => sum + valueOrCost(row.valueEur, row.investedEur), 0);
+  const withoutPrice = all.filter((row) => row.valueEur <= 0).length;
   const totalPnl = totalValue - totalInvested;
   const totalPnlPct = totalInvested > 0 ? (totalPnl / totalInvested) * 100 : 0;
 
@@ -307,6 +309,17 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
       </div>
 
       {banner}
+
+      {withoutPrice > 0 && (
+        <div className="flex items-center gap-2 p-3 rounded-lg bg-amber-950/20 border border-amber-800/40 text-amber-300 text-xs">
+          <ShieldAlert className="w-4 h-4 shrink-0" />
+          <span>
+            {withoutPrice === 1
+              ? '1 posición no tiene cotización ahora mismo: se valora a su coste hasta que la haya.'
+              : `${withoutPrice} posiciones no tienen cotización ahora mismo: se valoran a su coste hasta que la haya.`}
+          </span>
+        </div>
+      )}
 
       {/* Posiciones */}
       <div className="overflow-x-auto rounded-2xl border border-zinc-800 bg-surface shadow-lg">

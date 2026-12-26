@@ -216,6 +216,105 @@ class CostTests(AppTestCase):
         c = self.get(CryptoInvestment, item)
         self.assertEqual((c.amount, c.buy_fx_rate, c.buy_date, c.fee_eur), (5, 0.8, "2024-01-02", 3))
 
+    def buy_in_eur(self, **values):
+        body = dict(tipo="crypto", coin_id="btc", symbol="BTC", amount=1, buy_price=100, buy_currency="EUR")
+        return self.post(**{**body, **values}).json()["id"]
+
+    def cost_eur(self):
+        return round(self.portfolio()["cryptos"][0]["buy_price_eur"], 6)
+
+    def test_corregir_la_fecha_no_cambia_lo_pagado_en_euros(self):
+        item = self.buy_in_eur()
+        shown = self.portfolio()["cryptos"][0]["buy_price"]
+        self.client.put(f"/api/inversiones/crypto/{item}", json=dict(amount=1, buy_price=shown, buy_date="2024-01-02"))
+        self.assertEqual(self.cost_eur(), 100)
+        c = self.get(CryptoInvestment, item)
+        self.assertEqual((c.buy_price, c.buy_fx_rate, c.buy_fx_estimated), (125, 0.8, False))
+
+    def test_varias_fechas_no_cambian_lo_pagado_en_euros(self):
+        item = self.buy_in_eur()
+        self.assertEqual(self.save_dates(**{f"c{item}": "2024-01-02"}).json()["cost_change_eur"], 0)
+        self.assertEqual(self.cost_eur(), 100)
+
+    def test_cambiar_el_precio_sustituye_lo_pagado_en_euros(self):
+        item = self.buy_in_eur()
+        self.client.put(f"/api/inversiones/crypto/{item}", json=dict(amount=1, buy_price=200, buy_date="2024-01-02"))
+        self.assertEqual(self.cost_eur(), 160)
+        self.client.put(f"/api/inversiones/crypto/{item}", json=dict(amount=1, buy_price=200, buy_date=None))
+        self.assertEqual(self.cost_eur(), 160)
+
+    def set_rate_age(self, **age):
+        with SessionLocal.begin() as s:
+            s.get(AppSetting, "usd_eur_rate").updated_at = datetime.utcnow() - timedelta(**age)
+
+    def test_compra_de_hoy_sin_cambio_guardado_queda_estimada(self):
+        with SessionLocal.begin() as s:
+            s.query(AppSetting).delete()
+        r = self.post(tipo="crypto", coin_id="btc", symbol="BTC", amount=1, buy_price=100,
+                      buy_date=date.today().isoformat())
+        self.assertIn("aproximado", r.json()["warning"])
+        self.assertTrue(self.portfolio()["cryptos"][0]["buy_fx_estimated"])
+
+    def test_compra_de_hoy_con_un_cambio_antiguo_queda_estimada(self):
+        today = dict(tipo="crypto", coin_id="btc", symbol="BTC", amount=1, buy_price=100,
+                     buy_date=date.today().isoformat())
+        self.set_rate_age(hours=20)
+        self.assertIsNone(self.post(**today).json()["warning"])
+        self.set_rate_age(days=3)
+        r = self.post(**today).json()
+        self.assertIn("aproximado", r["warning"])
+        self.assertTrue(self.get(CryptoInvestment, r["id"]).buy_fx_estimated)
+        # Al volver la conexión, guardar la misma fecha fija el cambio real
+        self.set_rate_age(hours=0)
+        self.assertIsNone(self.save_dates(**{f"c{r['id']}": today["buy_date"]}).json()["warning"])
+        self.assertFalse(self.get(CryptoInvestment, r["id"]).buy_fx_estimated)
+
+
+class ValuationTests(AppTestCase):
+    priced = dict(last_price_usd=200, last_price_eur=180, coingecko_id="bitcoin", prices_updated_at=datetime.utcnow())
+
+    def snapshot(self):
+        ps.record_daily_snapshot()
+        with SessionLocal() as s:
+            row = s.query(PortfolioSnapshot).one_or_none()
+            return row and (row.total_value_eur, row.total_invested_eur, row.min_value_eur)
+
+    def test_sin_cotizacion_se_valora_a_su_coste(self):
+        self.crypto(fee_eur=5)
+        self.skin(amount=2)
+        data = self.portfolio()
+        for item, cost in ((data["cryptos"][0], 95), (data["skins"][0], 20)):
+            self.assertEqual((item["total_value_eur"], item["pnl_eur"], item["pnl_percentage"]), (cost, 0, 0))
+        self.assertEqual((data["cryptos"][0]["current_price_eur"], data["skins"][0]["price_real_eur"]), (0, 0))
+
+    def test_una_posicion_sin_cotizacion_no_hunde_la_grafica(self):
+        self.crypto(**self.priced)
+        self.assertEqual(self.snapshot(), (180, 90, 180))
+        self.crypto(symbol="ZZZ", coin_id="zzz")
+        self.assertEqual(self.snapshot(), (270, 180, 180))
+
+    def test_sin_cotizacion_el_csv_no_inventa_un_precio(self):
+        self.crypto()
+        self.assertIn(",90.0,,90.0,0.0,0.0", self.client.get("/api/export/csv").text)
+
+    def test_al_vender_todo_la_grafica_baja_a_cero(self):
+        item = self.crypto(**self.priced)
+        self.snapshot()
+        self.client.post(f"/api/inversiones/crypto/{item}/vender", json=dict(amount_sold=1, sell_price=200))
+        self.portfolio()
+        self.assertEqual(self.snapshot(), (0, 0, 0))
+
+    def test_una_cartera_nueva_no_empieza_con_un_cero(self):
+        self.assertIsNone(self.snapshot())
+
+    def test_un_regalo_sin_cotizacion_no_borra_el_valor_guardado(self):
+        self.crypto(**self.priced)
+        self.snapshot()
+        with SessionLocal.begin() as s:
+            s.query(CryptoInvestment).delete()
+        self.crypto(symbol="ZZZ", coin_id="zzz", buy_price=0)
+        self.assertEqual(self.snapshot()[0], 180)
+
 
 class SaleTests(AppTestCase):
     def sell(self, tipo, item, **body):
@@ -231,6 +330,12 @@ class SaleTests(AppTestCase):
     def test_pnl_usa_cambio_de_compra_y_de_venta(self):
         item = self.crypto(buy_fx_rate=0.5)
         self.assertEqual(self.sell("crypto", item, amount_sold=1, sell_price=100).json()["pnl_eur"], 40)
+
+    def test_avisa_si_el_cambio_de_hoy_no_es_fiable(self):
+        with SessionLocal.begin() as s:
+            s.query(AppSetting).delete()
+        r = self.sell("crypto", self.crypto(), amount_sold=1, sell_price=100).json()
+        self.assertIn("aproximado", r["warning"])
 
     def test_comisiones_se_reparten(self):
         item = self.skin(amount=4, fee_eur=8)
@@ -335,6 +440,24 @@ class PriceTests(AppTestCase):
     def test_id_escrito_por_el_usuario_tiene_prioridad(self):
         self.assertEqual(ps.resolve_coingecko_id(CryptoInvestment(symbol="SONIC", coin_id="sonic-svm")), "sonic-svm")
         self.assertEqual(ps.resolve_coingecko_id(CryptoInvestment(symbol="BTC", coin_id="btc")), "bitcoin")
+
+    def test_nombres_abreviados_de_skins(self):
+        cases = {
+            ("AWP Asiimov", "Field-Tested"): "AWP | Asiimov (Field-Tested)",
+            ("StatTrak™ AK-47 Redline", None): "StatTrak™ AK-47 | Redline",
+            ("MA41-S Hyper Beast", None): "M4A1-S | Hyper Beast",
+            ("Rio Legends Capsule", None): "Rio 2022 Legends Sticker Capsule",
+            ("Stockholm Challengers Autograph", None): "Stockholm 2021 Challengers Autograph Capsule",
+            ("Rio Dust II Package", None): "Rio 2022 Dust II Souvenir Package",
+            ("Weapon Case", None): "CS:GO Weapon Case",
+        }
+        for (name, wear), official in cases.items():
+            skin = SkinInvestment(market_hash_name=name, wear=wear)
+            self.assertEqual(ps.resolve_exact_market_hash_name(skin), official)
+        # Los nombres que ya son oficiales no cambian
+        for name in ("AWP | Asiimov (Field-Tested)", "Rio 2022 Legends Sticker Capsule", "Revolution Case",
+                     "Rio 2022 Dust II Souvenir Package", "Sticker | AWP Country", "★ Karambit | Doppler (Factory New)"):
+            self.assertEqual(ps.resolve_exact_market_hash_name(SkinInvestment(market_hash_name=name)), name)
 
     def test_caida_abrupta_se_acepta_al_confirmarse(self):
         price, pending = api_manager.filter_anomaly(1, 10, "x", now=0)
@@ -557,10 +680,6 @@ class StablecoinTests(AppTestCase):
         self.client.delete(f"/api/estables/{backup['stablecoin_balances'][0]['id']}")
         self.assertEqual(self.client.post("/api/import/json", json=backup).status_code, 200)
         self.assertEqual(self.client.get("/api/export/json").json()["stablecoin_balances"], backup["stablecoin_balances"])
-        # Una copia anterior a las monedas estables no borra las que ya hay
-        del backup["stablecoin_balances"]
-        self.assertEqual(self.client.post("/api/import/json", json=backup).status_code, 200)
-        self.assertEqual(len(self.portfolio()["stablecoins"]), 1)
 
 
 class AlertTests(AppTestCase):
@@ -788,7 +907,7 @@ class SecurityTests(AppTestCase):
 
 class BackupTests(AppTestCase):
     def test_exportar_y_restaurar_es_identico(self):
-        self.crypto(buy_date="2024-01-02", fee_eur=1.5, coingecko_id="bitcoin", last_price_usd=5, last_price_eur=4,
+        self.crypto(buy_date="2024-01-02", fee_eur=1.5, paid_price_eur=90, coingecko_id="bitcoin", last_price_usd=5, last_price_eur=4,
                     prices_updated_at=datetime.utcnow())
         self.skin(wear="Field-Tested", external_prices_json='{"DMarket": 3.5}', last_steam_price=4,
                   prices_updated_at=datetime.utcnow())
@@ -805,6 +924,20 @@ class BackupTests(AppTestCase):
         for key in ("crypto_investments", "skin_investments", "realized_trades", "portfolio_snapshots"):
             self.assertTrue(before[key])
             self.assertEqual(before[key], after[key])
+
+    def test_copia_anterior_a_las_estables_no_mezcla_carteras(self):
+        self.crypto(last_price_eur=50, last_price_usd=60)
+        old = self.client.get("/api/export/json").json()
+        for key in ("stablecoin_balances", "price_alerts", "price_history"):
+            del old[key]
+        self.assertIsNone(self.client.post("/api/import/json", json=old).json()["warning"])
+        self.add(StablecoinBalance, symbol="USDT", amount=50, location="X")
+        self.add(PriceAlert, asset_type="crypto", asset_key="btc", asset_name="BTC", direction="up", target_eur=99)
+        r = self.client.post("/api/import/json", json=old)
+        self.assertIn("monedas estables", r.json()["warning"])
+        self.assertEqual(self.portfolio()["stablecoins"], [])
+        # Las alertas no forman parte del patrimonio: se conservan
+        self.assertEqual(len(self.client.get("/api/alertas").json()["alerts"]), 1)
 
     def test_copia_invalida_no_borra_nada(self):
         self.skin()

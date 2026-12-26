@@ -14,6 +14,8 @@ export interface CryptoInvestment {
   amount: number;
   buy_price: number;
   buy_price_eur: number;
+  /** Precio unitario pagado si la compra se registró en euros; null si fue en dólares. */
+  paid_price_eur: number | null;
   /** True si el cambio USD/EUR de la compra no corresponde a una fecha conocida. */
   buy_fx_estimated: boolean;
   buy_date: string | null;
@@ -266,6 +268,7 @@ export interface RegistrarVentaResponse {
 
 export interface RestoreResponse {
   message: string;
+  warning: string | null;
   previous_backup: string | null;
   cryptos: number;
   skins: number;

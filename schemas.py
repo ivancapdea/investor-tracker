@@ -124,6 +124,7 @@ class CryptoBackup(_BackupRow):
     coingecko_id: Optional[str] = None
     amount: float = Field(gt=0)
     buy_price: float = Field(ge=0)
+    paid_price_eur: Optional[float] = Field(None, ge=0)
     buy_fx_rate: Optional[float] = Field(None, gt=0)
     buy_fx_estimated: Optional[bool] = None
     buy_date: Optional[date] = None
@@ -208,7 +209,8 @@ class CopiaSeguridad(_BackupRow):
     skin_investments: list[SkinBackup]
     realized_trades: list[TradeBackup]
     portfolio_snapshots: list[SnapshotBackup]
-    # Ausentes en copias antiguas: en ese caso se conservan los datos actuales
-    price_history: Optional[list[PriceHistoryBackup]] = None
+    # Ausentes en copias antiguas. Las monedas estables son patrimonio y se sustituyen siempre;
+    # el histórico de precios y las alertas actuales se conservan
     stablecoin_balances: Optional[list[StablecoinBackup]] = None
+    price_history: Optional[list[PriceHistoryBackup]] = None
     price_alerts: Optional[list[PriceAlertBackup]] = None

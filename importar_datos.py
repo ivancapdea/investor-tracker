@@ -13,15 +13,13 @@ import re
 import sys
 from pathlib import Path
 
+from api_manager import VERIFIED_CG_MAP
 from database import init_db, backup_database, SessionLocal, CryptoInvestment, SkinInvestment
 
 CSV_NAME = "Copia_de_CSGO_Investments_STEAM_MARKET.csv"
 DEFAULT_CSV = Path(__file__).resolve().parent / "exclude" / CSV_NAME
 
-VALID_TICKERS = {
-    "BTC", "ETH", "LINK", "RUNE", "DOT", "XRP", "HBAR", "SONIC", "DAG",
-    "VRA", "NEAR", "AVAX", "RENDER", "ONDO", "XLM", "ASTER", "HYPE",
-}
+VALID_TICKERS = set(VERIFIED_CG_MAP)
 
 
 def parse_amount(raw: str) -> float:

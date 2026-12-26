@@ -229,6 +229,14 @@ def get_usd_to_eur_rate(db=None, force: bool = False) -> float:
                 session.close()
 
 
+def is_usd_to_eur_rate_recent(session) -> bool:
+    """False si no hay cambio guardado o tiene más de un día: no sirve como el cambio de hoy."""
+    setting = session.query(AppSetting).filter(AppSetting.key == "usd_eur_rate").first()
+    if not setting or not setting.updated_at:
+        return False
+    return datetime.utcnow() - setting.updated_at < timedelta(days=1)
+
+
 def get_usd_to_eur_rates_on(days: Iterable[str]) -> Dict[str, float]:
     """
     Tasa USD -> EUR de cada día ('YYYY-MM-DD'), o del último día hábil anterior, con una sola

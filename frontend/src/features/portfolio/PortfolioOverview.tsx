@@ -36,7 +36,7 @@ import {
   formatMaskedPrice,
   formatShare,
   getCryptoValuationPrice,
-  getSkinSteamValuationPrice,
+  getSkinSteamValue,
   getSkinValuationPrice,
   pnlColor,
   privacyClass,
@@ -249,10 +249,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
 
   const realizedPnL = summary.total_realized_pnl_eur ?? 0;
   const dayChange = summary.day_change;
-  const skinsSteamTotalValue = skins.reduce(
-    (acc, s) => acc + getSkinSteamValuationPrice(s, valuationMode) * s.amount,
-    0
-  );
+  const skinsSteamTotalValue = skins.reduce((acc, s) => acc + getSkinSteamValue(s, valuationMode), 0);
 
   const stableTotalValue = stablecoins.reduce((acc, s) => acc + s.value_eur, 0);
 

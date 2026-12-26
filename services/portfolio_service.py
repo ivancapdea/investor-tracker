@@ -6,6 +6,7 @@ SQLite es la única caché de cotizaciones. Los refrescos se ejecutan en hilos p
 """
 
 import json
+import re
 import threading
 import time
 from datetime import datetime, timedelta
@@ -31,24 +32,16 @@ from api_manager import (
     pick_skin_price,
 )
 
-# Diccionario oficial de mapeo de nombres base y paquetes para Skins CS
-CSGO_MAP = {
-    "Weapon Case": "CS:GO Weapon Case",
-    "Copenhagen Inferno Package": "Copenhagen 2024 Inferno Souvenir Package",
-    "Paris Mirage Package": "Paris 2023 Mirage Souvenir Package",
-    "Paris Overpass Package": "Paris 2023 Overpass Souvenir Package",
-    "Paris Contenders Capsule": "Paris 2023 Contenders Sticker Capsule",
-    "Paris Challengers Capsule": "Paris 2023 Challengers Sticker Capsule",
-    "Paris Legends Capsule": "Paris 2023 Legends Sticker Capsule",
-    "Antwerp Contenders Capsule": "Antwerp 2022 Contenders Sticker Capsule",
-    "Antwerp Legends Capsule": "Antwerp 2022 Legends Sticker Capsule",
-    "Antwerp Challengers Autograph": "Antwerp 2022 Challengers Autograph Capsule",
-    "Antwerp Contenders Autograph": "Antwerp 2022 Contenders Autograph Capsule",
-    "MA41-S Nightmare": "M4A1-S | Nightmare",
-    "M4A1-S Nightmare": "M4A1-S | Nightmare",
-    "USP-S Para Green": "USP-S | Para Green",
-    "Glock-18 Weasel": "Glock-18 | Weasel",
-}
+# Majors cuyas cápsulas y paquetes se venden en Steam con el año en el nombre
+MAJOR_YEARS = {"Stockholm": 2021, "Antwerp": 2022, "Rio": 2022, "Paris": 2023, "Copenhagen": 2024, "Shanghai": 2024}
+_MAJOR_ITEM = re.compile(
+    rf"({'|'.join(MAJOR_YEARS)}) (?:(Legends|Challengers|Contenders) (Capsule|Autograph)|(?!\d{{4}} )(.+) Package)"
+)
+_WEAPON_SKIN = re.compile(
+    r"^((?:StatTrak™ |Souvenir )?(?:AK-47|AUG|AWP|CZ75-Auto|Desert Eagle|Dual Berettas|FAMAS|Five-SeveN|G3SG1|Galil AR"
+    r"|Glock-18|M249|M4A1-S|M4A4|MAC-10|MAG-7|MP5-SD|MP7|MP9|Negev|Nova|P2000|P250|P90|PP-Bizon|R8 Revolver|SCAR-20"
+    r"|SG 553|SSG 08|Sawed-Off|Tec-9|UMP-45|USP-S|XM1014|Zeus x27)) (?!\|)(.+)"
+)
 
 # Antigüedad máxima de un precio antes de refrescarlo
 CACHE_TTL_SECONDS = {"crypto": 900, "skins": 3600}
@@ -156,15 +149,26 @@ def _rows_to_refresh(session, kind: str, force: bool, ids: Optional[list[int]]):
     return query.all()
 
 
+def official_skin_name(name: str) -> str:
+    """Nombre del mercado de Steam a partir de uno abreviado: 'AWP Asiimov' -> 'AWP | Asiimov'."""
+    if name == "Weapon Case":
+        return "CS:GO Weapon Case"
+    name = name.replace("MA41-S", "M4A1-S")  # errata habitual
+    if match := _MAJOR_ITEM.fullmatch(name):
+        city, stage, kind, map_name = match.groups()
+        event = f"{city} {MAJOR_YEARS[city]}"
+        if map_name:
+            return f"{event} {map_name} Souvenir Package"
+        return f"{event} {stage} {'Sticker' if kind == 'Capsule' else 'Autograph'} Capsule"
+    return _WEAPON_SKIN.sub(r"\1 | \2", name)
+
+
 def resolve_exact_market_hash_name(skin: SkinInvestment) -> str:
     """
-    Construye el market_hash_name exacto y oficial para Steam y CSFloat:
-    1. Si el nombre base está en CSGO_MAP (ej: 'MA41-S Nightmare' -> 'M4A1-S | Nightmare'), lo mapea.
-    2. Si tiene desgaste y no está ya entre paréntesis en el nombre, lo concatena.
-    3. Si es caja/cápsula sin desgaste, respeta el nombre directo.
+    Construye el market_hash_name exacto y oficial para Steam y CSFloat: completa los nombres
+    abreviados y añade el desgaste si no está ya en el nombre.
     """
-    raw_name = skin.market_hash_name.strip()
-    mapped_base = CSGO_MAP.get(raw_name, raw_name)
+    mapped_base = official_skin_name(skin.market_hash_name.strip())
     clean_wear = skin.wear.strip() if skin.wear else None
 
     has_wear_already = any(
@@ -179,11 +183,8 @@ def resolve_exact_market_hash_name(skin: SkinInvestment) -> str:
     )
 
     if clean_wear and not has_wear_already:
-        full_name = f"{mapped_base} ({clean_wear})"
-    else:
-        full_name = mapped_base
-
-    return CSGO_MAP.get(full_name, full_name)
+        return f"{mapped_base} ({clean_wear})"
+    return mapped_base
 
 
 def resolve_coingecko_id(crypto: CryptoInvestment) -> str:
@@ -472,16 +473,22 @@ def crypto_buy_price_eur(c: CryptoInvestment, fx_rate: float) -> float:
     return c.buy_price * (c.buy_fx_rate or fx_rate)
 
 
+def _value_or_cost(price_eur: float, amount: float, invested: float) -> float:
+    """Valor de mercado o, mientras no haya cotización, el coste: no saber el precio no es perderlo todo."""
+    return price_eur * amount if price_eur > 0 else invested
+
+
 def _crypto_position(c: CryptoInvestment, fx_rate: float) -> dict:
     price_usd = c.last_price_usd or 0.0
     price_eur = c.last_price_eur or price_usd * fx_rate
     buy_eur = crypto_buy_price_eur(c, fx_rate)
+    invested = buy_eur * c.amount + (c.fee_eur or 0.0)
     return {
         "price_usd": price_usd,
         "price_eur": price_eur,
         "buy_eur": buy_eur,
-        "invested": buy_eur * c.amount + (c.fee_eur or 0.0),
-        "value": price_eur * c.amount,
+        "invested": invested,
+        "value": _value_or_cost(price_eur, c.amount, invested),
     }
 
 
@@ -490,12 +497,13 @@ def _skin_position(s: SkinInvestment) -> dict:
     price, source = pick_skin_price(
         s.last_csfloat_price, s.last_steam_price, external, s.last_skinport_price
     )
+    invested = s.buy_price * s.amount + (s.fee_eur or 0.0)
     return {
         "external": external,
         "price": price,
         "source": source,
-        "invested": s.buy_price * s.amount + (s.fee_eur or 0.0),
-        "value": price * s.amount,
+        "invested": invested,
+        "value": _value_or_cost(price, s.amount, invested),
     }
 
 
@@ -539,6 +547,7 @@ def build_active_positions(session, fx_rate: float, references: SkinReferences =
             "amount": c.amount,
             "buy_price": c.buy_price,
             "buy_price_eur": round(pos["buy_eur"], 10),
+            "paid_price_eur": c.paid_price_eur,
             "buy_fx_rate": c.buy_fx_rate,
             "buy_fx_estimated": bool(c.buy_fx_estimated),
             "buy_date": c.buy_date,
@@ -638,11 +647,17 @@ def compute_portfolio_metrics(session, fx_rate: float) -> dict:
     }
 
 
+def _was_emptied(session) -> bool:
+    """True si no queda ninguna posición y antes las hubo."""
+    holdings = (CryptoInvestment, SkinInvestment, StablecoinBalance)
+    return not any(session.query(m.id).first() for m in holdings) and bool(session.query(PortfolioSnapshot.id).first())
+
+
 def record_daily_snapshot(db=None):
     """
     Registra o actualiza el snapshot diario e intradía del patrimonio en SQLite (portfolio_snapshots).
     Protegido con snapshot_lock para evitar escrituras concurrentes.
-    Si total_value_eur <= 0, no guarda ni sobrescribe el snapshot (regla de integridad).
+    Un valor 0 solo se guarda si la cartera se ha vaciado; con posiciones, es que falta su precio.
     """
     with snapshot_lock:
         own_session = db is None
@@ -652,7 +667,7 @@ def record_daily_snapshot(db=None):
             metrics = compute_portfolio_metrics(session, fx_rate)
 
             total_value_eur = round(metrics["total_value"], 2)
-            if total_value_eur <= 0:
+            if total_value_eur <= 0 and not _was_emptied(session):
                 return
 
             total_invested_eur = round(metrics["total_invested"], 2)

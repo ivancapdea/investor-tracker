@@ -201,14 +201,26 @@ export function getSkinValuationPrice(item: SkinInvestment, mode: ValuationMode)
   return mode === 'net' ? applySkinFee(price, item.price_source) : price;
 }
 
+/** Valor de mercado o, mientras no haya cotización, el coste: así no aparece como una pérdida total. */
+export function valueOrCost(value: number, investedEur: number): number {
+  return value > 0 ? value : investedEur;
+}
+
+/** Valor total de una posición de skins. */
+export function getSkinValue(item: SkinInvestment, mode: ValuationMode): number {
+  return valueOrCost(getSkinValuationPrice(item, mode) * item.amount, item.total_invested_eur);
+}
+
+/** Valor total de una compra de criptomonedas. */
+export function getCryptoValue(c: CryptoInvestment, mode: ValuationMode): number {
+  return valueOrCost(getCryptoValuationPrice(c.current_price_eur, mode) * c.amount, c.total_invested_eur);
+}
+
 /**
- * Retorna el precio unitario equivalente en Steam Market (con fallback al precio efectivo si no tiene Steam),
+ * Valor total de una posición con el precio de Steam Market (o el efectivo si no tiene Steam),
  * respetando el modo de valoración Bruto o Neto (precio / 1.15 en Steam Neto).
  */
-export function getSkinSteamValuationPrice(
-  item: SkinInvestment,
-  mode: ValuationMode
-): number {
+export function getSkinSteamValue(item: SkinInvestment, mode: ValuationMode): number {
   const pSteam =
     item.precio_steam !== undefined && item.precio_steam !== null && item.precio_steam > 0
       ? item.precio_steam
@@ -217,9 +229,9 @@ export function getSkinSteamValuationPrice(
       : 0;
 
   if (pSteam > 0) {
-    return mode === 'net' ? pSteam / 1.15 : pSteam;
+    return (mode === 'net' ? pSteam / 1.15 : pSteam) * item.amount;
   }
-  return getSkinValuationPrice(item, mode);
+  return getSkinValue(item, mode);
 }
 
 /** Compras cuyo coste en euros usa un cambio aproximado por no tener fecha (o no poder consultarla). */

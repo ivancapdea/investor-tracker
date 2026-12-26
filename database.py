@@ -24,6 +24,8 @@ class CryptoInvestment(Base):
     symbol = Column(String, nullable=False)  # ej: 'BTC', 'ETH'
     amount = Column(Float, nullable=False)
     buy_price = Column(Float, nullable=False)  # precio unitario en USD
+    # Precio unitario pagado si la compra se registró en EUR: no depende del cambio ni de la fecha
+    paid_price_eur = Column(Float, nullable=True)
     # Cambio USD->EUR del día de la compra: fija el coste en EUR para que no varíe con el dólar
     buy_fx_rate = Column(Float, nullable=True)
     # True si el cambio no corresponde a una fecha de compra conocida
@@ -43,7 +45,7 @@ class SkinInvestment(Base):
     __tablename__ = 'skin_investments'
     
     id = Column(Integer, primary_key=True, autoincrement=True)
-    market_hash_name = Column(String, nullable=False) # ej: 'AK-47 | Redline' o 'Shattered Web Case'
+    market_hash_name = Column(String, nullable=False) # ej: 'AK-47 | Redline' o 'Revolution Case'
     wear = Column(String, nullable=True)              # ej: 'Field-Tested'
     float_value = Column(Float, nullable=True)        # ej: 0.154
     amount = Column(Integer, nullable=False, default=1)
@@ -85,8 +87,8 @@ class SkinInvestment(Base):
         """
         Devuelve el market_hash_name exacto concatenado con su desgaste si existe.
         Ejemplos:
-          - 'M4A1-S | Nightmare' con wear 'Field-Tested' -> 'M4A1-S | Nightmare (Field-Tested)'
-          - 'Shattered Web Case' sin wear -> 'Shattered Web Case'
+          - 'AWP | Asiimov' con wear 'Field-Tested' -> 'AWP | Asiimov (Field-Tested)'
+          - 'Revolution Case' sin wear -> 'Revolution Case'
         """
         name = self.market_hash_name.strip()
         if self.wear and self.wear.strip():
@@ -111,7 +113,7 @@ class RealizedTrade(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     asset_type = Column(String, nullable=False) # 'crypto' o 'skin'
-    asset_name = Column(String, nullable=False) # symbol (ej: 'BTC') o full_market_hash_name (ej: 'Shattered Web Case')
+    asset_name = Column(String, nullable=False) # symbol (ej: 'BTC') o full_market_hash_name (ej: 'Revolution Case')
     detail = Column(String, nullable=True)      # coin_id en crypto o wear en skins
     amount_sold = Column(Float, nullable=False)
     buy_price_eur = Column(Float, nullable=False)  # coste unitario en EUR
@@ -207,6 +209,7 @@ _MIGRATIONS = {
         ("buy_date", "TEXT"),
         ("fee_eur", "FLOAT"),
         ("price_changes_json", "TEXT"),
+        ("paid_price_eur", "FLOAT"),
     ],
     "portfolio_snapshots": [
         ("min_value_eur", "FLOAT"),

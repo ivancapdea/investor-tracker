@@ -1,5 +1,5 @@
 import React from 'react';
-import { Box, Crosshair, ShieldAlert } from 'lucide-react';
+import { Box, Crosshair } from 'lucide-react';
 import type { SkinInvestment, ValuationMode } from '../../types/investments';
 import { AssetTable, type AssetRow } from '../../components/AssetTable';
 import { MarketplacesPopover } from '../../components/MarketplacesPopover';
@@ -9,8 +9,8 @@ import {
   formatMaskedPrice,
   getEffectiveSkinPrice,
   getFullSkinName,
-  getSkinSteamValuationPrice,
-  getSkinValuationPrice,
+  getSkinSteamValue,
+  getSkinValue,
   privacyClass,
 } from '../../utils/formatters';
 
@@ -73,7 +73,9 @@ export const SkinsList: React.FC<SkinsListProps> = ({
       steamPrice: items.find((s) => s.precio_steam)?.precio_steam ?? null,
       externalPrices: quoted.external_prices,
       investedEur: sum((s) => s.total_invested_eur),
-      valueEur: getSkinValuationPrice(quoted, valuationMode) * amount,
+      // Un lote aún sin cotización suma su coste, igual que en los totales
+      valueEur:
+        getEffectiveSkinPrice(quoted) > 0 ? sum((s) => getSkinValue(s, valuationMode)) : 0,
     };
   };
 
@@ -84,78 +86,63 @@ export const SkinsList: React.FC<SkinsListProps> = ({
       <span className="text-zinc-500">—</span>
     );
 
-  const steamTotal = skins.reduce(
-    (total, s) => total + getSkinSteamValuationPrice(s, valuationMode) * s.amount,
-    0
-  );
+  const steamTotal = skins.reduce((total, s) => total + getSkinSteamValue(s, valuationMode), 0);
 
   return (
-    <div className="space-y-5">
-      <AssetTable
-        accent="purple"
-        icon={Crosshair}
-        title="Cartera CS Skins"
-        items={skins}
-        buildRow={buildRow}
-        groupKey={getFullSkinName}
-        matches={(s, term) => getFullSkinName(s).toLowerCase().includes(term)}
-        searchPlaceholder="Buscar por nombre o desgaste..."
-        extraSummary={
-          <>
-            • Ref. Steam:{' '}
-            <span className={`font-medium text-sky-300/90 ${mask}`}>
-              {formatMaskedCurrency(steamTotal, isAnonymized)}
-            </span>{' '}
-          </>
-        }
-        priceColumns={[
-          {
-            id: 'buyPrice',
-            label: 'P. compra',
-            sortValue: (row) => row.buyPriceEur,
-            render: (row) => (
-              <span className={mask}>{formatMaskedPrice(row.buyPriceEur, isAnonymized)}</span>
-            ),
-          },
-          {
-            id: 'csfloat',
-            label: 'P. CSFloat',
-            sortValue: (row) => row.csfloatPrice,
-            render: (row) => (
-              <div className="inline-flex items-center gap-1.5">
-                {marketPrice(row.csfloatPrice, 'text-purple-300')}
-                {/* Ancho fijo para que los precios queden alineados entre filas */}
-                <span className="inline-flex justify-end w-12">
-                  <MarketplacesPopover
-                    externalPrices={row.externalPrices}
-                    csfloatPrice={row.csfloatPrice}
-                    isAnonymized={isAnonymized}
-                  />
-                </span>
-              </div>
-            ),
-          },
-          {
-            id: 'steam',
-            label: 'P. Steam',
-            sortValue: (row) => row.steamPrice,
-            render: (row) => marketPrice(row.steamPrice, 'text-sky-300'),
-          },
-        ]}
-        isAnonymized={isAnonymized}
-        valuationMode={valuationMode}
-        {...tableProps}
-      />
-
-      {skins.some((s) => getEffectiveSkinPrice(s) === 0) && (
-        <div className="flex items-center gap-2 p-3 rounded-lg bg-amber-950/20 border border-amber-800/40 text-amber-300 text-xs">
-          <ShieldAlert className="w-4 h-4 shrink-0" />
-          <span>
-            Algunos artículos no tienen cotización en ningún mercado ahora mismo: se valoran a{' '}
-            {formatMaskedCurrency(0, false)} hasta la próxima actualización.
-          </span>
-        </div>
-      )}
-    </div>
+    <AssetTable
+      accent="purple"
+      icon={Crosshair}
+      title="Cartera CS Skins"
+      items={skins}
+      buildRow={buildRow}
+      groupKey={getFullSkinName}
+      matches={(s, term) => getFullSkinName(s).toLowerCase().includes(term)}
+      searchPlaceholder="Buscar por nombre o desgaste..."
+      extraSummary={
+        <>
+          • Ref. Steam:{' '}
+          <span className={`font-medium text-sky-300/90 ${mask}`}>
+            {formatMaskedCurrency(steamTotal, isAnonymized)}
+          </span>{' '}
+        </>
+      }
+      priceColumns={[
+        {
+          id: 'buyPrice',
+          label: 'P. compra',
+          sortValue: (row) => row.buyPriceEur,
+          render: (row) => (
+            <span className={mask}>{formatMaskedPrice(row.buyPriceEur, isAnonymized)}</span>
+          ),
+        },
+        {
+          id: 'csfloat',
+          label: 'P. CSFloat',
+          sortValue: (row) => row.csfloatPrice,
+          render: (row) => (
+            <div className="inline-flex items-center gap-1.5">
+              {marketPrice(row.csfloatPrice, 'text-purple-300')}
+              {/* Ancho fijo para que los precios queden alineados entre filas */}
+              <span className="inline-flex justify-end w-12">
+                <MarketplacesPopover
+                  externalPrices={row.externalPrices}
+                  csfloatPrice={row.csfloatPrice}
+                  isAnonymized={isAnonymized}
+                />
+              </span>
+            </div>
+          ),
+        },
+        {
+          id: 'steam',
+          label: 'P. Steam',
+          sortValue: (row) => row.steamPrice,
+          render: (row) => marketPrice(row.steamPrice, 'text-sky-300'),
+        },
+      ]}
+      isAnonymized={isAnonymized}
+      valuationMode={valuationMode}
+      {...tableProps}
+    />
   );
 };

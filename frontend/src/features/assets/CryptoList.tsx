@@ -5,6 +5,7 @@ import { AssetTable, type AssetRow } from '../../components/AssetTable';
 import {
   formatMaskedPrice,
   getCryptoValuationPrice,
+  getCryptoValue,
   lacksBuyDate,
   privacyClass,
 } from '../../utils/formatters';
@@ -59,7 +60,8 @@ export const CryptoList: React.FC<CryptoListProps> = ({
       priceUsd: getCryptoValuationPrice(quoted.current_price_usd, valuationMode),
       priceEur,
       investedEur: sum((c) => c.total_invested_eur),
-      valueEur: priceEur * amount,
+      // Un lote aún sin cotización suma su coste, igual que en los totales
+      valueEur: priceEur > 0 ? sum((c) => getCryptoValue(c, valuationMode)) : 0,
     };
   };
 
@@ -129,7 +131,12 @@ export const CryptoList: React.FC<CryptoListProps> = ({
             id: 'price',
             label: valuationMode === 'net' ? 'P. actual neto' : 'P. actual',
             sortValue: (row) => row.priceEur,
-            render: (row) => dualPrice(row.priceUsd, row.priceEur),
+            render: (row) =>
+              row.priceEur > 0 ? (
+                dualPrice(row.priceUsd, row.priceEur)
+              ) : (
+                <span className="text-zinc-500">—</span>
+              ),
           },
         ]}
         isAnonymized={isAnonymized}

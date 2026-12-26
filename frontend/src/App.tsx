@@ -23,9 +23,9 @@ import {
 } from './services/api';
 import {
   getEffectiveSkinPrice,
-  getCryptoValuationPrice,
+  getCryptoValue,
   getDayChange,
-  getSkinValuationPrice,
+  getSkinValue,
 } from './utils/formatters';
 import type {
   InversionesResponse,
@@ -179,18 +179,12 @@ function App() {
     const stableValue = (data?.stablecoins || []).reduce((acc, s) => acc + s.value_eur, 0);
 
     const cryptoInvested = cryptos.reduce((acc, c) => acc + c.total_invested_eur, stableValue);
-    const cryptoValue = cryptos.reduce(
-      (acc, c) => acc + getCryptoValuationPrice(c.current_price_eur, valuationMode) * c.amount,
-      stableValue
-    );
+    const cryptoValue = cryptos.reduce((acc, c) => acc + getCryptoValue(c, valuationMode), stableValue);
     const cryptoPnL = cryptoValue - cryptoInvested;
     const cryptoPnLPct = cryptoInvested > 0 ? (cryptoPnL / cryptoInvested) * 100 : 0;
 
     const skinsInvested = skins.reduce((acc, s) => acc + (s.total_invested_eur || s.buy_price_eur * s.amount), 0);
-    const skinsValue = skins.reduce(
-      (acc, s) => acc + getSkinValuationPrice(s, valuationMode) * s.amount,
-      0
-    );
+    const skinsValue = skins.reduce((acc, s) => acc + getSkinValue(s, valuationMode), 0);
     const skinsPnL = skinsValue - skinsInvested;
     const skinsPnLPct = skinsInvested > 0 ? (skinsPnL / skinsInvested) * 100 : 0;
 
@@ -244,6 +238,7 @@ function App() {
       amount: c.amount,
       buy_price: c.buy_price,
       buy_price_eur: c.buy_price_eur,
+      paid_price_eur: c.paid_price_eur,
       buy_fx_estimated: c.buy_fx_estimated,
       buy_date: c.buy_date,
       fee_eur: c.fee_eur,

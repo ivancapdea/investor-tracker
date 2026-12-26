@@ -25,8 +25,8 @@ import {
   formatMaskedPercentage,
   formatMaskedPnl,
   formatShare,
-  getCryptoValuationPrice,
-  getSkinValuationPrice,
+  getCryptoValue,
+  getSkinValue,
   pnlColor,
   privacyClass,
 } from '../../utils/formatters';
@@ -259,7 +259,7 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
     const grouped = new Map<string, number>();
 
     for (const c of cryptos) {
-      const val = getCryptoValuationPrice(c.current_price_eur, valuationMode) * c.amount;
+      const val = getCryptoValue(c, valuationMode);
       if (val > 0) {
         const label = c.symbol.trim().toUpperCase();
         grouped.set(label, (grouped.get(label) || 0) + val);
@@ -267,7 +267,7 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
     }
 
     for (const s of skins) {
-      const val = getSkinValuationPrice(s, valuationMode) * s.amount;
+      const val = getSkinValue(s, valuationMode);
       if (val > 0) {
         const label = s.wear ? `${s.market_hash_name} (${s.wear})` : s.market_hash_name;
         grouped.set(label, (grouped.get(label) || 0) + val);

@@ -1,0 +1,4 @@
+# Los scripts de Windows necesitan CRLF aunque se clone o descargue sin conversión
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.vbs text eol=crlf

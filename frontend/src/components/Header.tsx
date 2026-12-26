@@ -79,7 +79,7 @@ export const Header: React.FC<HeaderProps> = ({
       const res = await restoreBackup(file);
       setIsExportOpen(false);
       alert(
-        `${res.message}\n${res.cryptos} criptos, ${res.skins} skins, ${res.realized_trades} ventas y ${res.portfolio_snapshots} días de histórico.`
+        `${res.message}${res.warning ? `\n${res.warning}` : ''}\n${res.cryptos} criptos, ${res.skins} skins, ${res.realized_trades} ventas y ${res.portfolio_snapshots} días de histórico.`
       );
       onRestored();
     } catch (err) {

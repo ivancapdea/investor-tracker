@@ -54,20 +54,21 @@ def restore_backup_json(payload: CopiaSeguridad):
         rows.append(SkinInvestment(**values, external_prices_json=json.dumps(external) if external else None))
     rows += [RealizedTrade(**_to_columns(t)) for t in payload.realized_trades]
     rows += [PortfolioSnapshot(**_to_columns(p)) for p in payload.portfolio_snapshots]
-    replaced = [CryptoInvestment, SkinInvestment, RealizedTrade, PortfolioSnapshot]
+    rows += [StablecoinBalance(**_to_columns(b)) for b in payload.stablecoin_balances or []]
+    replaced = [CryptoInvestment, SkinInvestment, RealizedTrade, PortfolioSnapshot, StablecoinBalance]
     if payload.price_history is not None:
         rows += [PriceHistory(**_to_columns(p)) for p in payload.price_history]
         replaced.append(PriceHistory)
-    if payload.stablecoin_balances is not None:
-        rows += [StablecoinBalance(**_to_columns(b)) for b in payload.stablecoin_balances]
-        replaced.append(StablecoinBalance)
     if payload.price_alerts is not None:
         rows += [PriceAlert(**_to_columns(a)) for a in payload.price_alerts]
         replaced.append(PriceAlert)
 
+    warning = None
     backup = backup_database("pre_restauracion")
     try:
         with SessionLocal.begin() as session:
+            if payload.stablecoin_balances is None and session.query(StablecoinBalance.id).first():
+                warning = "Esta copia es anterior a las monedas estables: se han quitado las que tenías. Añádelas si siguen siendo tuyas."
             for model in replaced:
                 session.query(model).delete()
             session.add_all(rows)
@@ -79,6 +80,7 @@ def restore_backup_json(payload: CopiaSeguridad):
 
     return {
         "message": "Copia restaurada correctamente.",
+        "warning": warning,
         "previous_backup": backup.name if backup else None,
         "cryptos": len(payload.crypto_investments),
         "skins": len(payload.skin_investments),
