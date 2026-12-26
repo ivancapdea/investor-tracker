@@ -41,7 +41,7 @@ import {
   pnlColor,
   privacyClass,
 } from '../../utils/formatters';
-import type { AssetRef } from '../../utils/useAssetRoute';
+import type { AssetRef } from '../../utils/useRoute';
 
 interface PortfolioOverviewProps {
   summary: PortfolioSummary;
@@ -51,6 +51,8 @@ interface PortfolioOverviewProps {
   realizedTrades?: RealizedTrade[];
   previousDay: string | null;
   historySince: string | null;
+  /** Tarjeta que acompaña a los gráficos. */
+  highlights: ReactNode;
   onSelectTab: (tab: 'crypto' | 'skins') => void;
   onOpenAsset: (asset: AssetRef) => void;
   isAnonymized: boolean;
@@ -216,6 +218,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   realizedTrades = [],
   previousDay,
   historySince,
+  highlights,
   onSelectTab,
   onOpenAsset,
   isAnonymized,
@@ -296,17 +299,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   const maskClass = privacyClass(isAnonymized);
 
   return (
-    <div className="space-y-6 sm:space-y-8">
-      {/* Banner Informativo si Valoración Neta está activa */}
-      {valuationMode === 'net' && (
-        <div className="flex items-center gap-2.5 p-3 rounded-xl bg-emerald-950/30 border border-emerald-800/40 text-emerald-300 text-xs shadow-sm">
-          <Scale className="w-4 h-4 shrink-0 text-emerald-400" />
-          <span>
-            <strong>Valoración neta activa:</strong> los valores y rentabilidades descuentan la comisión de venta de cada mercado (CSFloat 2 %, Steam 13,04 %, otros mercados de skins 5 %, criptomonedas 0,2 %).
-          </span>
-        </div>
-      )}
-      
+    <div className="space-y-6 sm:space-y-8 xl:space-y-6">
       {/* Gráficos de Evolución Temporal y Distribución por Activo (Recharts) */}
       <PortfolioCharts
         snapshots={snapshots}
@@ -316,7 +309,9 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
         stablecoins={stablecoins}
         isAnonymized={isAnonymized}
         valuationMode={valuationMode}
-      />
+      >
+        {highlights}
+      </PortfolioCharts>
 
       {/* Indicadores principales */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
@@ -385,6 +380,16 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
         />
       </div>
 
+      {/* Banner Informativo si Valoración Neta está activa */}
+      {valuationMode === 'net' && (
+        <div className="flex items-center gap-2.5 p-3 rounded-xl bg-emerald-950/30 border border-emerald-800/40 text-emerald-300 text-xs shadow-sm">
+          <Scale className="w-4 h-4 shrink-0 text-emerald-400" />
+          <span>
+            <strong>Valoración neta activa:</strong> los valores y rentabilidades descuentan la comisión de venta de cada mercado (CSFloat 2 %, Steam 13,04 %, otros mercados de skins 5 %, criptomonedas 0,2 %).
+          </span>
+        </div>
+      )}
+
       <PriceMoversCard
         cryptos={cryptos}
         skins={skins}
@@ -419,54 +424,6 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
           onClick={() => onSelectTab('skins')}
           isAnonymized={isAnonymized}
         />
-      </div>
-
-      {/* Barra de Distribución / Asignación de Cartera */}
-      <div className="p-5 rounded-2xl bg-surface border border-zinc-800 shadow-lg tabular-nums">
-        <div className="flex items-center justify-between mb-3 text-xs">
-          <span className="text-2xs font-medium text-zinc-400 uppercase tracking-wider">
-            Distribución por tipo de activo
-          </span>
-          <span className={`text-zinc-400 ${maskClass}`}>
-            Total: {formatMaskedCurrency(summary.total_value_eur, isAnonymized)}
-          </span>
-        </div>
-
-        <div className="w-full h-3 rounded-full bg-zinc-800 overflow-hidden flex">
-          <div
-            className="h-full bg-amber-500 transition-[width] duration-500"
-            style={{ width: `${Math.max(0, Math.min(100, summary.crypto.allocation_percentage))}%` }}
-            title={`Cripto: ${formatShare(summary.crypto.allocation_percentage)}`}
-          />
-          <div
-            className="h-full bg-purple-500 transition-[width] duration-500"
-            style={{ width: `${Math.max(0, Math.min(100, summary.skins.allocation_percentage))}%` }}
-            title={`CS Skins: ${formatShare(summary.skins.allocation_percentage)}`}
-          />
-        </div>
-
-        <div className="flex items-center justify-between mt-3 text-xs text-zinc-400">
-          <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" />
-            <span>
-              Cripto: {formatShare(summary.crypto.allocation_percentage)} (
-              <span className={maskClass}>
-                {formatMaskedCurrency(summary.crypto.total_value_eur, isAnonymized)}
-              </span>
-              )
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-purple-500 inline-block" />
-            <span>
-              CS Skins: {formatShare(summary.skins.allocation_percentage)} (
-              <span className={maskClass}>
-                {formatMaskedCurrency(summary.skins.total_value_eur, isAnonymized)}
-              </span>
-              )
-            </span>
-          </div>
-        </div>
       </div>
 
       {/* Mejor y peor posición */}

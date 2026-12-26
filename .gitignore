@@ -28,4 +28,4 @@ investment_tracker_backup_*.json
 
 # Configuración y notas de este equipo
 configurar_tailscale.*
-docs/STATUS.md
+docs/

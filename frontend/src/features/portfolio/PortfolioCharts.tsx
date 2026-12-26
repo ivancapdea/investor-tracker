@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, type ReactNode } from 'react';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -39,6 +39,8 @@ interface PortfolioChartsProps {
   stablecoins: StablecoinBalance[];
   isAnonymized: boolean;
   valuationMode: ValuationMode;
+  /** Tarjeta que completa la fila de los gráficos. */
+  children: ReactNode;
 }
 
 type TimeRange = '7D' | '30D' | '90D' | 'ALL';
@@ -206,6 +208,7 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
   stablecoins,
   isAnonymized,
   valuationMode,
+  children,
 }) => {
   const [timeRange, setTimeRange] = useState<TimeRange>('30D');
   const [metricMode, setMetricMode] = useState<MetricMode>('total');
@@ -314,10 +317,10 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
   const maskClass = privacyClass(isAnonymized);
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      {/* Tarjeta 1 (2/3 ancho): Evolución Temporal del Patrimonio */}
-      <div className="lg:col-span-2 bg-surface border border-zinc-800 rounded-2xl p-5 shadow-lg flex flex-col">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+    <div className="grid grid-cols-1 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+      {/* Tarjeta 1 (2/3 del ancho; la mitad en la fila de tres): Evolución Temporal del Patrimonio */}
+      <div className="lg:col-span-2 bg-surface border border-zinc-800 rounded-2xl p-5 xl:p-4 shadow-lg flex flex-col">
+        <div className="flex flex-col sm:flex-row sm:items-center xl:flex-wrap justify-between gap-3 mb-4">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
               <LineChart className="w-4 h-4" />
@@ -384,7 +387,7 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
         </div>
 
         {/* Gráfico AreaChart */}
-        <div className="relative flex-1 min-h-64 sm:min-h-72">
+        <div className="relative flex-1 min-h-64 sm:min-h-72 xl:min-h-56">
           <div className="absolute inset-0">
             {evolutionData.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center text-xs text-zinc-500 border border-dashed border-zinc-800 rounded-xl px-4">
@@ -509,8 +512,8 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
         </div>
       </div>
 
-      {/* Tarjeta 2 (1/3 ancho): Distribución por Activo (Donut PieChart) */}
-      <div className="lg:col-span-1 bg-surface border border-zinc-800 rounded-2xl p-5 shadow-lg flex flex-col">
+      {/* Tarjeta 2 (1/3 del ancho; un cuarto en la fila de tres): Distribución por Activo (Donut PieChart) */}
+      <div className="lg:col-span-1 bg-surface border border-zinc-800 rounded-2xl p-5 xl:p-4 shadow-lg flex flex-col">
         <div className="flex items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-lg bg-purple-500/10 text-purple-400 border border-purple-500/20">
@@ -534,7 +537,7 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
         ) : (
           <div className="flex-1 flex flex-col justify-between">
             {/* Gráfico Donut */}
-            <div className="h-48 w-full min-w-0 relative">
+            <div className="h-48 xl:h-40 w-full min-w-0 relative">
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <PieChart>
                   <Pie
@@ -568,7 +571,7 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
             </div>
 
             {/* Leyenda inferior */}
-            <div className="mt-3 pt-3 border-t border-zinc-800/70 space-y-1.5">
+            <div className="mt-3 pt-3 xl:mt-2 xl:pt-2 border-t border-zinc-800/70 space-y-1.5 xl:space-y-1">
               {slices.map((entry) => (
                 <div
                   key={entry.name}
@@ -595,6 +598,8 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
           </div>
         )}
       </div>
+
+      {children}
     </div>
   );
 };

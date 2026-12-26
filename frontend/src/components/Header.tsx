@@ -314,7 +314,7 @@ export const Header: React.FC<HeaderProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg text-xs sm:text-sm font-semibold bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white border border-emerald-500/40 shadow-sm shadow-emerald-950/60 transition-all cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5]" />
-              <span className="hidden sm:inline whitespace-nowrap">Nueva inversión</span>
+              <span className="hidden lg:inline whitespace-nowrap">Nueva inversión</span>
             </button>
 
             {/* Estado de la conexión con el servidor */}

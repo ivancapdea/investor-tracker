@@ -16,6 +16,9 @@ import { SkinsList } from './features/assets/SkinsList';
 import { AlertsButton } from './features/alerts/AlertsButton';
 import { AlertsPanel } from './features/alerts/AlertsPanel';
 import { useAlerts } from './features/alerts/useAlerts';
+import { HighlightsCard } from './features/news/HighlightsCard';
+import { NewsPage } from './features/news/NewsPage';
+import { useNews } from './features/news/useNews';
 import {
   getInversiones,
   deleteInversion,
@@ -33,7 +36,7 @@ import {
   getSkinValue,
   oldestPriceDate,
 } from './utils/formatters';
-import { useAssetRoute, type AssetRef } from './utils/useAssetRoute';
+import { useRoute, type AssetRef } from './utils/useRoute';
 import type {
   InversionesResponse,
   PortfolioSummary,
@@ -55,12 +58,17 @@ const TAB_NAMES: Record<TabId, string> = {
   overview: 'Resumen',
   crypto: 'Criptomonedas',
   skins: 'CS Skins',
+  news: 'Noticias',
 };
-const tabOf = (asset: AssetRef): TabId => (asset.type === 'crypto' ? 'crypto' : 'skins');
+const tabOf = (asset: AssetRef) => (asset.type === 'crypto' ? 'crypto' : 'skins');
 
 function App() {
-  const { asset, openAsset, closeAsset, forgetScroll } = useAssetRoute();
-  const [activeTab, setActiveTab] = useState<TabId>(() => (asset ? tabOf(asset) : 'overview'));
+  const { asset, isNews, openAsset, closeAsset, openNews, showList } = useRoute();
+  // Pestaña de la cartera a la que se vuelve desde Noticias
+  const [listTab, setListTab] = useState<Exclude<TabId, 'news'>>(() =>
+    asset ? tabOf(asset) : 'overview'
+  );
+  const activeTab: TabId = isNews ? 'news' : listTab;
   const [serverStatus, setServerStatus] = useState<ServerStatus>('checking');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -128,12 +136,11 @@ function App() {
 
   const openTab = useCallback(
     (tab: TabId) => {
-      setActiveTab(tab);
-      if (!asset) return;
-      forgetScroll();
-      closeAsset();
+      if (tab === 'news') return openNews();
+      setListTab(tab);
+      showList();
     },
-    [asset, closeAsset, forgetScroll]
+    [openNews, showList]
   );
 
   // Compras del activo cuya ficha está abierta
@@ -185,6 +192,10 @@ function App() {
     const timer = setInterval(() => loadData('passive'), delay);
     return () => clearInterval(timer);
   }, [needsToken, isOffline, isServerRefreshing, loadData]);
+
+  // Si fallan las noticias, se comprueba si es el servidor el que no responde
+  const checkServer = useCallback(() => void loadData('passive'), [loadData]);
+  const news = useNews(data !== null && !isOffline, checkServer);
 
   // Recarga los datos; con force inicia además un refresco de cotizaciones en el servidor
   const handleRefresh = useCallback(
@@ -403,7 +414,7 @@ function App() {
       />
 
       {/* Contenido Principal */}
-      <main className="flex-1 max-w-page w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 sm:space-y-8">
+      <main className="flex-1 max-w-page w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 xl:py-6 space-y-6 sm:space-y-8 xl:space-y-6">
         
         {/* Barra superior de pestañas (visible si no hay error bloqueante o si ya hay datos previos) */}
         {(!errorMessage || data) && (
@@ -439,7 +450,7 @@ function App() {
         )}
 
         {/* Mientras se actualizan los precios o si no hay conexión, ya se indica de otra forma */}
-        {data && !isLoading && !isServerRefreshing && !isOffline && (
+        {data && !isLoading && !isServerRefreshing && !isOffline && (isAssetShown || !isNews) && (
           <StalePricesNotice
             cryptos={isAssetShown ? assetLots.cryptos : activeTab === 'skins' ? [] : data.cryptos}
             skins={isAssetShown ? assetLots.skins : activeTab === 'crypto' ? [] : data.skins}
@@ -493,10 +504,15 @@ function App() {
         )}
 
         {/* Vistas según pestaña activa cuando hay datos. Con una ficha abierta se ocultan sin
-            desmontarlas: al volver conservan su búsqueda, orden y posición */}
+            desmontarlas: al volver conservan su búsqueda, filtro, orden y posición */}
         {data && (
-          <Activity mode={isAssetShown ? 'hidden' : 'visible'}>
-            {activeTab === 'overview' && (
+          <Activity mode={isNews && !isAssetShown ? 'visible' : 'hidden'}>
+            <NewsPage {...news} />
+          </Activity>
+        )}
+        {data && (
+          <Activity mode={isNews || isAssetShown ? 'hidden' : 'visible'}>
+            {listTab === 'overview' && (
               <PortfolioOverview
                 summary={summary}
                 cryptos={data.cryptos}
@@ -505,6 +521,7 @@ function App() {
                 realizedTrades={data.realized_trades}
                 previousDay={data.previous_day}
                 historySince={data.history_since}
+                highlights={<HighlightsCard {...news} onSeeAll={openNews} />}
                 onSelectTab={openTab}
                 onOpenAsset={openAsset}
                 isAnonymized={isAnonymized}
@@ -513,7 +530,7 @@ function App() {
               />
             )}
 
-            {activeTab === 'crypto' && (
+            {listTab === 'crypto' && (
               <CryptoList
                 cryptos={data.cryptos}
                 stablecoins={data.stablecoins}
@@ -528,7 +545,7 @@ function App() {
               />
             )}
 
-            {activeTab === 'skins' && (
+            {listTab === 'skins' && (
               <SkinsList
                 skins={data.skins}
                 isAnonymized={isAnonymized}

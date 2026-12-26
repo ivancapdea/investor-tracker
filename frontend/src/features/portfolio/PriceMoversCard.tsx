@@ -32,7 +32,7 @@ import {
   type PriceMover,
   type PriceMovers,
 } from '../../utils/priceMovers';
-import type { AssetRef } from '../../utils/useAssetRoute';
+import type { AssetRef } from '../../utils/useRoute';
 
 const PERIODS = [
   { id: '1d', label: '24 h', days: 1 },

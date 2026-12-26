@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutDashboard, Coins, Crosshair } from 'lucide-react';
+import { LayoutDashboard, Coins, Crosshair, Newspaper } from 'lucide-react';
 import type { TabId } from '../types/investments';
 
 interface TabSelectorProps {
@@ -25,6 +25,7 @@ export const TabSelector: React.FC<TabSelectorProps> = ({
     {
       id: 'crypto' as TabId,
       label: 'Criptomonedas',
+      shortLabel: 'Cripto',
       icon: Coins,
       badge: cryptoCount,
     },
@@ -33,6 +34,12 @@ export const TabSelector: React.FC<TabSelectorProps> = ({
       label: 'CS Skins',
       icon: Crosshair,
       badge: skinsCount,
+    },
+    {
+      id: 'news' as TabId,
+      label: 'Noticias',
+      icon: Newspaper,
+      badge: null,
     },
   ];
 
@@ -48,21 +55,22 @@ export const TabSelector: React.FC<TabSelectorProps> = ({
             type="button"
             aria-current={isActive ? 'page' : undefined}
             onClick={() => onTabChange(tab.id)}
-            className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-lg whitespace-nowrap text-xs sm:text-sm font-medium transition-all cursor-pointer ${
+            className={`flex items-center gap-1.5 lg:gap-2 px-2.5 lg:px-4 py-2 rounded-lg whitespace-nowrap text-xs lg:text-sm font-medium transition-all cursor-pointer ${
               isActive
                 ? 'bg-zinc-800 text-white shadow-sm border border-zinc-700/80 font-semibold'
                 : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/40 border border-transparent'
             }`}
           >
             <Icon
-              className={`w-4 h-4 transition-colors ${
+              className={`hidden sm:block w-4 h-4 transition-colors ${
                 isActive ? 'text-emerald-400' : 'text-zinc-400'
               }`}
             />
-            <span>{tab.label}</span>
+            {tab.shortLabel && <span className="lg:hidden">{tab.shortLabel}</span>}
+            <span className={tab.shortLabel && 'hidden lg:inline'}>{tab.label}</span>
             {tab.badge !== null && (
               <span
-                className={`hidden sm:inline ml-1 px-1.5 py-px rounded-full text-2xs font-semibold transition-colors ${
+                className={`hidden lg:inline ml-1 px-1.5 py-px rounded-full text-2xs font-semibold transition-colors ${
                   isActive
                     ? 'bg-zinc-700 text-zinc-200'
                     : 'bg-zinc-800/80 text-zinc-500'

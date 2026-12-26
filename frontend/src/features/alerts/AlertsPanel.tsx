@@ -8,7 +8,7 @@ import {
   formatShortDay,
   privacyClass,
 } from '../../utils/formatters';
-import type { AssetRef } from '../../utils/useAssetRoute';
+import type { AssetRef } from '../../utils/useRoute';
 import { AlertList, DirectionIcon } from './AlertList';
 import { AlertSettingsForm } from './AlertSettingsForm';
 import { NewAlertForm } from './NewAlertForm';

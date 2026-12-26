@@ -13,7 +13,7 @@ import {
   getSkinValuationPrice,
   getSkinValue,
 } from '../../utils/formatters';
-import type { AssetRef } from '../../utils/useAssetRoute';
+import type { AssetRef } from '../../utils/useRoute';
 
 /** Una compra, con su valor según el modo de valoración. */
 export interface AssetLot<Item> {

@@ -15,13 +15,14 @@ import type {
   RestoreResponse,
   SaldoEstablePayload,
 } from '../types/investments';
+import type { NoticiasResponse } from '../types/news';
 
 // En producción FastAPI sirve el frontend, así que la API está en el mismo origen
 export const API_BASE_URL =
   import.meta.env.VITE_API_URL ||
   (import.meta.env.PROD ? '' : `http://${window.location.hostname}:8000`);
 
-const REQUIRED_API_VERSION = 10;
+const REQUIRED_API_VERSION = 11;
 const RELOADED_FOR_KEY = 'investor_app_reloaded_for';
 // Guardar puede esperar a la consulta del cambio USD/EUR. Un corte prematuro mostraría un error
 // aunque la operación se haya registrado.
@@ -192,6 +193,12 @@ export async function saveAlertSettings(settings: AlertSettings): Promise<void> 
 /** Muestra una notificación de Windows en el ordenador del servidor. */
 export async function sendTestNotification(): Promise<void> {
   await apiClient.post('/api/alertas/prueba', null, { timeout: WRITE_TIMEOUT_MS });
+}
+
+/** Noticias guardadas en el servidor; con force, vuelve a consultar los medios que lo admitan. */
+export async function getNews(force = false): Promise<NoticiasResponse> {
+  const response = await apiClient.get<NoticiasResponse>('/api/noticias', { params: { force } });
+  return response.data;
 }
 
 /**

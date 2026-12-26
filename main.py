@@ -13,6 +13,7 @@ import uvicorn
 
 from database import daily_backup, init_db, SessionLocal
 from security import DEV_ORIGIN_REGEX, TOKEN_HEADER, require_access
+from services import news
 from services.alerts import check_alerts
 from services.portfolio_service import (
     after_refresh,
@@ -26,19 +27,21 @@ from routers.investments import router as investments_router
 from routers.portfolio import router as portfolio_router
 from routers.stablecoins import router as stablecoins_router
 from routers.history import router as history_router
+from routers.news import router as news_router
 from routers.exports import router as exports_router
 from routers.imports import router as imports_router
 
 # CoinGecko da todas las monedas en una consulta; las skins necesitan varias por artículo
 CRYPTO_REFRESH_SECONDS = 15 * 60
 CRYPTO_REFRESHES_PER_SKIN_REFRESH = 16  # las skins, cada 4 horas
+CRYPTO_REFRESHES_PER_NEWS_REFRESH = 4  # las noticias, cada hora
 
 # Un refresco registra el snapshot diario y comprueba las alertas
 after_refresh.append(check_alerts)
 
 
 async def periodic_refresh_loop():
-    """Actualiza las cotizaciones y hace la copia diaria mientras el servidor esté activo."""
+    """Actualiza las cotizaciones y las noticias y hace la copia diaria mientras el servidor esté activo."""
     for turn in itertools.count(1):
         await asyncio.sleep(CRYPTO_REFRESH_SECONDS)
         try:
@@ -46,6 +49,8 @@ async def periodic_refresh_loop():
             start_refresh("crypto", force=True)
             if turn % CRYPTO_REFRESHES_PER_SKIN_REFRESH == 0:
                 start_refresh("skins", force=True)
+            if turn % CRYPTO_REFRESHES_PER_NEWS_REFRESH == 0:
+                news.start_refresh()
         except Exception as e:
             print(f"[Scheduler] Error en actualización periódica automática: {e}")
 
@@ -103,6 +108,7 @@ app.include_router(portfolio_router)
 app.include_router(stablecoins_router)
 app.include_router(alerts_router)
 app.include_router(history_router)
+app.include_router(news_router)
 app.include_router(exports_router)
 app.include_router(imports_router)
 

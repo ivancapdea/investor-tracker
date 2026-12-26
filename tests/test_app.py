@@ -24,7 +24,8 @@ import database  # noqa: E402
 import importar_datos  # noqa: E402
 import main  # noqa: E402
 from database import AlertEvent, AppSetting, CryptoInvestment, PortfolioSnapshot, PriceAlert, PriceHistory, RealizedTrade, SessionLocal, SkinInvestment, StablecoinBalance  # noqa: E402
-from services import alerts, notifications, portfolio_service as ps, price_series  # noqa: E402
+from routers.investments import API_VERSION  # noqa: E402
+from services import alerts, news, notifications, portfolio_service as ps, price_series  # noqa: E402
 
 assert Path(_tmp.name) in database.DB_PATH.parents
 
@@ -81,6 +82,7 @@ class AppTestCase(unittest.TestCase):
             mock.patch.object(api_manager.APIManager, "_safe_json_get", lambda c, *a, **k: self.net.get(c, *a, **k)),
             mock.patch.object(api_manager, "fetch_fresh_usd_to_eur_rate", lambda: None),
             mock.patch("routers.investments.get_usd_to_eur_rates_on", self.fx_rates),
+            mock.patch("services.news_feeds.http_get", side_effect=ConnectionError("sin conexión")),
             mock.patch.object(api_manager.time, "sleep", lambda s: None),
             mock.patch("builtins.print"),
         ]
@@ -92,7 +94,7 @@ class AppTestCase(unittest.TestCase):
 
     def wait_idle(self):
         deadline = time.monotonic() + 10
-        while ps.is_refreshing():
+        while ps.is_refreshing() or news.is_refreshing():
             if time.monotonic() > deadline:
                 self.fail("El refresco no terminó")
             threading.Event().wait(0.005)
@@ -650,6 +652,10 @@ class PriceHistoryTests(AppTestCase):
 
 
 class FrontendTests(unittest.TestCase):
+    def test_la_pagina_y_el_servidor_son_de_la_misma_version(self):
+        api = Path(main.__file__).parent / "frontend" / "src" / "services" / "api.ts"
+        self.assertIn(f"const REQUIRED_API_VERSION = {API_VERSION};", api.read_text(encoding="utf-8"))
+
     def test_el_navegador_comprueba_si_hay_version_nueva(self):
         with tempfile.TemporaryDirectory() as folder:
             page = Path(folder) / "index.html"
@@ -831,7 +837,7 @@ class AlertTests(AppTestCase):
         self.assertEqual(self.toasts, [("BTC ha subido hasta 130,00 €", "Tu alerta: 120,00 €")])
 
     def test_refresco_periodico(self):
-        started = []
+        started, news_turns = [], []
         backups = mock.Mock()
 
         async def sleep(seconds):
@@ -841,11 +847,13 @@ class AlertTests(AppTestCase):
 
         with mock.patch.object(main, "start_refresh", lambda kind, force: started.append(kind)), \
                 mock.patch.object(main, "daily_backup", backups), \
+                mock.patch.object(news, "start_refresh", lambda: news_turns.append(backups.call_count)), \
                 mock.patch.object(main.asyncio, "sleep", sleep), self.assertRaises(asyncio.CancelledError):
             asyncio.run(main.periodic_refresh_loop())
         self.assertEqual(started, ["crypto"] * 16 + ["skins"])
         # Se intenta en cada vuelta: así también se hace si la app lleva días sin reiniciarse
         self.assertEqual(backups.call_count, 16)
+        self.assertEqual(news_turns, [4, 8, 12, 16])
 
     def test_copia_json_incluye_las_alertas(self):
         self.coin(100)

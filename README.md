@@ -1,9 +1,9 @@
 # Investment Tracker
 
 Aplicación local para seguir una cartera de criptomonedas y skins de CS2: valor en euros, ganancias y
-pérdidas, evolución diaria, movimientos de precio, alertas y una ficha por activo con su precio
-histórico y tus compras. Los datos se guardan en tu ordenador, en
-una base SQLite que no se sube al repositorio.
+pérdidas, evolución diaria, movimientos de precio, alertas, una ficha por activo con su precio
+histórico y tus compras, y noticias que pueden afectar a tu cartera. Los datos se guardan en tu
+ordenador, en una base SQLite que no se sube al repositorio.
 
 Backend en FastAPI y SQLAlchemy; interfaz en React, Vite y Tailwind.
 
@@ -38,7 +38,20 @@ Se escriben en `.env` y se leen al arrancar:
 | Criptomonedas | CoinGecko | Binance y KuCoin; si no cotizan ahí, CoinGecko (solo el último año) |
 | Skins | CSFloat, Steam y otros mercados | Ventas en CSFloat, sin las de precio atípico |
 
-El histórico se descarga al abrir cada ficha y se guarda en `cache/`. Puedes borrar esa carpeta: se vuelve a crear. La dirección de CSFloat para el histórico no está documentada, así que podría dejar de funcionar.
+El histórico se descarga al abrir cada ficha y se guarda en `cache/`, que se puede borrar: se vuelve a descargar. La dirección de CSFloat para el histórico no está documentada, así que podría dejar de funcionar.
+
+## De dónde salen las noticias
+
+| | Canales RSS |
+|---|---|
+| Criptomonedas | CriptoNoticias, Bit2Me News e Investing |
+| Economía y política | Europa Press, DW, Investing, Banco Central Europeo y Reserva Federal |
+| Bolsa | Cinco Días |
+| CS2 | Notas oficiales de Counter-Strike 2 en Steam |
+
+Se consultan cada 15 minutos con la página abierta y cada hora si solo está en marcha la aplicación. Siempre se piden los mismos canales y no se les envía nada de tu cartera: las noticias destacadas se eligen en tu ordenador, con reglas fijas. De X solo hay enlaces a cuentas de la comunidad; la aplicación no lee nada de allí.
+
+También se guardan en `cache/`. Si borras esa carpeta, se pierden las noticias que los canales ya no listan.
 
 ## Llevar la cartera a otro ordenador
 

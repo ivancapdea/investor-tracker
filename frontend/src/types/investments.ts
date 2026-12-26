@@ -211,7 +211,7 @@ export interface PortfolioSummary {
   skins: AssetTypeSummary;
 }
 
-export type TabId = 'overview' | 'crypto' | 'skins';
+export type TabId = 'overview' | 'crypto' | 'skins' | 'news';
 
 export type ServerStatus = 'checking' | 'online' | 'offline';
 
