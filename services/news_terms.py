@@ -5,6 +5,7 @@ Notación de TERMS, una lista por línea (las líneas con sangría continúan la
 - `|` separa los términos. Se escriben en minúsculas y sin acentos, y solo coinciden palabras completas.
 - `*` es cualquier final: «cripto*» vale para «criptomonedas».
 - `A ~n B`: A y B en cualquier orden, con hasta n palabras en medio. Solo ahí, `a/b` son alternativas.
+Las listas ARCHIVOS_* son como las CS2_*, pero en inglés: las usan los resúmenes de GameTracking-CS2.
 """
 from typing import NamedTuple
 
@@ -81,6 +82,18 @@ CS2_AJENO: emplazamiento* | zona | zonas | pared* | muro* | esquina* | suelo | h
     colision* | textura* | geometria | visibilidad | granada* | animacion* | sonido* | interfaz | menu | menus |
     icono* | miniatura* | visualizacion | mensaje* de error | como favorit* | renderiza* | sombra* | tunel* | rampa* |
     compatibilidad | corrig* | correg*
+ARCHIVOS_OBJETO: sticker* | capsule* | crate* | case | cases | terminal | terminals | collection | collections |
+    set_* | armory | xp shop | charm* | keychain* | kc_* | knife | knives | glove* | souvenir* | graffiti* | agents |
+    trade up* | trade-up* | tradeup* | trade hold* | trade protect* | tradable | community market | rifle* | pistol* |
+    shotgun* | weapon_rif_* | weapon_pist_* | weapon_smg_* | weapon_snip_* | weapon_shot_* | weapon_mach_* |
+    weapon_knife_*
+ARCHIVOS_CAMBIO: new | adds | added | now | no longer | removes | removed | removal | price* | cost* | discount* |
+    on sale | limited | leaving | last chance | return* | replace*
+ARCHIVOS_AJENO: convar* | animation* | viewmodel* | texture* | shader* | sound* | music | audio | map | maps | tile* |
+    tab | tabs | badge* | button* | menu* | popup* | carousel* | page | pages | banner* | search | filter* | sort* |
+    journal* | new icon* | image* | logo* | text only | panorama | editor | prop | props | schema* | class | classes |
+    enum* | string* | message* | field* | crash* | bug* | case of | in case | edge case* | corner case* | special case* |
+    test case* | case-sensitive | case-insensitive | case sensitive | case insensitive
 RESTA_30: patrocinad* | sponsored | publirreportaje | contenido de marca | nota de prensa | guia | guias | consejos |
     lecciones | resumen cripto | resumen semanal | resumen del dia
 RESTA_25: opinion | carta abierta | podcast* | podria* | predice* | prediccion | predicciones | pronostic* | augur* |
@@ -200,23 +213,24 @@ class Level(NamedTuple):
 
 LEVELS = (Level("destacada", 35, 6, 2, 2), Level("secundaria", 20, 12, 3, 4))
 
-# Cómo se nombran los objetos de CS2_OBJETO en el motivo, por orden de importancia
+# Cómo se nombran los objetos de CS2_OBJETO y ARCHIVOS_OBJETO en el motivo, por orden de importancia
 CS2_NAMES = {
-    "contratos de mejora": "contrato*",
-    "intercambios": "intercambi*",
-    "mercado de la comunidad": "mercado*",
-    "cajas": "caja | cajas | contenedor* | terminal | terminales",
-    "cápsulas": "capsula*",
-    "colecciones": "coleccion*",
-    "cuchillos": "cuchillo*",
-    "guantes": "guantes",
-    "pegatinas": "pegatina* | autografo*",
-    "colgantes": "colgante* | amuleto*",
+    "contratos de mejora": "contrato* | trade up* | trade-up* | tradeup*",
+    "intercambios": "intercambi* | trade hold* | trade protect* | tradable",
+    "mercado de la comunidad": "mercado* | community market",
+    "armas": "rifle* | pistol* | shotgun* | weapon_*",
+    "cajas": "caja | cajas | contenedor* | terminal | terminales | crate* | case | cases | terminals",
+    "cápsulas": "capsula* | capsule*",
+    "colecciones": "coleccion* | collection* | set_*",
+    "cuchillos": "cuchillo* | knife | knives",
+    "guantes": "guantes | glove*",
+    "pegatinas": "pegatina* | autografo* | sticker*",
+    "colgantes": "colgante* | amuleto* | charm* | keychain* | kc_*",
     "skins": "skin | skins | acabado* | aspecto*",
     "souvenirs": "souvenir* | paquete* de recuerdo | paquete* de regalo | paquete* regalo",
-    "agentes": "agentes",
-    "grafitis": "grafiti*",
+    "agentes": "agentes | agents",
+    "grafitis": "grafiti* | graffiti*",
     "llaves": "llave | llaves",
     "paquete semanal": "paquete* semanal*",
-    "armería": "armeria",
+    "armería": "armeria | armory | xp shop",
 }

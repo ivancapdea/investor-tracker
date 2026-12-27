@@ -42,16 +42,18 @@ El histórico se descarga al abrir cada ficha y se guarda en `cache/`, que se pu
 
 ## De dónde salen las noticias
 
-| | Canales RSS |
+| | Fuentes |
 |---|---|
 | Criptomonedas | CriptoNoticias, Bit2Me News e Investing |
 | Economía y política | Europa Press, DW, Investing, Banco Central Europeo y Reserva Federal |
 | Bolsa | Cinco Días |
-| CS2 | Notas oficiales de Counter-Strike 2 en Steam |
+| CS2 | Notas oficiales de Counter-Strike 2 en Steam y cambios en los archivos del juego, de [GameTracking-CS2](https://github.com/SteamTracking/GameTracking-CS2) |
 
-Se consultan cada 15 minutos con la página abierta y cada hora si solo está en marcha la aplicación. Siempre se piden los mismos canales y no se les envía nada de tu cartera: las noticias destacadas se eligen en tu ordenador, con reglas fijas. De X solo hay enlaces a cuentas de la comunidad; la aplicación no lee nada de allí.
+Se consultan cada 15 minutos con la página abierta y cada hora si solo está en marcha la aplicación. Siempre se piden las mismas fuentes y no se les envía nada de tu cartera: las noticias destacadas se eligen en tu ordenador, con reglas fijas. De X solo hay enlaces a cuentas de la comunidad; la aplicación no lee nada de allí.
 
-También se guardan en `cache/`. Si borras esa carpeta, se pierden las noticias que los canales ya no listan.
+GameTracking-CS2 compara los archivos de cada versión del juego, y a veces muestra algo antes de que Valve lo anuncie. Solo aparece lo que puede afectar a los precios de las skins, y se destaca si la nota oficial no lo menciona. Son resúmenes en inglés hechos por una IA: pueden tener errores, y lo que recogen puede no llegar a publicarse.
+
+También se guardan en `cache/`. Si borras esa carpeta, se pierden las noticias que las fuentes ya no listan.
 
 ## Llevar la cartera a otro ordenador
 

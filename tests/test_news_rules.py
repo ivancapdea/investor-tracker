@@ -4,12 +4,13 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from services.news_feeds import SOURCES, NewsItem
-from services.news_rules import RULES, Candidate, Rules, Verdict, pick_featured, score
+from services.news_rules import RULES, Candidate, Rules, Verdict, keep_unannounced, pick_featured, score
 from services.news_terms import COINS, CS2_NAMES, EVENTS, TERMS
 
 NOW = datetime(2026, 12, 26, 12, tzinfo=timezone.utc)
 SOURCE = {source.id: source for source in SOURCES}
 CRIPTO, ECONOMIA, BOLSA, BCE, STEAM = "criptonoticias", "europapress", "cincodias", "bce", "steam_cs2"
+GAME_FILES = "gametracking_cs2"
 
 TEST_RULES = Rules(
     TERMS.replace("CRIPTO: ", "CRIPTO: cambix | ", 1),
@@ -257,11 +258,135 @@ class CS2Tests(unittest.TestCase):
         self.assertIsNone(judge("Cajas", STEAM, "Un mapa nuevo"))
         self.assertIsNotNone(judge("Nuevas cajas", STEAM))
 
+    def test_en_los_archivos_del_juego_solo_cuentan_los_objetos(self):
+        # Un «token» es una moneda del juego e IPC, comunicación entre procesos
+        for title in ("Token exploit: NBC", "New IPC implementation"):
+            with self.subTest(title):
+                self.assertIsNotNone(judge(title, STEAM))
+                self.assertIsNone(judge(title, GAME_FILES))
+        self.assertEqual(judge("IPC exploit fixed, new NBC token sticker", GAME_FILES).reasons, [
+            "Cambios en CS2: pegatinas", "Tienes skins de CS2", "Visto en los archivos del juego"])
+
     def test_titulares_de_otros_canales(self):
         for name in ("Counter-Strike", "Counter\u2011Strike", "Counter–Strike 2", "CS2"):
             with self.subTest(name):
                 self.assertEqual(judge(f"{name} estrena una caja", BOLSA).event, "cs2")
         self.assertIsNone(judge("La tienda estrena una caja", BOLSA))
+
+
+class GameFilesTests(unittest.TestCase):
+    """Resúmenes en inglés de los archivos del juego. Textos y objetos inventados."""
+
+    def test_lo_que_puede_afectar_a_los_precios(self):
+        for line, names in {
+            'New "Verbena Sticker Capsule" (item 9999)': "cápsulas, pegatinas",
+            "Store sticker prices change: Foil 100 → 140": "pegatinas",
+            "All stickers are now on sale": "pegatinas",
+            "Horizonte Case removed from the weekly drop pool": "cajas",
+            'New item "Sealed Bruma Terminal"': "cajas",
+            "Six new knife finishes, with materials and icons for every knife": "cuchillos",
+            "Armory offers now limited until 3 Jan 2027: `set_bruma`, `crate_community_99`, `kc_verbena`":
+                "cajas, colecciones, colgantes",
+            "XP shop offers are leaving soon": "armería",
+            'New collection "The Verbena Collection"': "colecciones",
+            "Trade-up contracts now accept five gloves for one knife": "contratos de mejora, cuchillos, guantes",
+            "New rifle model `weapon_rif_zeta`": "armas",
+            "The `weapon_rif_zeta` rifle assets are removed": "armas",
+            "New trade hold of 10 days": "intercambios",
+            "Steam Community Market listings can no longer be edited": "mercado de la comunidad",
+        }.items():
+            with self.subTest(line):
+                verdict = judge("Small update", GAME_FILES, f"Items\n{line}")
+                self.assertEqual(verdict and verdict.reasons, [
+                    f"Cambios en CS2: {names}", "Tienes skins de CS2", "Visto en los archivos del juego"])
+                self.assertEqual(verdict.base, 60)
+                self.assertEqual(judge(line, GAME_FILES).reasons, verdict.reasons)
+
+    def test_lo_que_no(self):
+        for line in (
+            "New convar `net_limit` default 100",
+            "New viewmodel animations: default rifle, knife, `weapon_rif_zeta`",
+            "Round-end music no longer loops in any music kit",
+            "Store tile carousel now shows the newest stickers first",
+            'New "Stickers" tab with a badge',
+            "Sticker texture fixed on the new gloves",
+            "A new case of the crash was fixed",
+            "Map files changed: `de_bruma`",
+            "New pro team tags and sticker team logos in Pick'Em",
+            "New schema class `CStickerPrice`",
+            "Dealer strings updated",
+            "New icon for stickers",
+            "New inventory image for a highlight keychain",
+            "Search with rarity and charm filters, and price sort",
+            "New prop models: equipment crates",
+            "New panorama script `sticker_cycle`",
+            "Text only: sticker discount banner",
+            "New edge case handled by the parser",
+            "Console commands are now case-insensitive",
+        ):
+            with self.subTest(line):
+                self.assertIsNone(judge("Small update", GAME_FILES, f"Items\n{line}"))
+
+    def test_cada_linea_cuenta_por_separado(self):
+        for body in ("Sticker capsule\nNew map", "Sticker capsule. New map"):
+            with self.subTest(body):
+                self.assertIsNone(judge("Small update", GAME_FILES, body))
+        for body in ("New map\nNew sticker capsule", "New map · New sticker capsule",
+                     "Now cheaper: stickers · New icon"):
+            with self.subTest(body):
+                self.assertIsNotNone(judge("Small update", GAME_FILES, body))
+
+    def test_el_punto_medio_solo_separa_en_los_archivos_del_juego(self):
+        self.assertIsNotNone(judge("Notas", STEAM, "Nuevas · cajas"))
+        self.assertIsNone(judge("Notas", GAME_FILES, "New · cases"))
+
+    def test_las_listas_en_ingles_no_valen_para_los_demas(self):
+        self.assertIsNone(judge("Notas", STEAM, "Horizonte Case removed"))
+
+    def unannounced(self, body, note=None, minutes=0):
+        """Titular y motivo del hallazgo tras compararlo con una nota de Valve de hace dos horas."""
+        found = []
+        for source, text, ago in ((STEAM, note, 120), (GAME_FILES, body, 120 + minutes), (CRIPTO, "", 120)):
+            title = "Un exploit" if source == CRIPTO else "Small update"
+            item = NewsItem(id=source, title=title, url="https://example.com", body=text or "",
+                            published_at=NOW - timedelta(minutes=ago))
+            if verdict := RULES.judge(item, SOURCE[source], RULES.portfolio([], [], False)):
+                found.append(Candidate(item, SOURCE[source], verdict, 45))
+        kept = keep_unannounced(found)
+        self.assertEqual(*([c for c in group if c.source.id != GAME_FILES] for group in (kept, found)))
+        return next(((c.item.title, c.verdict.reasons[0]) for c in kept if c.source.id == GAME_FILES), None)
+
+    def test_solo_se_destaca_lo_que_valve_no_menciona(self):
+        body = "Stickers are now on sale\nNew sticker capsule\nNew charm\nNew knife finishes"
+        note = "Las pegatinas tienen un descuento."
+        knives, charm = "New knife finishes", "New charm"
+        everything = ("New sticker capsule", "Cambios en CS2: cápsulas, cuchillos, pegatinas")
+        for name, text, expected in (
+            ("sin nota", None, everything),
+            # Una cápsula solo contiene pegatinas
+            ("pegatinas", note, (knives, "Cambios en CS2: cuchillos, colgantes")),
+            ("y cuchillos", note + " Nuevos cuchillos.", (charm, "Cambios en CS2: colgantes")),
+            ("todo", note + " Nuevos cuchillos y colgantes.", None),
+            ("sin cambios de mercado", "Un mapa nuevo", everything),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.unannounced(body, text), expected)
+
+    def test_la_nota_de_otra_version_no_cuenta(self):
+        for minutes, kept in ((-90, True), (-89, False), (-5, False), (0, False), (89, False), (90, True)):
+            with self.subTest(minutes):
+                found = self.unannounced("Stickers are now on sale", "Las pegatinas tienen un descuento", minutes)
+                self.assertEqual(found is not None, kept)
+
+    def test_un_hallazgo_largo_se_recorta(self):
+        title, _ = self.unannounced("New sticker " + "a" * 400)
+        self.assertEqual((len(title), title[-1]), (240, "…"))
+
+    def test_el_titular_siempre_incluye_el_hallazgo(self):
+        for length, expected in ((220, "a" * 220 + ". New sticker · Foil"), (221, "New sticker · Foil")):
+            with self.subTest(length):
+                title, _ = self.unannounced("a" * length + ". New sticker · Foil")
+                self.assertEqual(title, expected)
 
 
 class ReasonTests(unittest.TestCase):
@@ -361,7 +486,7 @@ class TermTests(unittest.TestCase):
                     with self.subTest(name, term=term, example=example):
                         example = example.replace("*", "xyz")
                         self.assertRegex(example, RULES.terms[name])
-                        self.assertRegex(example, r"^[a-z0-9 &.-]+$")
+                        self.assertRegex(example, r"^[a-z0-9 &._-]+$")
 
     def test_notacion_no_valida(self):
         for terms in ("uno | dos ~ tres", "uno ~2", "uno ~x dos", "uno ~1 dos ~1 tres", "uno |  | dos", "uno | dos |",
@@ -370,8 +495,10 @@ class TermTests(unittest.TestCase):
                 Rules(f"{TERMS}NUEVA: {terms}\n")
 
     def test_todos_los_objetos_de_cs2_tienen_nombre(self):
-        objects = re.search(r"^CS2_OBJETO: (.+(?:\n +.+)*)", TERMS, re.M)[1]
-        for term in re.split(r"\s*\|\s*", objects):
-            with self.subTest(term):
-                reason = judge("Notas", STEAM, f"Se retira: {term.replace('*', '')}").reasons[0]
-                self.assertIn(reason.removeprefix("Cambios en CS2: ").split(", ")[0], CS2_NAMES)
+        for name, source, change in (("CS2", STEAM, "Se retira:"), ("ARCHIVOS", GAME_FILES, "Removed:")):
+            objects = re.search(rf"^{name}_OBJETO: (.+(?:\n +.+)*)", TERMS, re.M)[1]
+            for term in re.split(r"\s*\|\s*", objects):
+                with self.subTest(name, term=term):
+                    verdict = judge("Notas", source, f"{change} {term.replace('*', '')}")
+                    self.assertIsNotNone(verdict)
+                    self.assertIn(verdict.reasons[0].removeprefix("Cambios en CS2: ").split(", ")[0], CS2_NAMES)

@@ -8,10 +8,10 @@ import math
 import re
 import unicodedata
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Iterable, NamedTuple
 
-from services.news_feeds import NewsItem, Source, clean_text
+from services.news_feeds import NewsItem, Source, clean_text, shorten
 from services.news_terms import (
     COINS,
     CS2_NAMES,
@@ -37,6 +37,11 @@ LISTED_IN = re.compile(r"(?<!\w)en (?:bolsa|la bolsa de)(?!\w)")
 CS2_TITLE = re.compile(r"(?<!\w)(?:counter-strike|cs2)(?!\w)")
 BLOCK_TAG = re.compile(r"</?(?:br|li|p|div|tr|h[1-6])\b[^<>]*>", re.IGNORECASE)
 SENTENCE_END = re.compile(r"[.!?;]")
+DETAIL_END = re.compile(r"[.!?;·]")
+# Valve publica sus notas a la vez que la versión del juego. Los archivos se comparan después: casi siempre en
+# media hora, y como mucho en 1,2 horas entre agosto de 2025 y diciembre de 2026
+SAME_RELEASE = timedelta(minutes=90)
+MAX_FINDING_LENGTH = 240
 
 
 def _fold(text: str) -> str:
@@ -139,6 +144,7 @@ class Verdict(NamedTuple):
     event: str
     base: int
     reasons: list[str]
+    cs2: dict[str, str] = {}  # Objeto de CS2 que cambia → texto que lo dice, por orden de importancia
 
 
 class Candidate(NamedTuple):
@@ -183,11 +189,12 @@ class Rules:
         def has(name: str) -> bool:
             return bool(self.terms[name].search(text))
 
-        names_crypto = has("CRIPTO") or bool(self._distinctive_names.search(text))
+        # En los archivos del juego, un «token» es una moneda de CS2
+        names_crypto = not source.is_github and (has("CRIPTO") or bool(self._distinctive_names.search(text)))
         is_crypto = names_crypto or source.category == "cripto"
         coins = portfolio.finder.find(cased) if is_crypto else set()
         owned = coins & portfolio.symbols.keys()
-        cs2_objects = self._find_cs2_changes(text, item.body, source)
+        cs2 = self._find_cs2_changes(item, source, text)
         names_index = self.terms["INDICES"].search(LISTED_IN.sub(" ", text))
 
         happened = {
@@ -196,7 +203,7 @@ class Rules:
             "brusco": has("BRUSCO") and (names_index or coins & (MAJOR_COINS | MAJOR_STABLECOINS) or owned),
             "regulacion": has("REGULACION_GENERAL") or has("REGULACION") and (
                 is_crypto or has("BANCA") or has("INVERSION") or has("COMERCIO")),
-            "cs2": cs2_objects is not None,
+            "cs2": bool(cs2),
             "geopolitica": has("GEOPOLITICA") and (has("ECONOMICO") or names_crypto),
             "mercado": (
                 has("MERCADO") and (has("INDICES") or coins & MAJOR_COINS or owned)
@@ -205,14 +212,14 @@ class Rules:
             ),
             "tecnologia": has("TECNOLOGIA") and is_crypto,
         }
-        event = max((name for name in EVENTS if happened[name]), key=lambda name: EVENTS[name].points, default=None)
+        if source.is_github:
+            happened = {"cs2": bool(cs2)}
+        event = max((name for name in EVENTS if happened.get(name)), key=lambda name: EVENTS[name].points, default=None)
         if event is None:
             return None
 
         base = EVENTS[event].points
-        reasons = [EVENTS[event].text]
-        if event == "cs2" and cs2_objects:
-            reasons[0] += ": " + ", ".join(cs2_objects[:MAX_NAMES_IN_REASON])
+        reasons = [_describe_cs2(cs2) if event == "cs2" else EVENTS[event].text]
         owned_reasons = []
         if owned:
             owned_reasons.append(_describe_owned([s for key, s in portfolio.symbols.items() if key in owned]))
@@ -224,36 +231,44 @@ class Rules:
         if source.official:
             base += OFFICIAL_POINTS
             reasons.append("Fuente oficial")
+        if source.is_github:
+            reasons.append("Visto en los archivos del juego")
         if penalty := self._penalty(item, text):
             base -= penalty
             reasons.append(PENALTIES[penalty])
-        return Verdict(event, base, reasons)
+        return Verdict(event, base, reasons, cs2)
 
     def _normalize(self, text: str) -> str:
         return " ".join(self.terms["BORRAR"].sub(" ", _fold(text)).split())
 
-    def _find_cs2_changes(self, title: str, body: str, source: Source) -> list[str] | None:
+    def _find_cs2_changes(self, item: NewsItem, source: Source, title: str) -> dict[str, str]:
         """
-        Objetos de CS2 cuya oferta, precio o reglas cambian, o None si ninguno. El objeto y el cambio deben
+        Objetos de CS2 cuya oferta, precio o reglas cambian y el texto que lo dice. El objeto y el cambio deben
         estar en la misma frase: «caja» también es un elemento de los mapas y casi todas las notas dicen «nuevo».
         """
-        if source.id == "steam_cs2":
-            blocks = [title, *(self._normalize(clean_text(block)).lower() for block in BLOCK_TAG.split(body))]
-        elif CS2_TITLE.search(title):
-            blocks = [title]
-        else:
-            return None
-        changes = [
-            sentence
-            for block in blocks
-            for sentence in SENTENCE_END.split(block)
-            if self.terms["CS2_OBJETO"].search(sentence)
-            and self.terms["CS2_CAMBIO"].search(sentence)
-            and not self.terms["CS2_AJENO"].search(sentence)
-        ]
-        if not changes:
-            return None
-        return [name for name, pattern in self._cs2_names.items() if any(map(pattern.search, changes))]
+        texts, language, end = [item.title], "CS2", SENTENCE_END
+        if source.is_github:
+            texts += item.body.splitlines()
+            language, end = "ARCHIVOS", DETAIL_END
+        elif source.id == "steam_cs2":
+            texts += map(clean_text, BLOCK_TAG.split(item.body))
+        elif not CS2_TITLE.search(title):
+            return {}
+        objects, changes, unrelated = (self.terms[f"{language}_{name}"] for name in ("OBJETO", "CAMBIO", "AJENO"))
+
+        found: dict[str, str] = {}
+        for text in texts:
+            start = 0
+            for part in end.split(text):
+                sentence = self._normalize(part).lower()
+                if objects.search(sentence) and changes.search(sentence) and not unrelated.search(sentence):
+                    # Un texto que se vaya a recortar empieza en la frase, para que el recorte no la quite
+                    shown = text if len(text) <= MAX_FINDING_LENGTH else text[start:].strip()
+                    for name, pattern in self._cs2_names.items():
+                        if pattern.search(sentence):
+                            found.setdefault(name, shown)
+                start += len(part) + 1
+        return {name: found[name] for name in self._cs2_names if name in found}
 
     def _penalty(self, item: NewsItem, text: str) -> int:
         """Puntos que se restan: solo el mayor de los que correspondan."""
@@ -282,6 +297,10 @@ def _describe_owned(symbols: list[str]) -> str:
     return f"{text} y {rest} más" if rest > 0 else text
 
 
+def _describe_cs2(objects: Iterable[str]) -> str:
+    return EVENTS["cs2"].text + ": " + ", ".join(list(objects)[:MAX_NAMES_IN_REASON])
+
+
 # Las listas se compilan una sola vez, al importar
 RULES = Rules()
 
@@ -290,6 +309,32 @@ def score(base: int, published_at: datetime, now: datetime) -> int:
     """Puntos según la antigüedad, con 0,5 redondeado hacia arriba."""
     hours = max(0, (now - published_at).total_seconds() / 3600)
     return max(0, math.floor(base * 2 ** (-hours / HALF_LIFE_HOURS) + 0.5))
+
+
+def keep_unannounced(candidates: list[Candidate]) -> list[Candidate]:
+    """
+    De los archivos del juego, solo los objetos que no menciona la nota de Valve de esa misma versión, con la
+    frase que lo cuenta como titular. Si la nota ya los menciona todos, no se destacan.
+    """
+    kept = []
+    for candidate in candidates:
+        item, source, verdict, _ = candidate
+        if source.is_github:
+            announced = {
+                name for note in candidates
+                if note.source.id == "steam_cs2" and abs(note.item.published_at - item.published_at) < SAME_RELEASE
+                for name in note.verdict.cs2
+            }
+            if "pegatinas" in announced:
+                announced.add("cápsulas")
+            cs2 = {name: text for name, text in verdict.cs2.items() if name not in announced}
+            if not cs2:
+                continue
+            candidate = candidate._replace(
+                item=item.model_copy(update={"title": shorten(next(iter(cs2.values())), MAX_FINDING_LENGTH)}),
+                verdict=verdict._replace(reasons=[_describe_cs2(cs2), *verdict.reasons[1:]], cs2=cs2))
+        kept.append(candidate)
+    return kept
 
 
 def pick_featured(candidates: list[Candidate]) -> list[tuple[str, Candidate]]:

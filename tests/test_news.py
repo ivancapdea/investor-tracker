@@ -3,6 +3,7 @@ from tests.test_app import AppTestCase  # Primero: fija la base temporal
 
 import gzip
 import hashlib
+import json
 import os
 import tempfile
 import threading
@@ -21,7 +22,8 @@ from fastapi.testclient import TestClient
 import main
 from database import StablecoinBalance
 from services import news, news_feeds
-from services.news_feeds import SOURCES, Reply, clean_text, clean_url, download, parse_date, parse_feed
+from services.news_feeds import (
+    SOURCES, Reply, clean_text, clean_url, download, parse_date, parse_feed, parse_summaries)
 from services.news_terms import COINS
 
 CHRISTMAS = datetime(2026, 12, 25, 7, tzinfo=timezone.utc)
@@ -54,6 +56,17 @@ def read(feed, with_body=False):
     return parse_feed(feed.encode(), with_body)
 
 
+def comment(body="Titular\n\n- New sticker capsule", commit="1", date="2026-12-25T07:00:00Z",
+            author="github-actions[bot]"):
+    """Un comentario de GitHub como los del robot de GameTracking-CS2."""
+    return {"html_url": f"https://github.com/juego/commit/{commit}#commitcomment-9", "created_at": date, "body": body,
+            "user": {"login": author}}
+
+
+def comments(*entries):
+    return json.dumps(entries).encode()
+
+
 class FakeFeeds:
     """Sustituye a http_get: una respuesta, excepción o función por dirección."""
 
@@ -76,10 +89,13 @@ class SourceTests(unittest.TestCase):
              ("investing_cripto", "cripto", "es", False), ("europapress", "economia", "es", False),
              ("dw_economia", "economia", "es", False), ("investing_economia", "economia", "es", False),
              ("bce", "economia", "en", True), ("fed", "economia", "en", True),
-             ("cincodias", "bolsa", "es", False), ("steam_cs2", "cs2", "es", True)])
+             ("cincodias", "bolsa", "es", False), ("steam_cs2", "cs2", "es", True),
+             ("gametracking_cs2", "cs2", "en", False)])
+        slow = {"bce", "fed", "steam_cs2", "gametracking_cs2"}
         for source in SOURCES:
             self.assertEqual(clean_url(source.url), source.url)
-            self.assertEqual(source.window, timedelta(days=14) if source.official else timedelta(hours=72))
+            self.assertEqual(source.window, timedelta(days=14) if source.id in slow else timedelta(hours=72))
+        self.assertEqual([s.id for s in SOURCES if s.is_github], ["gametracking_cs2"])
 
 
 class ParseTests(unittest.TestCase):
@@ -198,6 +214,61 @@ class ParseTests(unittest.TestCase):
                 read(feed)
 
 
+class SummaryTests(unittest.TestCase):
+    """Resúmenes de GameTracking-CS2: comentarios de GitHub en JSON."""
+
+    def test_titular_enlace_y_cuerpo(self):
+        item = parse_summaries(comments(comment("New `weapon_x` rifle, **two** cases\r\n\r\n### Items\r\n- Uno\r\n"
+                                                "  - `Dos` &lt;3<br>")))[0]
+        self.assertEqual((item.title, item.url, item.published_at), (
+            "New weapon_x rifle, two cases", "https://github.com/juego/commit/1#commitcomment-9", CHRISTMAS))
+        self.assertEqual(item.body, "Items\nUno · Dos <3")
+        self.assertEqual(parse_summaries(comments(comment("\n\n## Titular\nTexto")))[0].title, "Titular")
+        self.assertEqual(len(parse_summaries(comments(comment("a" * 301)))[0].title), 300)
+
+    def test_los_detalles_van_con_su_frase(self):
+        body = "Titular\n  - Uno\n\n- Precios:\n  - Dos: 1 → 2\n\t* Tres.\n    - Cuatro\n- Cinco."
+        item = parse_summaries(comments(comment(body)))[0]
+        self.assertEqual(item.title, "Titular")
+        self.assertEqual(item.body, "Uno\nPrecios · Dos: 1 → 2 · Tres · Cuatro\nCinco.")
+
+    def test_un_caracter_no_valido_no_impide_guardar(self):
+        item = parse_summaries(comments(comment("Uno \ud800dos\n\n- Tres\udfff")))[0]
+        self.assertEqual((item.title, item.body), ("Uno dos", "Tres"))
+        item.model_dump_json()
+
+    def test_el_enlace_solo_conserva_la_parte_del_comentario(self):
+        links = [{**comment(), "html_url": "https://github.com/1" + end} for end in (
+            "", "#otra", "#commitcomment-9x", "#commitcomment-" + "9" * 21)]
+        self.assertEqual({i.url for i in parse_summaries(comments(*links))}, {"https://github.com/1"})
+        # Otro resumen de la misma versión sustituye al anterior
+        first, second = parse_summaries(comments(comment(), {**comment(), "html_url": comment()["html_url"] + "1"}))
+        self.assertEqual(first.id, second.id)
+
+    def test_solo_los_del_robot(self):
+        """En GitHub puede comentar cualquiera."""
+        fakes = [comment("Falso", author=name) for name in ("alguien", "github-actions", "GitHub-Actions[bot]", None)]
+        fakes += [{**comment("Falso"), "user": user} for user in (None, "github-actions[bot]", {})]
+        self.assertEqual([i.title for i in parse_summaries(comments(*fakes, comment("Bueno")))], ["Bueno"])
+
+    def test_omite_solo_los_defectuosos(self):
+        bad = [comment(body) for body in (None, "", " \n ", "###", 5)]
+        bad += [comment(date=date) for date in (None, "ayer", 5)]
+        bad += [{**comment(), "html_url": url} for url in (None, 5, "http://github.com/1", "javascript:alert(1)")]
+        bad += [{}, None, "x", []]
+        self.assertEqual([i.title for i in parse_summaries(comments(*bad, comment("Bueno")))], ["Bueno"])
+
+    def test_los_veinte_mas_recientes_en_orden(self):
+        days = [CHRISTMAS - timedelta(days=n) for n in range(21)]
+        oldest_first = [comment(commit=n, date=day.isoformat()) for n, day in enumerate(days)][::-1]
+        self.assertEqual([i.published_at for i in parse_summaries(comments(*oldest_first))], days[:20])
+
+    def test_json_no_valido(self):
+        for data in (b"", b"<html>", b"{", b'{"message": "Not Found"}', b"null", b"\xff\xfe\x00", b"[" * 100_000):
+            with self.subTest(data[:20]), self.assertRaises(ValueError):
+                parse_summaries(data)
+
+
 class DownloadTests(AppTestCase):
     def use(self, replies):
         feeds = FakeFeeds(replies)
@@ -245,6 +316,25 @@ class DownloadTests(AppTestCase):
                 feeds = self.use({FEED_URL: reply})
                 self.assertEqual(download(FEED, None, None), reply)
                 self.assertEqual(len(feeds.calls), 1)
+
+    def test_github_se_lee_por_la_ultima_pagina(self):
+        """Los comentarios van del más antiguo al más reciente."""
+        source, last = FEED._replace(is_github=True), "https://api.example.com/comments?per_page=100&page=2"
+        first = Reply(200, {"Link": f'<https://example.com/n>; rel="next", <{last}>; rel="last"'}, b"vieja")
+        end = Reply(200, {"Link": '<https://example.com/p>; rel="prev", <https://example.com/1>; rel="first"'}, b"nueva")
+        feeds = self.use({FEED_URL: first, last: end})
+        # Sin ETag: la primera página no cambia al aparecer la segunda y respondería siempre 304
+        self.assertEqual(download(source, '"v1"', "ayer"), end)
+        for _, headers, _ in feeds.calls:
+            self.assertEqual(headers.keys(), {"User-Agent"})
+        self.assertEqual(download(FEED, None, None), first)  # Los demás canales no tienen páginas
+        self.use({FEED_URL: end})
+        self.assertEqual(download(source, None, None), end)
+
+    def test_una_ultima_pagina_no_admitida(self):
+        self.use({FEED_URL: Reply(200, {"Link": '<http://example.com/2>; rel="last"'}, b"")})
+        with self.assertRaises(ValueError):
+            download(FEED._replace(is_github=True), None, None)
 
     def test_un_solo_plazo_para_todos_los_saltos(self):
         for clock, timeouts in (([100, 100, 104, 109], [10, 6, 1]), ([100, 100, 109.95], [10])):
@@ -367,10 +457,11 @@ class HttpTests(unittest.TestCase):
 NOW = datetime(2026, 12, 26, 12, tzinfo=timezone.utc)
 SOURCE = {source.id: source for source in SOURCES}
 CRIPTO, ECONOMIA, BCE, STEAM = "criptonoticias", "europapress", "bce", "steam_cs2"
+GAME_FILES = "gametracking_cs2"
 
 
 class NewsTestCase(AppTestCase):
-    """Los diez canales responden vacíos hasta que el test publica algo, y el reloj solo avanza a mano."""
+    """Los canales responden vacíos hasta que el test publica algo, y el reloj solo avanza a mano."""
 
     def setUp(self):
         super().setUp()
@@ -378,7 +469,7 @@ class NewsTestCase(AppTestCase):
         self.addCleanup(folder.cleanup)
         self.cache = Path(folder.name) / "cache" / "noticias.json"
         self.now = NOW
-        self.feeds = FakeFeeds({source.url: Reply(200, {}, rss().encode()) for source in SOURCES})
+        self.feeds = FakeFeeds({s.url: Reply(200, {}, comments() if s.is_github else rss().encode()) for s in SOURCES})
         news._feeds.clear()
         self.addCleanup(news._feeds.clear)
         for p in (
@@ -396,6 +487,9 @@ class NewsTestCase(AppTestCase):
 
     def publish(self, source, *entries, **headers):
         self.reply(source, Reply(200, headers, rss(*entries).encode()))
+
+    def summarize(self, *entries):
+        self.reply(GAME_FILES, Reply(200, {}, comments(*entries)))
 
     def advance(self, **time_passed):
         self.now += timedelta(**time_passed)
@@ -510,6 +604,47 @@ class NewsContractTests(NewsTestCase):
         response = self.client.get("/api/noticias", headers={"Origin": "https://evil.example"})
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.feeds.calls, [])
+
+
+class GameFilesTests(NewsTestCase):
+    """GameTracking-CS2: solo lo que puede afectar a los precios, y sin repetir lo que anuncia Valve."""
+
+    def shown(self, data):
+        items = {item["id"]: item["title"] for item in data["items"]}
+        return list(items.values()), [items[featured["item_id"]] for featured in data["featured"]]
+
+    def test_un_cambio_sin_anunciar_se_destaca(self):
+        self.skin()
+        self.publish(STEAM, entry("Notas", date=at(hours=2), extra="<description>Un mapa nuevo</description>"))
+        self.summarize(comment("Store changes\n\n### Store\n- Sticker prices go up: Foil 100 → 140",
+                               date=at(hours=1, minutes=59)))
+        data = self.load()
+        line = "Sticker prices go up: Foil 100 → 140"
+        self.assertEqual(self.shown(data), ([line, "Notas"], [line]))
+        self.assertEqual(data["featured"][0], {
+            "item_id": item_id("https://github.com/juego/commit/1"), "level": "destacada", "score": 58, "event": "cs2",
+            "reasons": ["Cambios en CS2: pegatinas", "Tienes skins de CS2", "Visto en los archivos del juego"]})
+        self.assertEqual((state(data, GAME_FILES)["status"], state(data, GAME_FILES)["count"]), ("ok", 1))
+
+    def test_lo_tecnico_no_aparece(self):
+        self.summarize(comment("Network limits\n\n- New convar `net_limit` 100", date=at(hours=2)))
+        data = self.load()
+        self.assertEqual(self.shown(data), ([], []))
+        self.assertEqual((state(data, GAME_FILES)["status"], state(data, GAME_FILES)["count"]), ("quiet", 0))
+
+    def test_si_valve_lo_anuncia_se_destaca_su_nota(self):
+        body = "<description>Las pegatinas tienen un descuento</description>"
+        self.publish(STEAM, entry("Notas", date=at(hours=2), extra=body))
+        self.summarize(comment("Shop update\n\n- Stickers are now on sale", date=at(hours=1, minutes=55)))
+        self.assertEqual(self.shown(self.load()), (["Shop update", "Notas"], ["Notas"]))
+        # Lo que la nota no menciona sí se destaca, aunque sea la misma versión
+        self.summarize(comment("Shop update\n\n- Stickers are now on sale\n- New knife finishes",
+                               date=at(hours=1, minutes=55)))
+        self.advance(minutes=1)
+        data = self.load(force=True)
+        self.assertEqual(self.shown(data), (["New knife finishes", "Notas"], ["Notas", "New knife finishes"]))
+        self.assertEqual(data["featured"][1]["reasons"], [
+            "Cambios en CS2: cuchillos", "Visto en los archivos del juego"])
 
 
 class NewsWindowTests(NewsTestCase):
@@ -673,7 +808,7 @@ class NewsScheduleTests(NewsTestCase):
     def test_cada_15_minutos_si_responde(self):
         self.publish(CRIPTO, entry(date=at()))
         self.assertEqual(self.count(), 1)
-        self.assertEqual(len(self.feeds.calls), 10)
+        self.assertEqual(len(self.feeds.calls), len(SOURCES))
         self.advance(minutes=14, seconds=59)
         self.assertEqual(self.count(), 1)
         self.advance(seconds=1)
@@ -761,7 +896,7 @@ class NewsConcurrencyTests(NewsTestCase):
         self.assertTrue(self.ask()["refreshing"])
         self.assertLess(time.perf_counter() - start, 1)
 
-        self.wait_until(lambda: sum(s["status"] != "pending" for s in self.ask()["sources"]) == 9)
+        self.wait_until(lambda: sum(s["status"] != "pending" for s in self.ask()["sources"]) == len(SOURCES) - 1)
         data = self.ask()
         self.assertEqual((data["refreshing"], titles(data)), (True, ["Rápida"]))
         self.assertEqual(state(data, CRIPTO)["status"], "pending")
@@ -832,12 +967,13 @@ class NewsConcurrencyTests(NewsTestCase):
         self.assertTrue(writing.wait(10))
         for source in SOURCES:
             self.publish(source.id, entry(source.id, f"https://example.com/{source.id}", at()))
+        self.summarize(comment(date=at()))
         self.advance(minutes=2)
         self.ask(force=True)
-        self.wait_until(lambda: len(self.feeds.calls) == 19)  # todos menos el que está guardando
+        self.wait_until(lambda: len(self.feeds.calls) == 2 * len(SOURCES) - 1)  # todos menos el que está guardando
         release.set()
         self.wait_idle()
-        self.assertEqual(len(titles(self.ask())), 9)
+        self.assertEqual(len(titles(self.ask())), len(SOURCES) - 1)
         shown = titles(self.ask())
         self.restart()
         self.assertEqual(titles(self.ask()), shown)
@@ -849,7 +985,7 @@ class NewsConcurrencyTests(NewsTestCase):
             self.wait_idle()
         self.advance(minutes=15)
         self.load()
-        self.assertEqual(len(self.feeds.calls), 20)
+        self.assertEqual(len(self.feeds.calls), 2 * len(SOURCES))
         self.assertTrue(self.cache.exists())
 
     def test_si_no_se_puede_crear_el_hilo_se_reintenta(self):
@@ -858,7 +994,7 @@ class NewsConcurrencyTests(NewsTestCase):
             news.start_refresh()
         self.assertFalse(news.is_refreshing())
         self.load()
-        self.assertEqual(len(self.feeds.calls), 10)
+        self.assertEqual(len(self.feeds.calls), len(SOURCES))
 
 
 class NewsCacheTests(NewsTestCase):
@@ -889,7 +1025,7 @@ class NewsCacheTests(NewsTestCase):
                 self.cache.write_bytes(content)
                 self.feeds.calls.clear()
                 self.assertEqual(titles(self.load()), ["Titular"])
-                self.assertEqual(len(self.feeds.calls), 10)
+                self.assertEqual(len(self.feeds.calls), len(SOURCES))
                 self.assertEqual(self.cache.read_text(encoding="utf-8"), saved)
 
     def test_un_corte_al_escribir_no_estropea_el_archivo_anterior(self):
@@ -959,7 +1095,7 @@ class NewsPortfolioTests(NewsTestCase):
             results.append((requested, self.cache.read_bytes(), log))
             self.publish(ECONOMIA)
         self.assertEqual(results[0], results[1])
-        self.assertEqual(len(results[0][0]), 20)
+        self.assertEqual(len(results[0][0]), 2 * len(SOURCES))
         self.assertEqual(len(results[0][2]), 1)
         self.assertNotIn("Dogecoin", results[0][2][0])
         self.assertIn("En tu cartera: DOGE", str(data["featured"]))

@@ -11,8 +11,8 @@ from typing import Literal, Mapping
 from pydantic import AwareDatetime, BaseModel
 
 from database import DB_PATH, CryptoInvestment, SkinInvestment, StablecoinBalance
-from services.news_feeds import SOURCES, NewsItem, Source, download, parse_date, parse_feed
-from services.news_rules import RULES, Candidate, Portfolio, pick_featured, score
+from services.news_feeds import SOURCES, NewsItem, Source, download, parse_date, parse_feed, parse_summaries
+from services.news_rules import RULES, Candidate, Portfolio, keep_unannounced, pick_featured, score
 from services.news_terms import EVENTS
 from services.portfolio_service import resolve_coingecko_id
 
@@ -141,7 +141,10 @@ def _fetch(source: Source, previous: FeedState) -> FeedState:
 
     success = {"outcome": "ok", "last_success_at": now, "retry_after": None}
     if reply.status == 200:
-        listed = parse_feed(reply.body, with_body=source.id == "steam_cs2")
+        if source.is_github:
+            listed = parse_summaries(reply.body)
+        else:
+            listed = parse_feed(reply.body, with_body=source.id == "steam_cs2")
         if listed:
             success |= {
                 "etag": reply.headers.get("ETag"),
@@ -211,20 +214,25 @@ def build_news(session) -> dict:
         for item in state.items:
             dates[item.id] = min(item.published_at, dates.get(item.id, item.published_at))
 
+    portfolio = _read_portfolio(session)
     news: dict[str, tuple[NewsItem, Source]] = {}
     sources = []
     for source in SOURCES:
         state = feeds[source.id]
         visible = [item for item in state.items if now - dates[item.id] <= source.window]
+        if source.is_github:
+            # Casi todo son detalles técnicos: solo se muestra lo que puede afectar a los precios
+            visible = [item for item in visible if RULES.judge(item, source, portfolio)]
         for item in visible:
             news.setdefault(item.id, (item.model_copy(update={"published_at": dates[item.id]}), source))
         sources.append(_describe_source(source, state, len(visible), now))
 
-    portfolio = _read_portfolio(session)
-    candidates = [
+    candidates = keep_unannounced([
         Candidate(item, source, verdict, score(verdict.base, item.published_at, now))
         for item, source in news.values() if (verdict := RULES.judge(item, source, portfolio))
-    ]
+    ])
+    # El titular de un hallazgo en los archivos del juego es la frase que lo cuenta
+    news.update((c.item.id, (c.item, c.source)) for c in candidates)
     return {
         "refreshing": refreshing,
         "updated_at": _iso(max((s.last_success_at for s in feeds.values() if s.last_success_at), default=None)),
