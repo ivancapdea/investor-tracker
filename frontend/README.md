@@ -1,75 +1,32 @@
-# React + TypeScript + Vite
+# Interfaz de Investment Tracker
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Página en React, TypeScript, Vite y Tailwind. La instalación y el uso de la aplicación están en el [README principal](../README.md).
 
-Currently, two official plugins are available:
+## Estructura de `src`
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+| Carpeta o archivo | Contenido |
+|---|---|
+| `main.tsx`, `App.tsx` | Arranque, pestañas y carga de la cartera |
+| `features/` | Una carpeta por área: `portfolio` (resumen), `assets` (listas y ficha), `alerts` y `news` |
+| `components/` | Piezas comunes: cabecera, tablas, formularios y avisos |
+| `services/api.ts` | Llamadas a la API y clave de acceso |
+| `types/` | Tipos de los datos que se intercambian con la API |
+| `utils/` | Formatos, orden de las tablas, mayores movimientos y navegación (`useRoute.ts`) |
 
-## React Compiler
+## Comandos
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+| Comando | Qué hace |
+|---|---|
+| `npm run dev` | Servidor de desarrollo en `http://localhost:5173`, con recarga al guardar |
+| `npm run build` | Comprueba los tipos y compila en `dist/`, la carpeta que sirve el backend |
+| `npm run lint` | Revisa el código con ESLint |
+| `npm run preview` | Sirve `dist/` en `http://localhost:4173`, sin la API: solo para ver la compilación |
 
-## Expanding the ESLint configuration
+## Conexión con la API
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+Vite no hace de proxy; la página llama directamente a la API:
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+- En desarrollo, al puerto 8000 del mismo equipo. El backend solo admite la página desde el puerto 5173.
+- Compilada, al mismo origen desde el que se ha abierto.
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
-```
-
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
-
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
-```
+En desarrollo, `VITE_API_URL` cambia esa dirección. En la página compilada no sirve: la política de seguridad que envía `main.py` bloquea cualquier otro origen.

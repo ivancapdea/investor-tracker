@@ -1,11 +1,34 @@
 # Investment Tracker
 
+[![Tests](https://github.com/ivancapdea/investor-tracker/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/ivancapdea/investor-tracker/actions/workflows/tests.yml?query=branch%3Amain)
+
 Aplicación local para seguir una cartera de criptomonedas y skins de CS2: valor en euros, ganancias y
 pérdidas, evolución diaria, movimientos de precio, alertas, una ficha por activo con su precio
 histórico y tus compras, y noticias que pueden afectar a tu cartera. Los datos se guardan en tu
 ordenador, en una base SQLite que no se sube al repositorio.
 
 Backend en FastAPI y SQLAlchemy; interfaz en React, Vite y Tailwind.
+
+![Resumen de la cartera: valor total, variación de hoy, gráfico de evolución, distribución por activo y noticias destacadas](capturas/resumen.png)
+
+<p align="center">
+  <img src="capturas/ficha.png" width="42%" alt="Ficha de Solana: gráfico del precio histórico con las compras marcadas">
+  <img src="capturas/noticias.png" width="42%" alt="Página de noticias: destacadas con el motivo por el que importan y principio de la lista completa">
+  <img src="capturas/movil.png" width="12%" alt="Resumen de la cartera en la pantalla de un móvil">
+</p>
+
+Las capturas son de la demo: la cartera, los precios y las noticias son inventados.
+
+## Probar la demo
+
+Con Python y Node.js instalados y el repositorio clonado (pasos 1 y 2 de la instalación), desde PowerShell y en su carpeta:
+
+```
+.\instalar.bat
+venv\Scripts\python demo.py
+```
+
+Ábrela en `http://localhost:8010` y ciérrala con Ctrl+C. Usa datos inventados y una carpeta temporal: no toca tu cartera ni sale a la red.
 
 ## Instalación (Windows)
 
@@ -79,18 +102,44 @@ Con [Tailscale](https://tailscale.com/) en ambos dispositivos y `APP_ACCESS_TOKE
 tailscale serve --bg 8000
 ```
 
+## Arquitectura
+
+| Módulo o carpeta | Para qué sirve |
+|---|---|
+| `main.py` | Arranca el servidor, sirve la página compilada y actualiza precios y noticias cada cierto tiempo. |
+| `api_manager.py` | Consulta los precios y el cambio USD/EUR en los servicios externos. |
+| `database.py` | Define las tablas, añade las columnas que falten y hace las copias de seguridad. |
+| `schemas.py` | Valida los datos que recibe la API. |
+| `security.py` | Decide qué peticiones se admiten. |
+| `importar_datos.py` | Importa la cartera desde un CSV de Google Sheets. |
+| `demo.py` | Arranca la aplicación con una cartera inventada. |
+| `routers/` | Rutas de la API, un archivo por área. |
+| `services/portfolio_service.py` | Actualiza los precios en segundo plano, valora las posiciones y guarda la evolución diaria. |
+| `services/price_series.py` | Descarga el histórico de precios de cada ficha y lo guarda en `cache/`. |
+| `services/alerts.py` | Comprueba los precios objetivo y los movimientos bruscos tras cada actualización. |
+| `services/notifications.py` | Muestra las notificaciones de Windows. |
+| `services/news.py` | Decide cuándo se descarga cada fuente de noticias y qué se conserva. |
+| `services/news_feeds.py` | Descarga y lee las fuentes. |
+| `services/news_rules.py` | Clasifica y puntúa los titulares y elige los destacados. |
+| `services/news_terms.py` | Listas de palabras y pesos de esas reglas. |
+| `frontend/src/` | Interfaz, descrita en [su README](frontend/README.md). |
+| `tests/` | Tests del backend y de las reglas de noticias. |
+
+- **Precios anómalos.** Si el precio de una skin en CSFloat o Steam cae más de un 85 %, se mantiene el anterior hasta que otra lectura parecida lo confirme, al menos 30 minutos después.
+- **Acceso desde otros dispositivos.** El servidor solo escucha en `127.0.0.1`. Lo que llega a través de Tailscale se reconoce por las cabeceras del proxy y necesita la clave; las peticiones con origen en otra web se rechazan.
+
 ## Desarrollo
 
 `iniciar_app.bat` arranca el backend con recarga automática y Vite en `http://localhost:5173`.
 
 ```
-python -m unittest
+venv\Scripts\python -m unittest
 cd frontend
 npm run lint
 npm run build
 ```
 
-Los tests usan una base temporal y no llaman a servicios externos.
+Los tests usan una base temporal y no llaman a servicios externos. GitHub los ejecuta, junto con `lint` y `build`, en cada push y pull request a `main`.
 
 ## Qué no se sube
 
