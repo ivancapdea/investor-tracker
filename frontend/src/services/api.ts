@@ -2,6 +2,7 @@ import axios from 'axios';
 import type {
   AlertasResponse,
   AlertSettings,
+  DeshacerVentaResponse,
   InversionesResponse,
   NuevaAlertaPayload,
   NuevaInversionPayload,
@@ -12,6 +13,7 @@ import type {
   RegistrarVentaResponse,
   PortfolioSnapshot,
   PriceHistoryResponse,
+  RealizedTrade,
   RestoreResponse,
   SaldoEstablePayload,
 } from '../types/investments';
@@ -22,7 +24,7 @@ export const API_BASE_URL =
   import.meta.env.VITE_API_URL ||
   (import.meta.env.PROD ? '' : `http://${window.location.hostname}:8000`);
 
-const REQUIRED_API_VERSION = 11;
+const REQUIRED_API_VERSION = 12;
 const RELOADED_FOR_KEY = 'investor_app_reloaded_for';
 // Guardar puede esperar a la consulta del cambio USD/EUR. Un corte prematuro mostraría un error
 // aunque la operación se haya registrado.
@@ -231,15 +233,24 @@ export async function sellInversion(
 }
 
 /**
- * Elimina un registro individual del historial de operaciones cerradas (realized_trades).
+ * Deshace una venta: la quita del historial y devuelve sus unidades a la cartera.
  */
-export async function deleteRealizedTrade(
-  tradeId: number
-): Promise<{ status: string; id: number }> {
-  const response = await apiClient.delete<{ status: string; id: number }>(
-    `/api/realized-trades/${tradeId}`
+export async function undoRealizedTrade(trade: RealizedTrade): Promise<DeshacerVentaResponse> {
+  const response = await apiClient.post<DeshacerVentaResponse>(
+    `/api/realized-trades/${trade.id}/deshacer`,
+    { sale_ref: trade.sale_ref },
+    { timeout: WRITE_TIMEOUT_MS }
   );
   return response.data;
+}
+
+/**
+ * Borra una venta del historial (realized_trades) sin devolver sus unidades a la cartera.
+ */
+export async function deleteRealizedTrade(trade: RealizedTrade): Promise<void> {
+  await apiClient.delete(`/api/realized-trades/${trade.id}`, {
+    params: { sale_ref: trade.sale_ref },
+  });
 }
 
 /**

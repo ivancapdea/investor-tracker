@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Response
+from sqlalchemy import text
 
 from database import (
     SessionLocal,
@@ -33,6 +34,8 @@ def export_backup_json():
     session = SessionLocal()
     try:
         fx_rate = get_usd_to_eur_rate(session)
+        # Todas las tablas del mismo instante. Después del cambio, que puede esperar a la red
+        session.execute(text("BEGIN"))
         cryptos = session.query(CryptoInvestment).all()
         skins = session.query(SkinInvestment).all()
         trades = (
@@ -59,6 +62,7 @@ def export_backup_json():
                     "buy_fx_estimated": c.buy_fx_estimated,
                     "buy_date": c.buy_date,
                     "fee_eur": c.fee_eur,
+                    "lot_uid": c.lot_uid,
                     "last_price_usd": c.last_price_usd,
                     "last_price_eur": c.last_price_eur,
                     "prices_updated_at": c.prices_updated_at.isoformat() if c.prices_updated_at else None,
@@ -75,6 +79,7 @@ def export_backup_json():
                     "buy_price": s.buy_price,
                     "buy_date": s.buy_date,
                     "fee_eur": s.fee_eur,
+                    "lot_uid": s.lot_uid,
                     "last_csfloat_price": s.last_csfloat_price,
                     "last_steam_price": s.last_steam_price,
                     "last_skinport_price": s.last_skinport_price,
@@ -111,6 +116,7 @@ def export_backup_json():
                     "buy_date": t.buy_date,
                     "fees_eur": t.fees_eur,
                     "sold_at": t.sold_at.isoformat() if t.sold_at else None,
+                    "undo": json.loads(t.undo_json) if t.undo_json else None,
                 }
                 for t in trades
             ],

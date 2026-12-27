@@ -52,7 +52,10 @@ def restore_backup_json(payload: CopiaSeguridad):
         values = _to_columns(s)
         external = values.pop("external_prices")
         rows.append(SkinInvestment(**values, external_prices_json=json.dumps(external) if external else None))
-    rows += [RealizedTrade(**_to_columns(t)) for t in payload.realized_trades]
+    for t in payload.realized_trades:
+        values = _to_columns(t)
+        del values["undo"]
+        rows.append(RealizedTrade(**values, undo_json=t.undo.model_dump_json() if t.undo else None))
     rows += [PortfolioSnapshot(**_to_columns(p)) for p in payload.portfolio_snapshots]
     rows += [StablecoinBalance(**_to_columns(b)) for b in payload.stablecoin_balances or []]
     replaced = [CryptoInvestment, SkinInvestment, RealizedTrade, PortfolioSnapshot, StablecoinBalance]

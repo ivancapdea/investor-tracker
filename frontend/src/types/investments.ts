@@ -188,6 +188,18 @@ export interface RealizedTrade {
   sold_at: string | null;
   buy_date: string | null;
   fees_eur: number;
+  /** Identifica la venta: su id puede reutilizarse. Se devuelve tal cual al deshacerla o borrarla. */
+  sale_ref: string;
+  /** False si se registró sin los datos de su compra. */
+  can_undo: boolean;
+}
+
+export interface DeshacerVentaResponse {
+  message: string;
+  /** Sumada a su compra, compra recreada o compra aparte porque la original se había editado. */
+  result: 'merged' | 'recreated' | 'separate';
+  id: number;
+  tipo: 'crypto' | 'skin';
 }
 
 export interface AssetTypeSummary {

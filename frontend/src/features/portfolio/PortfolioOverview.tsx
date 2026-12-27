@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronUp,
   Trash2,
+  Undo2,
   Scale,
   type LucideIcon,
 } from 'lucide-react';
@@ -43,6 +44,12 @@ import {
 } from '../../utils/formatters';
 import type { AssetRef } from '../../utils/useRoute';
 
+const SALE_DAY = { day: '2-digit', month: '2-digit', year: 'numeric' } as const;
+
+/** ' del 02/12/2026', el mismo día que muestra su fila; vacío si no consta. */
+const saleDay = (t: RealizedTrade) =>
+  t.sold_at ? ` del ${new Date(t.sold_at).toLocaleDateString('es-ES', SALE_DAY)}` : '';
+
 interface PortfolioOverviewProps {
   summary: PortfolioSummary;
   cryptos: CryptoInvestment[];
@@ -57,7 +64,9 @@ interface PortfolioOverviewProps {
   onOpenAsset: (asset: AssetRef) => void;
   isAnonymized: boolean;
   valuationMode?: ValuationMode;
-  onDeleteTrade?: (tradeId: number) => void;
+  onUndoTrade: (trade: RealizedTrade) => void;
+  onDeleteTrade: (trade: RealizedTrade) => void;
+  isTradeBusy: boolean;
 }
 
 interface KpiCardProps {
@@ -223,7 +232,9 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   onOpenAsset,
   isAnonymized,
   valuationMode = 'gross',
+  onUndoTrade,
   onDeleteTrade,
+  isTradeBusy,
 }) => {
   const [isTradesExpanded, setIsTradesExpanded] = useState(true);
   const [snapshots, setSnapshots] = useState<PortfolioSnapshot[]>([]);
@@ -297,6 +308,32 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   const topLoser = sortedByPnL.length > 0 ? sortedByPnL[sortedByPnL.length - 1] : null;
 
   const maskClass = privacyClass(isAnonymized);
+
+  const handleUndoTrade = (t: RealizedTrade) => {
+    if (!t.can_undo) {
+      alert(
+        'Esta venta se registró antes de que la app pudiera deshacerlas. Si fue un error, añade las unidades a mano y borra la venta del historial.'
+      );
+      return;
+    }
+    if (
+      window.confirm(
+        `¿Deshacer la venta de "${t.asset_name}"${saleDay(t)} (${formatAmount(t.amount_sold)} u.)? Las unidades volverán a la cartera y la ganancia o pérdida de esta venta dejará de contar. Si ya lo corregiste a mano (añadiste la compra otra vez o aumentaste la cantidad), quita antes esas unidades: si no, contarán dos veces.`
+      )
+    ) {
+      onUndoTrade(t);
+    }
+  };
+
+  const handleDeleteTrade = (t: RealizedTrade) => {
+    if (
+      window.confirm(
+        `¿Borrar del historial la venta de "${t.asset_name}"${saleDay(t)} (${formatAmount(t.amount_sold)} u.)? Las unidades no volverán a la cartera y su ganancia o pérdida dejará de contar.${t.can_undo ? ' Después no podrás deshacerla.' : ''}`
+      )
+    ) {
+      onDeleteTrade(t);
+    }
+  };
 
   return (
     <div className="space-y-6 sm:space-y-8 xl:space-y-6">
@@ -498,16 +535,14 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                     <th className="py-3 px-4 text-right">P. venta</th>
                     <th className="py-3 px-4 text-right">Total percibido</th>
                     <th className="py-3 px-4 text-right">PnL</th>
-                    <th className="relative py-3 px-3 text-center w-10"><span className="sr-only">Acciones</span></th>
+                    <th className="relative py-3 px-3"><span className="sr-only">Acciones</span></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-800/60">
                   {realizedTrades.map((t) => {
                     const dateFormatted = t.sold_at
                       ? new Date(t.sold_at).toLocaleString('es-ES', {
-                          day: '2-digit',
-                          month: '2-digit',
-                          year: 'numeric',
+                          ...SALE_DAY,
                           hour: '2-digit',
                           minute: '2-digit',
                         })
@@ -565,25 +600,34 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                           )}
                         </td>
 
-                        {/* Botón Eliminar Registro de Venta */}
-                        <td className="py-3 px-3 text-center">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (
-                                window.confirm(
-                                  `¿Estás seguro de que deseas eliminar la operación cerrada de "${t.asset_name}" (${formatAmount(t.amount_sold)} u.) del historial de ventas?`
-                                )
-                              ) {
-                                onDeleteTrade?.(t.id);
-                              }
-                            }}
-                            className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-950/40 transition-colors cursor-pointer"
-                            title="Eliminar este registro del historial"
-                            aria-label={`Eliminar registro de ${t.asset_name}`}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                        <td className="py-3 px-3">
+                          <div className="flex justify-end gap-2">
+                            {/* Sin datos para deshacerla sigue activo: al pulsarlo explica por qué */}
+                            <button
+                              type="button"
+                              onClick={() => handleUndoTrade(t)}
+                              disabled={isTradeBusy}
+                              className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                                t.can_undo
+                                  ? 'text-zinc-300 hover:text-emerald-400 hover:bg-emerald-950/40'
+                                  : 'text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800'
+                              }`}
+                              aria-label={`Deshacer la venta de ${t.asset_name}${saleDay(t)}${t.can_undo ? '' : ': ver por qué no se puede'}`}
+                            >
+                              <Undo2 className="w-3.5 h-3.5" />
+                              <span>Deshacer</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTrade(t)}
+                              disabled={isTradeBusy}
+                              className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-950/40 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                              title="Borrar del historial"
+                              aria-label={`Borrar del historial la venta de ${t.asset_name}${saleDay(t)}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );

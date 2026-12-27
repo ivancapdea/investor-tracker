@@ -3,6 +3,9 @@ Tests del backend: python -m unittest
 Usan una base temporal y sustituyen las APIs externas; nunca tocan inversiones.db.
 """
 import asyncio
+import itertools
+import json
+import math
 import os
 import sqlite3
 import tempfile
@@ -17,13 +20,16 @@ from urllib.parse import quote
 _tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
 os.environ["INVESTOR_DB_PATH"] = str(Path(_tmp.name) / "test.db")
 
+from anyio.from_thread import start_blocking_portal  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import event  # noqa: E402
 
 import api_manager  # noqa: E402
 import database  # noqa: E402
 import importar_datos  # noqa: E402
 import main  # noqa: E402
 from database import AlertEvent, AppSetting, CryptoInvestment, PortfolioSnapshot, PriceAlert, PriceHistory, RealizedTrade, SessionLocal, SkinInvestment, StablecoinBalance  # noqa: E402
+from routers import investments  # noqa: E402
 from routers.investments import API_VERSION  # noqa: E402
 from services import alerts, news, notifications, portfolio_service as ps, price_series  # noqa: E402
 
@@ -91,6 +97,8 @@ class AppTestCase(unittest.TestCase):
             self.addCleanup(p.stop)
         self.addCleanup(self.wait_idle)
         self.client = TestClient(main.app, base_url="http://localhost:8000", client=("127.0.0.1", 5000))
+        # Un solo bucle de asyncio por test: abrir uno en cada petición puede colgarse en Windows
+        self.client.portal = self.enterContext(start_blocking_portal())
 
     def wait_idle(self):
         deadline = time.monotonic() + 10
@@ -999,6 +1007,688 @@ class BackupTests(AppTestCase):
         self.assertEqual(self.portfolio()["skins"][0]["market_hash_name"], "Caja")
 
 
+class UndoTests(AppTestCase):
+    """Deshacer una venta. Los ID son los de docs/SPEC.md."""
+
+    CONDITIONS = {
+        "crypto": ("coin_id", "symbol", "buy_price", "paid_price_eur", "buy_fx_rate", "buy_fx_estimated", "buy_date",
+                   "coingecko_id"),
+        "skin": ("market_hash_name", "wear", "float_value", "buy_price", "buy_date"),
+    }
+    MODELS = {"crypto": CryptoInvestment, "skin": SkinInvestment}
+    REPEATS = 20
+
+    def tearDown(self):
+        # IF-07: ninguna copia exportada por la app se rechaza
+        self.assertEqual(self.restore(self.backup()).status_code, 200)
+
+    def post_sale(self, tipo, item, amount, **body):
+        body = dict(amount_sold=amount, sell_price=20) | body
+        return self.client.post(f"/api/inversiones/{tipo}/{item}/vender", json=body)
+
+    def sell(self, tipo, item, amount, **body):
+        r = self.post_sale(tipo, item, amount, **body)
+        self.assertEqual(r.status_code, 200, r.text)
+        return next(t for t in self.trades() if t["id"] == r.json()["trade_id"])
+
+    def trades(self):
+        return self.client.get("/api/inversiones?passive=true").json()["realized_trades"]
+
+    def post_undo(self, trade):
+        return self.client.post(f"/api/realized-trades/{trade['id']}/deshacer", json={"sale_ref": trade["sale_ref"]})
+
+    def undo(self, trade):
+        r = self.post_undo(trade)
+        self.wait_idle()
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def forget(self, trade):
+        return self.client.delete(f"/api/realized-trades/{trade['id']}", params={"sale_ref": trade["sale_ref"]})
+
+    def edit(self, tipo, item, **body):
+        self.assertEqual(self.client.put(f"/api/inversiones/{tipo}/{item}", json=body).status_code, 200)
+        self.wait_idle()
+
+    def lots(self, tipo):
+        with SessionLocal() as s:
+            return s.query(self.MODELS[tipo]).order_by(self.MODELS[tipo].id).all()
+
+    def amounts(self, tipo="skin"):
+        return [(lot.amount, lot.fee_eur or 0) for lot in self.lots(tipo)]
+
+    def conditions(self, tipo, lot):
+        return {field: getattr(lot, field) for field in self.CONDITIONS[tipo]}
+
+    def clear(self):
+        with SessionLocal.begin() as s:
+            for model in MODELS[:3]:
+                s.query(model).delete()
+
+    def rows(self, *models):
+        with SessionLocal() as s:
+            return [[getattr(row, c.name) for c in m.__table__.columns]
+                    for m in models for row in s.query(m).order_by(*m.__table__.primary_key)]
+
+    def backup(self):
+        return self.client.get("/api/export/json").json()
+
+    def restore(self, copy):
+        # Con json.dumps, NaN e infinito llegan al servidor como texto
+        return self.client.post("/api/import/json", content=json.dumps(copy), headers={"Content-Type": "application/json"})
+
+    def old_trade(self):
+        return self.add(RealizedTrade, asset_type="skin", asset_name="Caja", amount_sold=1, buy_price_eur=1,
+                        sell_price_eur=2, pnl_eur=1, pnl_percentage=100)
+
+    # ---------------------------------------------------------- volver a la cartera
+
+    def test_req01_se_puede_deshacer_tambien_despues_de_reiniciar(self):
+        trade = self.sell("crypto", self.crypto(), 1)
+        self.assertTrue(trade["can_undo"])
+        with TestClient(main.app, base_url="http://localhost:8000", client=("127.0.0.1", 5000)):
+            self.assertEqual(self.trades(), [trade])
+        self.undo(trade)
+        self.assertEqual(self.amounts("crypto"), [(1, 0)])
+
+    def test_req02_una_venta_total_recrea_la_compra(self):
+        def realized():
+            ps.record_daily_snapshot()
+            with SessionLocal() as s:
+                return s.query(PortfolioSnapshot).one().realized_pnl_eur
+
+        bought = {
+            "crypto": dict(coin_id="btc", symbol="BTC", amount=0.7, buy_price=100, buy_currency="EUR",
+                           buy_date="2024-01-02", fee_eur=1.3),
+            "skin": dict(market_hash_name="AK-47 | Redline", wear="Field-Tested", float_value=0.1234567890123, amount=3,
+                         buy_price=9.99, buy_date="2024-01-02", fee_eur=0.7),
+        }
+        for tipo, values in bought.items():
+            item = self.post(tipo=tipo, **values).json()["id"]
+            [before] = self.lots(tipo)
+            trade = self.sell(tipo, item, values["amount"], fee_eur=2)
+            self.assertEqual((self.lots(tipo), realized()), ([], trade["pnl_eur"]))
+            r = self.undo(trade)
+            [after] = self.lots(tipo)
+            self.assertEqual((r["result"], r["id"], r["tipo"]), ("recreated", after.id, tipo))
+            self.assertEqual(self.conditions(tipo, after), self.conditions(tipo, before))
+            self.assertEqual((after.amount, after.fee_eur), (before.amount, before.fee_eur))
+            self.assertEqual((self.trades(), realized()), ([], 0))
+
+    def test_req03_una_venta_parcial_se_suma_a_su_compra(self):
+        item = self.skin(amount=4, fee_eur=8)
+        trade = self.sell("skin", item, 1, fee_eur=1)
+        r = self.undo(trade)
+        self.assertEqual((r["result"], r["id"]), ("merged", item))
+        self.assertEqual(r["message"], "Venta deshecha: 1 u. de Caja, de vuelta en su compra.")
+        self.assertEqual(self.amounts(), [(4, 8)])
+
+    def test_req04_si_la_compra_se_edito_vuelve_aparte(self):
+        original = dict(amount=3, buy_price=10, buy_date="2024-01-02")
+        for change in (dict(buy_price=11), dict(buy_date="2024-01-03")):
+            with self.subTest(change):
+                self.clear()
+                item = self.skin(amount=4, buy_date="2024-01-02")
+                trade = self.sell("skin", item, 1)
+                self.edit("skin", item, **original | change)
+                r = self.undo(trade)
+                self.assertEqual((r["result"], r["message"]), (
+                    "separate", "Venta deshecha: la compra de Caja se había editado; 1 u. añadidas como compra aparte."))
+                self.assertEqual([(x.amount, x.buy_price, x.buy_date) for x in self.lots("skin")],
+                                 [tuple((original | change).values()), (1, 10, "2024-01-02")])
+
+    def test_req04_cada_condicion_cuenta(self):
+        bought = {
+            "crypto": dict(amount=4, paid_price_eur=90, buy_fx_estimated=False, buy_date="2024-01-02"),
+            "skin": dict(amount=4, wear="Field-Tested", float_value=0.1, buy_date="2024-01-02"),
+        }
+        changes = {
+            "crypto": dict(coin_id="ethereum", symbol="ETH", buy_price=101, paid_price_eur=91, buy_fx_rate=0.8,
+                           buy_fx_estimated=True, buy_date="2024-01-03"),
+            "skin": dict(market_hash_name="Otra", wear="Minimal Wear", float_value=0.2, buy_price=11, buy_date="2024-01-03"),
+        }
+        for tipo, model in self.MODELS.items():
+            for field, value in changes[tipo].items():
+                with self.subTest(tipo=tipo, field=field):
+                    self.clear()
+                    item = getattr(self, tipo)(**bought[tipo])
+                    original = self.conditions(tipo, self.get(model, item))
+                    trade = self.sell(tipo, item, 1)
+                    with SessionLocal.begin() as s:
+                        setattr(s.get(model, item), field, value)
+                    [edited] = self.rows(model)
+                    self.assertEqual(self.undo(trade)["result"], "separate")
+                    self.assertEqual(self.rows(model)[0], edited)
+                    [_, separate] = self.lots(tipo)
+                    self.assertEqual((separate.amount, self.conditions(tipo, separate)), (1, original))
+
+    def test_req04_si_la_compra_se_borro_vuelve_solo_lo_vendido(self):
+        item = self.skin(amount=4)
+        trade = self.sell("skin", item, 1)
+        self.client.delete(f"/api/inversiones/skin/{item}")
+        self.assertEqual(self.undo(trade)["message"], "Venta deshecha: compra de Caja creada de nuevo, con 1 u.")
+        self.assertEqual(self.amounts(), [(1, 0)])
+
+    def test_req04_quitar_un_float_de_cero_es_editar(self):
+        for start, change, result in ((dict(float_value=0.0), dict(float_value=None), "separate"),
+                                      (dict(wear=""), dict(wear=None), "merged")):
+            item = self.skin(amount=2, **start)
+            trade = self.sell("skin", item, 1)
+            self.edit("skin", item, amount=1, buy_price=10, **change)
+            self.assertEqual(self.undo(trade)["result"], result)
+
+    def test_req05_cambiar_unidades_o_comision_no_es_editar(self):
+        # El formulario devuelve el precio de las skins con 10 decimales
+        for price in (10, 1 / 30):
+            with self.subTest(price):
+                self.clear()
+                item = self.skin(amount=4, buy_price=price)
+                trade = self.sell("skin", item, 1)
+                shown = self.portfolio()["skins"][0]["buy_price_eur"]
+                self.edit("skin", item, amount=5, buy_price=shown, fee_eur=3)
+                self.assertEqual(self.undo(trade)["result"], "merged")
+                self.assertEqual(self.amounts(), [(6, 3)])
+
+    def test_req06_nunca_se_suma_a_otra_compra(self):
+        for name in ("Otra", "Caja"):
+            with self.subTest(name):
+                self.clear()
+                item = self.skin(amount=2)
+                trade = self.sell("skin", item, 2)
+                self.assertEqual(self.skin(market_hash_name=name, amount=5), item)
+                self.assertEqual(self.undo(trade)["result"], "recreated")
+                self.assertEqual([(x.market_hash_name, x.amount) for x in self.lots("skin")], [(name, 5), ("Caja", 2)])
+
+    def test_req06_ni_tras_reemplazar_la_cartera(self):
+        item = self.skin(amount=4)
+        trade = self.sell("skin", item, 1)
+        importar_datos.replace_positions([dict(market_hash_name="Caja", amount=3, buy_price=10)], [])
+        self.assertEqual(self.lots("skin")[0].id, item)
+        self.assertEqual(self.undo(trade)["result"], "recreated")
+        self.assertEqual(self.amounts(), [(3, 0), (1, 0)])
+
+    def test_req07_en_cualquier_orden_queda_una_compra(self):
+        cases = (
+            ("crypto", dict(amount=0.3, fee_eur=0.7), (0.1, 0.1, 0.1)),
+            ("crypto", dict(amount=10_000_000, buy_price=0.00001, fee_eur=3.3),
+             (1234567.891234, 5000000.123456, 3765431.98531)),
+            ("skin", dict(amount=5, fee_eur=1), (2, 2, 1)),
+        )
+        orders = itertools.permutations(range(3))
+        for (tipo, values, parts), order, sell_again in itertools.product(cases, orders, (False, True)):
+            with self.subTest(parts=parts, order=order, sell_again=sell_again):
+                self.clear()
+                item = getattr(self, tipo)(**values)
+                [before] = self.lots(tipo)
+                sales = [self.sell(tipo, item, part) for part in parts]
+                self.assertEqual(self.lots(tipo), [])
+                for n in order:
+                    lot = self.undo(sales[n])["id"]
+                    if sell_again:
+                        self.undo(self.sell(tipo, lot, parts[n]))
+                [after] = self.lots(tipo)
+                self.assertEqual(self.conditions(tipo, after), self.conditions(tipo, before))
+                self.assertTrue(math.isclose(after.amount, before.amount, rel_tol=1e-9))
+                self.assertAlmostEqual(after.fee_eur, before.fee_eur, delta=0.0001)
+                self.assertIs(type(after.amount), type(before.amount))  # REQ-09: skins, enteras
+
+    def test_req07_compra_sin_cambio_guardado(self):
+        def restart():
+            ps.backfill_buy_fx_rates()
+
+        def restore():
+            self.assertEqual(self.restore(self.backup()).status_code, 200)
+
+        for fill_rate, order in itertools.product((restart, restore), (None, (0, 1), (1, 0))):
+            with self.subTest(fill_rate=fill_rate.__name__, order=order):
+                self.clear()
+                item = self.crypto(amount=4, buy_fx_rate=None)
+                sales = [self.sell("crypto", item, 1)]
+                fill_rate()
+                if order is None:
+                    self.assertIn("de vuelta en su compra", self.undo(sales[0])["message"])
+                else:
+                    sales.append(self.sell("crypto", item, 3))
+                    for n in order:
+                        self.undo(sales[n])
+                [lot] = self.lots("crypto")
+                self.assertEqual((lot.amount, lot.buy_fx_rate, lot.buy_fx_estimated), (4, 0.9, True))
+
+    def test_req08_vuelve_el_resto_que_se_descarta_al_vender(self):
+        self.undo(self.sell("crypto", self.crypto(fee_eur=5), 0.999999995))
+        [lot] = self.lots("crypto")
+        self.assertAlmostEqual(lot.amount, 1, delta=1e-12)
+        self.assertEqual(lot.fee_eur, 5)
+
+    def test_req09_las_skins_vuelven_enteras(self):
+        item = self.skin(amount=3)
+        for amount in (1, 3):  # sumada y recreada
+            self.undo(self.sell("skin", item, amount))
+            with database.engine.connect() as c:
+                stored = c.execute(database.text("select amount, typeof(amount) from skin_investments")).all()
+            self.assertEqual(stored, [(3, "integer")])
+            self.assertIs(type(self.portfolio()["skins"][0]["amount"]), int)
+            item = self.lots("skin")[0].id
+
+    def test_req10_un_fallo_no_deja_nada_a_medias(self):
+        def fail(session):
+            raise RuntimeError("corte")
+
+        for amount in (1, 2):
+            trade = self.sell("skin", self.skin(amount=2, fee_eur=1), amount)
+            before = self.rows(*MODELS)
+            event.listen(SessionLocal, "before_commit", fail)
+            try:
+                with self.assertRaisesRegex(RuntimeError, "corte"):
+                    self.post_undo(trade)
+            finally:
+                event.remove(SessionLocal, "before_commit", fail)
+            self.assertEqual(self.rows(*MODELS), before)
+            self.undo(trade)  # y la base no queda bloqueada
+
+    def test_req11_una_venta_sin_datos_no_se_deshace(self):
+        self.skin(amount=3)
+        self.old_trade()
+        [trade] = self.trades()
+        self.assertFalse(trade["can_undo"])
+        before = self.rows(*MODELS)
+        r = self.post_undo(trade)
+        self.assertEqual((r.status_code, r.json()["detail"]), (409, (
+            "Esta venta se registró antes de que la app pudiera deshacerlas. "
+            "Si fue un error, añade las unidades a mano y borra la venta del historial.")))
+        self.assertEqual(self.rows(*MODELS), before)
+        self.assertEqual(self.forget(trade).status_code, 200)
+        self.assertEqual(self.trades(), [])
+
+    def test_req12_borrar_del_historial_no_toca_la_cartera(self):
+        item = self.skin(amount=4)
+        for delete in (self.forget, lambda trade: self.client.delete(f"/api/realized-trades/{trade['id']}")):
+            trade = self.sell("skin", item, 1)
+            before = self.rows(SkinInvestment)
+            r = delete(trade)
+            self.assertEqual((r.status_code, r.json()), (200, {"status": "deleted", "id": trade["id"]}))
+            self.assertEqual((self.trades(), self.rows(SkinInvestment)), ([], before))
+
+    # ---------------------------------------------------------- precios, snapshots y alertas
+
+    PRICED = dict(coingecko_id="bitcoin", last_price_usd=200, last_price_eur=180, price_changes_json='{"1d": 1}')
+
+    def test_req13_recreada_sin_red_se_valora_a_su_coste(self):
+        old = datetime.utcnow() - timedelta(days=3)
+        self.undo(self.sell("crypto", self.crypto(**self.PRICED, prices_updated_at=old, fee_eur=5), 1))
+        c = self.portfolio()["cryptos"][0]
+        fields = ("total_value_eur", "pnl_eur", "current_price_eur", "prices_updated_at", "price_stale")
+        self.assertEqual([c[field] for field in fields], [95, 0, 0, None, False])
+
+    def test_req13_recreada_consulta_solo_su_precio(self):
+        trade = self.sell("crypto", self.crypto(**self.PRICED), 1)
+        self.crypto(coin_id="ethereum", symbol="ETH")
+        self.net.coins = {"bitcoin": {"usd": 300, "eur": 270}}
+        started = datetime.utcnow()
+        with mock.patch.object(ps.api_client, "get_crypto_prices", wraps=ps.api_client.get_crypto_prices) as fetch:
+            item = self.undo(trade)["id"]
+        fetch.assert_called_once_with(["bitcoin"])
+        c = self.get(CryptoInvestment, item)
+        self.assertEqual(c.last_price_eur, 270)
+        self.assertGreaterEqual(c.prices_updated_at, started)
+
+    def test_req13_al_sumarse_no_cambian_los_precios(self):
+        updated = datetime.utcnow() - timedelta(minutes=5)
+        item = self.crypto(**self.PRICED, amount=2, prices_updated_at=updated)
+        self.undo(self.sell("crypto", item, 1))
+        c = self.get(CryptoInvestment, item)
+        self.assertEqual((c.amount, c.last_price_eur, c.prices_updated_at), (2, 180, updated))
+        self.assertEqual(self.net.urls, [])
+
+    def test_req14_conserva_el_identificador_verificado(self):
+        for coins in (None, {}):  # sin red, y con una respuesta sin esa moneda
+            self.net.coins = coins
+            item = self.crypto(coin_id="mia", symbol="MIA", coingecko_id="moneda-verificada")
+            before = self.portfolio()["cryptos"][0]["asset_key"]
+            self.undo(self.sell("crypto", item, 1))
+            after = self.portfolio()["cryptos"][0]["asset_key"]
+            self.assertEqual((before, after), ("moneda-verificada", "moneda-verificada"))
+            self.clear()
+
+    def test_req15_solo_se_recalcula_el_snapshot_de_hoy(self):
+        S = PortfolioSnapshot
+
+        def snapshots():
+            with SessionLocal() as s:
+                return s.query(S.date, S.total_value_eur, S.total_invested_eur, S.realized_pnl_eur,
+                               S.min_value_eur, S.max_value_eur).order_by(S.date).all()
+
+        today = f"{datetime.utcnow():%Y-%m-%d}"
+        self.add(S, date="2024-01-02", total_value_eur=7, min_value_eur=6, max_value_eur=8, total_invested_eur=5,
+                 crypto_value_eur=7, skins_value_eur=0, realized_pnl_eur=3)
+        past = snapshots()
+        for amount in (1, 2):  # sumada y recreada
+            item = self.skin(amount=2, last_steam_price=15, prices_updated_at=datetime.utcnow())
+            ps.record_daily_snapshot()
+            trade = self.sell("skin", item, amount)
+            ps.record_daily_snapshot()
+            self.assertEqual(snapshots()[1][1:4], (30 - 15 * amount, 20 - 10 * amount, 10 * amount))
+            self.undo(trade)
+            self.portfolio()
+            value = 30 if amount == 1 else 20  # recreada y sin red, vale su coste
+            self.assertEqual(snapshots(), [*past, (today, value, 20, 0, 30 - 15 * amount, 30)])
+            self.clear()
+
+    def test_req16_no_toca_las_alertas_ni_el_historico(self):
+        item = self.crypto(**self.PRICED, prices_updated_at=datetime.utcnow())
+        ps.seed_price_history()
+        body = {"asset_type": "crypto", "asset_key": "bitcoin", "target_eur": 500}
+        self.assertEqual(self.client.post("/api/alertas", json=body).status_code, 201)
+        self.add(AlertEvent, kind="move", asset_type="crypto", asset_key="bitcoin", asset_name="BTC", direction="up",
+                 price_eur=180)
+        before = self.rows(PriceAlert, AlertEvent, PriceHistory)
+        self.assertEqual(len(before), 3)
+        trade = self.sell("crypto", item, 1)
+        with mock.patch("routers.investments.start_refresh") as refresh:
+            item = self.undo(trade)["id"]
+        refresh.assert_called_once_with("crypto", ids=[item], force=True)
+        self.assertEqual(self.rows(PriceAlert, AlertEvent, PriceHistory), before)
+
+        def alert_price():
+            return self.client.get("/api/alertas").json()["alerts"][0]["price_eur"]
+
+        self.assertIsNone(alert_price())
+        self.net.coins = {"bitcoin": {"usd": 300, "eur": 270}}
+        ps.refresh_crypto_prices(ids=[item], force=True)
+        self.assertEqual(alert_price(), 270)
+
+    # ---------------------------------------------------------- concurrencia
+
+    def at_once(self, *requests):
+        """Lanza las peticiones a la vez y devuelve sus códigos, ordenados."""
+        barrier, codes = threading.Barrier(len(requests)), [0] * len(requests)
+
+        def run(n):
+            barrier.wait()
+            try:
+                codes[n] = requests[n]().status_code
+            except Exception:  # un error 500 llega como excepción
+                codes[n] = 500
+
+        threads = [threading.Thread(target=run, args=(n,)) for n in range(len(requests))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.wait_idle()
+        return sorted(codes)
+
+    def total(self, tipo):
+        return sum(x.amount for x in self.lots(tipo)) + sum(t["amount_sold"] for t in self.trades())
+
+    def test_tim01_una_venta_se_deshace_una_sola_vez(self):
+        for tipo, sold in itertools.product(("crypto", "skin"), (1, 4)):  # sumada y recreada
+            with self.subTest(tipo=tipo, sold=sold):
+                for _ in range(self.REPEATS):
+                    self.clear()
+                    trade = self.sell(tipo, getattr(self, tipo)(amount=4), sold)
+                    self.assertEqual(self.at_once(*[lambda: self.post_undo(trade)] * 2), [200, 404])
+                    self.assertEqual((self.amounts(tipo), self.trades()), ([(4, 0)], []))
+
+    def test_tim01_deshacer_y_borrar_a_la_vez(self):
+        for _ in range(self.REPEATS):
+            self.clear()
+            trade = self.sell("skin", self.skin(amount=4), 1)
+            codes = {}
+
+            def undo():
+                codes["undo"] = self.post_undo(trade)
+                return codes["undo"]
+
+            self.assertEqual(self.at_once(undo, lambda: self.forget(trade)), [200, 404])
+            left = 4 if codes["undo"].status_code == 200 else 3
+            self.assertEqual((self.amounts(), self.trades()), ([(left, 0)], []))
+
+    def test_tim02_no_confunde_una_venta_con_otra_del_mismo_id(self):
+        same = dict(sold_on="2024-02-01")  # misma hora: solo las distingue su identificador
+        others = (same, same | dict(sell_price=21), same | dict(amount=2))
+        for tipo, other in itertools.product(("crypto", "skin"), others):
+            with self.subTest(tipo=tipo, other=other):
+                self.clear()
+                item = getattr(self, tipo)(amount=4)
+                seen = self.sell(tipo, item, 1, **same)
+                self.undo(seen)
+                current = self.sell(tipo, item, **dict(amount=1) | other)
+                self.assertEqual(current["id"], seen["id"])
+                before = self.rows(*MODELS)
+                self.assertEqual([self.post_undo(seen).status_code, self.forget(seen).status_code], [409, 409])
+                self.assertEqual(self.rows(*MODELS), before)
+
+    def test_tim02_protege_tambien_las_ventas_antiguas(self):
+        item = self.old_trade()
+        [seen] = self.trades()
+        self.forget(seen)
+        self.assertEqual(self.old_trade(), item)
+        self.assertEqual(self.forget(seen).status_code, 409)
+        self.assertEqual(len(self.trades()), 1)
+
+    def test_tim02_la_referencia_de_una_venta_antigua_es_una_huella_estable(self):
+        self.old_trade()
+        [trade] = self.trades()
+        # Viaja en la URL al borrar, que el servidor escribe en su registro: sin datos legibles
+        self.assertRegex(trade["sale_ref"], r"^[0-9a-f]{32}$")
+        database.engine.dispose()
+        self.assertEqual(self.trades(), [trade])
+        self.assertEqual(self.restore(self.backup()).status_code, 200)
+        self.assertEqual(self.trades(), [trade])
+        self.assertEqual(self.forget(trade).status_code, 200)
+
+    def test_tim03_deshacer_y_vender_a_la_vez(self):
+        for tipo in ("crypto", "skin"):
+            pairs = {
+                "deshacer y vender": lambda item, a, b: (lambda: self.post_undo(a),
+                                                         lambda: self.post_sale(tipo, item, 1)),
+                "deshacer dos": lambda item, a, b: (lambda: self.post_undo(a), lambda: self.post_undo(b)),
+                "vender dos": lambda item, a, b: [lambda: self.post_sale(tipo, item, 1)] * 2,
+            }
+            for name, pair in pairs.items():
+                with self.subTest(tipo=tipo, pair=name):
+                    for _ in range(self.REPEATS):
+                        self.clear()
+                        item = getattr(self, tipo)(amount=6)
+                        requests = pair(item, self.sell(tipo, item, 1), self.sell(tipo, item, 1))
+                        self.assertEqual(self.at_once(*requests), [200, 200])
+                        self.assertEqual((len(self.lots(tipo)), self.total(tipo)), (1, 6))
+
+    def test_tim03_dos_ventas_a_la_vez_no_venden_de_mas(self):
+        cases = ((1, [200, 200], 2), (3, [200, 400], 1))
+        for tipo, (sold, codes, left) in itertools.product(("crypto", "skin"), cases):
+            with self.subTest(tipo=tipo, sold=sold):
+                for _ in range(self.REPEATS):
+                    self.clear()
+                    item = getattr(self, tipo)(amount=4)
+                    self.assertEqual(self.at_once(*[lambda: self.post_sale(tipo, item, sold)] * 2), codes)
+                    self.assertEqual((self.amounts(tipo), self.total(tipo)), ([(left, 0)], 4))
+
+    def undo_while_waiting(self, target, name, result, slow, trade):
+        """Deshace la venta mientras slow() espera la respuesta de target.name."""
+        waiting, answer = threading.Event(), threading.Event()
+
+        def fetch(*args):
+            waiting.set()
+            answer.wait(10)
+            return result
+
+        with mock.patch.object(target, name, fetch):
+            thread = threading.Thread(target=slow)
+            thread.start()
+            try:
+                self.assertTrue(waiting.wait(5))
+                started = time.monotonic()
+                r = self.post_undo(trade)
+                elapsed = time.monotonic() - started
+            finally:
+                answer.set()
+                thread.join()
+        self.wait_idle()
+        self.assertEqual(r.status_code, 200)
+        self.assertLess(elapsed, 2)
+
+    def test_tim04_no_espera_a_la_consulta_de_precios(self):
+        item = self.crypto(coin_id="bitcoin", amount=4)
+        trade = self.sell("crypto", item, 1)
+        prices = {"bitcoin": {"usd": 300, "eur": 270, "change_24h": 0}}, True
+        self.undo_while_waiting(ps.api_client, "get_crypto_prices", prices,
+                                lambda: ps.refresh_crypto_prices(force=True), trade)
+        c = self.get(CryptoInvestment, item)
+        self.assertEqual((c.amount, c.last_price_eur), (4, 270))
+
+    def test_tim04_no_espera_a_una_venta_que_consulta_el_cambio(self):
+        item = self.crypto(amount=2)
+        trade = self.sell("skin", self.skin(amount=3), 1)
+        self.undo_while_waiting(investments, "get_usd_to_eur_rate", 0.9,
+                                lambda: self.post_sale("crypto", item, 1), trade)
+        self.assertEqual((self.amounts(), self.amounts("crypto")), ([(3, 0)], [(1, 0)]))
+
+    def test_tim04_no_toma_el_precio_de_otro_activo(self):
+        trade = self.sell("crypto", self.crypto(), 1)
+        other = self.crypto(coin_id="ethereum", symbol="ETH")
+
+        def fetch(ids):
+            self.client.delete(f"/api/inversiones/crypto/{other}")
+            with mock.patch("routers.investments.start_refresh"):
+                self.assertEqual(self.post_undo(trade).json()["id"], other)
+            return {"ethereum": {"usd": 5, "eur": 4, "change_24h": 0}}, True
+
+        with mock.patch.object(ps.api_client, "get_crypto_prices", fetch):
+            ps.refresh_crypto_prices(force=True)
+        c = self.get(CryptoInvestment, other)
+        self.assertEqual((c.symbol, c.last_price_eur), ("BTC", None))
+
+    # ---------------------------------------------------------- API y copia JSON
+
+    def test_if01_errores_y_acceso(self):
+        trade = self.sell("skin", self.skin(amount=1234), 1234)
+        url, body = f"/api/realized-trades/{trade['id']}/deshacer", {"sale_ref": trade["sale_ref"]}
+        self.assertEqual(self.client.post(url, json={}).status_code, 422)
+        with mock.patch.dict(os.environ, {"APP_ACCESS_TOKEN": "clave"}):
+            remote = TestClient(main.app, base_url="http://192.168.1.10:8000", client=("192.168.1.50", 5000))
+            self.assertEqual(remote.post(url, json=body).status_code, 401)
+        self.assertEqual(self.client.post(url, json=body, headers={"Origin": "https://evil.example"}).status_code, 403)
+        self.assertEqual(self.trades(), [trade])
+        self.undo(trade)
+        r = self.post_undo(trade)
+        self.assertEqual((r.status_code, r.json()["detail"]), (
+            404, f"Operación con ID {trade['id']} no encontrada. Puede que ya se haya deshecho o borrado."))
+
+    def test_if01_el_mensaje_escribe_las_unidades_en_espanol(self):
+        for amount, text in ((1234567.5, "1.234.567,5"), (0.00012345, "0,00012345"), (100, "100")):
+            item = self.crypto(amount=amount * 2)
+            self.assertEqual(self.undo(self.sell("crypto", item, amount))["message"],
+                             f"Venta deshecha: {text} u. de BTC, de vuelta en su compra.")
+
+    def sell_some(self):
+        """Dos compras con todos sus datos y varias ventas, una de ellas total."""
+        coin = self.crypto(amount=1 / 3, buy_price=100 / 7, paid_price_eur=90 / 7, buy_date="2024-01-02", fee_eur=0.1,
+                           buy_fx_estimated=False, coingecko_id="bitcoin")
+        skin = self.skin(amount=4, fee_eur=8, wear="Field-Tested", float_value=0.1234567890123456)
+        self.sell("crypto", coin, 0.1)
+        self.sell("crypto", coin, self.lots("crypto")[0].amount)
+        self.sell("skin", skin, 1)
+
+    def test_if05_la_copia_conserva_los_datos_para_deshacer(self):
+        self.sell_some()
+        self.sell("crypto", self.crypto(amount=2, buy_fx_rate=None), 1)
+        before = self.backup()
+        self.assertEqual(self.restore(before).status_code, 200)
+        after = self.backup()
+        for old, new in zip(before["crypto_investments"], after["crypto_investments"], strict=True):
+            self.assertEqual((new.pop("buy_fx_rate"), new.pop("buy_fx_estimated")), (0.9, True))
+            self.assertEqual((old.pop("buy_fx_rate"), old.pop("buy_fx_estimated")), (None, None))
+        for key in ("crypto_investments", "skin_investments", "realized_trades"):
+            self.assertTrue(before[key])
+            self.assertEqual(before[key], after[key])
+        for trade in self.trades():
+            self.undo(trade)
+        self.assertEqual(self.amounts(), [(4, 8)])
+        self.assertEqual([x.amount for x in self.lots("crypto")], [2, 1 / 3])
+
+    def test_if05_la_copia_es_de_un_solo_instante(self):
+        item = self.skin(amount=4)
+        sale = threading.Thread(target=self.post_sale, args=("skin", item, 1))
+
+        def sell_meanwhile(conn, cursor, statement, *args):
+            # Las compras ya se han leído y las ventas todavía no
+            if "FROM realized_trades" in statement and sale.ident is None:
+                sale.start()
+                sale.join(0.5)  # si la copia retiene la base, la venta termina después
+
+        event.listen(database.engine, "before_cursor_execute", sell_meanwhile)
+        try:
+            copy = self.backup()
+        finally:
+            event.remove(database.engine, "before_cursor_execute", sell_meanwhile)
+        sale.join()
+        self.assertEqual(([s["amount"] for s in copy["skin_investments"]], copy["realized_trades"]), ([4], []))
+        self.assertEqual((self.amounts(), len(self.trades())), ([(3, 0)], 1))
+
+    def test_if06_una_copia_antigua_se_restaura(self):
+        self.sell_some()
+        old = self.backup()
+        for row in old["crypto_investments"] + old["skin_investments"]:
+            del row["lot_uid"]
+        for row in old["realized_trades"]:
+            del row["undo"]
+        self.assertEqual(self.restore(old).status_code, 200)
+        self.assertEqual([t["can_undo"] for t in self.trades()], [False] * 3)
+
+    def edited_copy(self, tipo, remove=(), **change):
+        copy = self.backup()
+        undo = next(t for t in copy["realized_trades"] if t["asset_type"] == tipo)["undo"]
+        undo.update(change)
+        for field in remove:
+            del undo[field]
+        return copy
+
+    def test_if07_datos_no_validos_rechazan_la_copia_entera(self):
+        self.sell_some()
+        before = self.rows(*MODELS)
+        nan, inf = float("nan"), float("inf")
+        for tipo, change in (
+            *(("crypto", dict(amount=x)) for x in (0, -1, nan, inf)),
+            *(("skin", dict(amount=x)) for x in (0, -1, 1.5, nan, inf)),
+            *((tipo, dict(buy_price=x)) for tipo in ("crypto", "skin") for x in (-1, nan, inf)),
+            *(("crypto", dict(buy_fx_rate=x)) for x in (0, -1, nan, inf)),
+            *((tipo, dict(buy_date="ayer")) for tipo in ("crypto", "skin")),
+            *(("crypto", dict(remove=[x])) for x in ("amount", "buy_price", "coin_id", "symbol")),
+            *(("skin", dict(remove=[x])) for x in ("amount", "buy_price", "market_hash_name")),
+        ):
+            with self.subTest(tipo=tipo, change=change):
+                r = self.restore(self.edited_copy(tipo, **change))
+                self.assertEqual(r.status_code, 422)
+                self.assertIsInstance(r.json()["detail"][0]["msg"], str)
+        mixed = self.backup()
+        for row in mixed["realized_trades"]:
+            row["asset_type"] = "crypto" if row["asset_type"] == "skin" else "skin"
+        self.assertEqual(self.restore(mixed).status_code, 422)
+        self.assertEqual(self.rows(*MODELS), before)
+
+    def test_if07_los_datos_opcionales_pueden_faltar(self):
+        common = ("buy_date", "fee_eur", "lot_uid", "sale_uid")
+        for tipo, fields in (("crypto", (*common, "buy_fx_rate", "buy_fx_estimated", "paid_price_eur", "coingecko_id")),
+                             ("skin", (*common, "wear", "float_value"))):
+            for change in (dict(remove=fields), dict.fromkeys(fields)):
+                with self.subTest(tipo=tipo, change=change):
+                    self.clear()
+                    self.sell(tipo, getattr(self, tipo)(amount=2), 2)
+                    other = getattr(self, tipo)(amount=7)  # sin ventas: tampoco tiene vínculo
+                    self.assertEqual(self.restore(self.edited_copy(tipo, **change)).status_code, 200)
+                    self.assertEqual(self.undo(self.trades()[0])["result"], "recreated")
+                    self.assertEqual([x.amount for x in self.lots(tipo)], [7, 2])
+                    self.assertEqual(self.lots(tipo)[0].id, other)
+
+    def test_if07_un_numero_no_finito_en_cualquier_peticion_da_422(self):
+        for value in ("NaN", "1e999"):
+            r = self.client.post("/api/inversiones", headers={"Content-Type": "application/json"},
+                                 content=f'{{"tipo": "skin", "market_hash_name": "Caja", "amount": 1, "buy_price": {value}}}')
+            self.assertEqual((r.status_code, r.json()["detail"][0]["loc"]), (422, ["body", "buy_price"]))
+
+
 class DailyBackupTests(AppTestCase):
     def setUp(self):
         super().setUp()
@@ -1297,6 +1987,37 @@ class MigrationTests(unittest.TestCase):
             self.assertIn("buy_fx_rate", columns)
             self.assertIn("price_changes_json", columns)
             self.assertEqual(len(list((Path(folder) / "backups").glob("*.db"))), 1)
+
+    def test_if03_la_version_11_se_migra_sin_perder_datos(self):
+        added = {"crypto_investments": "lot_uid", "skin_investments": "lot_uid", "realized_trades": "undo_json"}
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            path = Path(folder) / "v11.db"
+            engine = database.create_engine(f"sqlite:///{path.as_posix()}")
+
+            def rows():
+                with engine.connect() as c:
+                    return {t: [dict(r) for r in c.execute(database.text(f"select * from {t}")).mappings()] for t in added}
+
+            with mock.patch.multiple(database, engine=engine, DB_PATH=path, BACKUP_DIR=Path(folder) / "backups"), \
+                    mock.patch("builtins.print"):
+                database.Base.metadata.create_all(engine)
+                with engine.begin() as c:
+                    for table, column in added.items():
+                        c.execute(database.text(f"alter table {table} drop column {column}"))
+                    for sql in (
+                        "crypto_investments (coin_id, symbol, amount, buy_price, buy_fx_rate) values ('btc', 'BTC', 0.1, 100, 0.9)",
+                        "skin_investments (market_hash_name, amount, buy_price, fee_eur) values ('Caja', 3, 9.99, 1.5)",
+                        "realized_trades (asset_type, asset_name, amount_sold, buy_price_eur, sell_price_eur, pnl_eur, pnl_percentage) "
+                        "values ('skin', 'Caja', 1, 1, 2, 1, 100)",
+                    ):
+                        c.execute(database.text(f"insert into {sql}"))
+                before = rows()
+                database.init_db()
+                database.init_db()
+                after = rows()
+            engine.dispose()
+            self.assertEqual(after, {t: [r | {added[t]: None} for r in before[t]] for t in added})
+            self.assertEqual(len(list((Path(folder) / "backups").glob("*pre_migracion.db"))), 1)
 
 
 if __name__ == "__main__":

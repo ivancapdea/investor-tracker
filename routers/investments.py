@@ -1,11 +1,14 @@
+import hashlib
+import json
 import math
 from datetime import date, datetime, time, timezone
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, status
 
-from database import SessionLocal, CryptoInvestment, SkinInvestment, RealizedTrade, last_daily_backup
+from database import SessionLocal, CryptoInvestment, SkinInvestment, RealizedTrade, last_daily_backup, write_session
 from api_manager import get_usd_to_eur_rate, get_usd_to_eur_rates_on, is_usd_to_eur_rate_recent
-from schemas import NuevaInversion, EditarInversion, FechasCompra, RegistrarVenta
+from schemas import NuevaInversion, EditarInversion, FechasCompra, RegistrarVenta, DeshacerVenta
 from services.portfolio_service import (
     build_active_positions,
     build_stablecoins,
@@ -22,7 +25,15 @@ from services.portfolio_service import (
 router = APIRouter(prefix="/api", tags=["Investments"])
 
 # El frontend comprueba esta versión para avisar si el servidor en marcha es antiguo
-API_VERSION = 11
+API_VERSION = 12
+
+# Condiciones de una compra: si cambian, ya no es la que se vendió. Las unidades y la comisión no cuentan.
+# Las ventas ya guardadas no tendrán una condición que se añada aquí. Y una columna nueva de la compra se
+# perderá al recrearla si no se añade también a undo_data, a schemas.py y a exports.py
+_CONDITIONS = {
+    CryptoInvestment: ("coin_id", "symbol", "buy_price", "paid_price_eur", "buy_fx_rate", "buy_fx_estimated", "buy_date"),
+    SkinInvestment: ("market_hash_name", "wear", "float_value", "buy_price", "buy_date"),
+}
 
 
 def _validate_asset_type(tipo: str) -> str:
@@ -93,6 +104,62 @@ def _set_crypto_buy_date(
     return warning
 
 
+def undo_data(record, amount: float, fee_eur: float) -> str:
+    """Datos para deshacer una venta: las columnas de la compra, con lo que la venta quita de ella."""
+    record.lot_uid = record.lot_uid or uuid4().hex
+    fields = [*_CONDITIONS[type(record)], "lot_uid"]
+    if isinstance(record, CryptoInvestment):
+        fields.append("coingecko_id")
+    data = {field: getattr(record, field) for field in fields}
+    return json.dumps({**data, "amount": amount, "fee_eur": fee_eur, "sale_uid": uuid4().hex})
+
+
+def _has_conditions(lot, undo: dict) -> bool:
+    is_crypto = isinstance(lot, CryptoInvestment)
+    # La app rellena sola el cambio que falta: entonces no indica que se haya editado
+    ignore_fx = is_crypto and not (lot.buy_fx_rate and undo["buy_fx_rate"])
+    # El formulario devuelve el precio de las skins con 10 decimales
+    tolerance = 0 if is_crypto else 1e-10
+
+    def same(field: str) -> bool:
+        now, before = getattr(lot, field), undo[field]
+        if isinstance(now, float) and isinstance(before, float):
+            return math.isclose(now, before, abs_tol=tolerance)
+        return now == before or (now in (None, "") and before in (None, ""))
+
+    return all(same(f) for f in _CONDITIONS[type(lot)] if not (ignore_fx and f.startswith("buy_fx_")))
+
+
+def _sale_ref(trade: RealizedTrade) -> str:
+    """Identifica la venta que muestra la página: SQLite reutiliza los ID."""
+    uid = json.loads(trade.undo_json)["sale_uid"] if trade.undo_json else None
+    if uid:
+        return uid
+    # Una huella y no los datos: al borrar viaja en la URL, que el servidor escribe en su registro
+    fields = (trade.sold_at, trade.asset_name, trade.amount_sold, trade.sell_price_eur, trade.pnl_eur)
+    return hashlib.sha256("|".join(map(str, fields)).encode()).hexdigest()[:32]
+
+
+def _get_trade(session, trade_id: int, sale_ref: str | None) -> RealizedTrade:
+    trade = session.get(RealizedTrade, trade_id)
+    if not trade:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Operación con ID {trade_id} no encontrada. Puede que ya se haya deshecho o borrado.",
+        )
+    if sale_ref is not None and sale_ref != _sale_ref(trade):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Esa venta ya no es la que mostraba la página. Revisa la lista e inténtalo de nuevo.",
+        )
+    return trade
+
+
+def _units(amount: float) -> str:
+    """Unidades en español, con 8 decimales como mucho: 1234567.5 -> '1.234.567,5'."""
+    return f"{amount:,.8f}".rstrip("0").rstrip(".").translate(str.maketrans(",.", ".,"))
+
+
 @router.get("/inversiones")
 def get_inversiones(force: bool = False, passive: bool = False):
     """
@@ -127,6 +194,8 @@ def get_inversiones(force: bool = False, passive: bool = False):
                 "buy_date": t.buy_date,
                 "fees_eur": t.fees_eur or 0.0,
                 "sold_at": iso_utc(t.sold_at),
+                "sale_ref": _sale_ref(t),
+                "can_undo": bool(t.undo_json),
             }
             for t in realized_trades
         ]
@@ -375,8 +444,15 @@ def delete_inversion(tipo: str, item_id: int):
 @router.post("/inversiones/{tipo}/{item_id}/vender")
 def registrar_venta(tipo: str, item_id: int, payload: RegistrarVenta):
     tipo_clean = _validate_asset_type(tipo)
-    session = SessionLocal()
-    try:
+    warning = ""
+    if tipo_clean == "crypto":
+        # Antes de bloquear la base: puede consultar la red
+        sold_on = payload.sold_on or date.today()
+        with SessionLocal() as session:
+            sell_fx, estimated = _fx_rate_for(session, sold_on)
+        warning = _fx_warning(estimated, sold_on)
+
+    with write_session() as session:
         record = _get_or_404(session, tipo_clean, item_id)
 
         # La tolerancia absorbe el error de coma flotante al vender el 100%
@@ -392,11 +468,7 @@ def registrar_venta(tipo: str, item_id: int, payload: RegistrarVenta):
                 detail=f"La fecha de venta no puede ser anterior a la de compra ({record.buy_date}).",
             )
 
-        warning = ""
         if tipo_clean == "crypto":
-            sold_on = payload.sold_on or date.today()
-            sell_fx, estimated = _fx_rate_for(session, sold_on)
-            warning = _fx_warning(estimated, sold_on)
             amount_sold = min(payload.amount_sold, record.amount)
             buy_price_eur = crypto_buy_price_eur(record, sell_fx)
             sell_price_eur = payload.sell_price * sell_fx
@@ -436,13 +508,15 @@ def registrar_venta(tipo: str, item_id: int, payload: RegistrarVenta):
 
         remaining_amount = record.amount - amount_sold
         if remaining_amount <= 1e-8:
+            trade.undo_json = undo_data(record, record.amount, record.fee_eur or 0.0)
             session.delete(record)
             remaining_amount = 0
         else:
+            trade.undo_json = undo_data(record, amount_sold, buy_fee)
             record.amount = remaining_amount
             record.fee_eur = (record.fee_eur or 0.0) - buy_fee
 
-        session.commit()
+        session.flush()
         label = "criptomoneda" if tipo_clean == "crypto" else "skin"
         return {
             "message": f"Venta de {label} registrada con éxito.{warning}",
@@ -452,22 +526,56 @@ def registrar_venta(tipo: str, item_id: int, payload: RegistrarVenta):
             "pnl_percentage": trade.pnl_percentage,
             "remaining_amount": round(remaining_amount, 8),
         }
-    finally:
-        session.close()
+
+
+@router.post("/realized-trades/{trade_id}/deshacer")
+def undo_realized_trade(trade_id: int, payload: DeshacerVenta):
+    """Quita la venta y devuelve lo vendido a su compra o, si ya no está o se ha editado, a una nueva."""
+    with write_session() as session:
+        trade = _get_trade(session, trade_id, payload.sale_ref)
+        if not trade.undo_json:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Esta venta se registró antes de que la app pudiera deshacerlas. "
+                    "Si fue un error, añade las unidades a mano y borra la venta del historial."
+                ),
+            )
+        undo = json.loads(trade.undo_json)
+        tipo = trade.asset_type
+        model = CryptoInvestment if tipo == "crypto" else SkinInvestment
+        lots = []
+        if undo["lot_uid"]:  # sin vínculo coincidirían todas las compras que tampoco lo tienen
+            lots = session.query(model).filter(model.lot_uid == undo["lot_uid"]).order_by(model.id).all()
+        lot = next((x for x in lots if _has_conditions(x, undo)), None)
+        if lot:
+            result = "merged"
+            lot.amount += undo["amount"]
+            lot.fee_eur = (lot.fee_eur or 0.0) + (undo["fee_eur"] or 0.0)
+            if tipo == "crypto" and not lot.buy_fx_rate:
+                lot.buy_fx_rate, lot.buy_fx_estimated = undo["buy_fx_rate"], undo["buy_fx_estimated"]
+        else:
+            result = "separate" if lots else "recreated"
+            lot = model(**{field: value for field, value in undo.items() if field != "sale_uid"})
+            session.add(lot)
+        session.delete(trade)
+        session.flush()
+        lot_id = lot.id
+        name = lot.symbol if tipo == "crypto" else resolve_exact_market_hash_name(lot)
+
+    if result != "merged":
+        start_refresh("crypto" if tipo == "crypto" else "skins", ids=[lot_id], force=True)
+    units = f"{_units(undo['amount'])} u."
+    messages = {
+        "merged": f"{units} de {name}, de vuelta en su compra.",
+        "recreated": f"compra de {name} creada de nuevo, con {units}",
+        "separate": f"la compra de {name} se había editado; {units} añadidas como compra aparte.",
+    }
+    return {"message": f"Venta deshecha: {messages[result]}", "result": result, "id": lot_id, "tipo": tipo}
 
 
 @router.delete("/realized-trades/{trade_id}")
-def delete_realized_trade(trade_id: int):
-    session = SessionLocal()
-    try:
-        trade = session.query(RealizedTrade).filter(RealizedTrade.id == trade_id).first()
-        if not trade:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Operación con ID {trade_id} no encontrada.",
-            )
-        session.delete(trade)
-        session.commit()
-        return {"status": "deleted", "id": trade_id}
-    finally:
-        session.close()
+def delete_realized_trade(trade_id: int, sale_ref: str | None = None):
+    with write_session() as session:
+        session.delete(_get_trade(session, trade_id, sale_ref))
+    return {"status": "deleted", "id": trade_id}

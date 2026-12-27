@@ -1,5 +1,5 @@
 from datetime import date, datetime, timedelta
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Literal, Optional, Union
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
@@ -108,6 +108,10 @@ class RegistrarVenta(BaseModel):
     fee_eur: Importe = Field(0.0, description="Comisión de la venta en EUR")
 
 
+class DeshacerVenta(BaseModel):
+    sale_ref: str = Field(..., description="sale_ref de la venta en GET /api/inversiones")
+
+
 # ------------------------------------------------------------------------------
 # Copia de seguridad JSON (GET /api/export/json y POST /api/import/json)
 # ------------------------------------------------------------------------------
@@ -117,8 +121,7 @@ class _BackupRow(BaseModel):
     model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
 
 
-class CryptoBackup(_BackupRow):
-    id: int
+class _CryptoPurchase(_BackupRow):
     coin_id: str
     symbol: str
     coingecko_id: Optional[str] = None
@@ -129,13 +132,17 @@ class CryptoBackup(_BackupRow):
     buy_fx_estimated: Optional[bool] = None
     buy_date: Optional[date] = None
     fee_eur: Optional[float] = None
+    lot_uid: Optional[str] = None
+
+
+class CryptoBackup(_CryptoPurchase):
+    id: int
     last_price_usd: Optional[float] = None
     last_price_eur: Optional[float] = None
     prices_updated_at: Optional[datetime] = None
 
 
-class SkinBackup(_BackupRow):
-    id: int
+class _SkinPurchase(_BackupRow):
     market_hash_name: str
     wear: Optional[str] = None
     float_value: Optional[float] = None
@@ -143,6 +150,11 @@ class SkinBackup(_BackupRow):
     buy_price: float = Field(ge=0)
     buy_date: Optional[date] = None
     fee_eur: Optional[float] = None
+    lot_uid: Optional[str] = None
+
+
+class SkinBackup(_SkinPurchase):
+    id: int
     last_csfloat_price: Optional[float] = None
     last_steam_price: Optional[float] = None
     last_skinport_price: Optional[float] = None
@@ -165,9 +177,16 @@ class PriceAlertBackup(_BackupRow):
     target_eur: float = Field(gt=0)
 
 
-class TradeBackup(_BackupRow):
+class CryptoUndo(_CryptoPurchase):
+    sale_uid: Optional[str] = None
+
+
+class SkinUndo(_SkinPurchase):
+    sale_uid: Optional[str] = None
+
+
+class _TradeBackup(_BackupRow):
     id: int
-    asset_type: Literal["crypto", "skin"]
     asset_name: str
     detail: Optional[str] = None
     amount_sold: float
@@ -178,6 +197,19 @@ class TradeBackup(_BackupRow):
     buy_date: Optional[date] = None
     fees_eur: Optional[float] = None
     sold_at: Optional[datetime] = None
+
+
+class CryptoTradeBackup(_TradeBackup):
+    asset_type: Literal["crypto"]
+    undo: Optional[CryptoUndo] = None  # ausente en copias antiguas
+
+
+class SkinTradeBackup(_TradeBackup):
+    asset_type: Literal["skin"]
+    undo: Optional[SkinUndo] = None
+
+
+TradeBackup = Annotated[Union[CryptoTradeBackup, SkinTradeBackup], Field(discriminator="asset_type")]
 
 
 class SnapshotBackup(_BackupRow):

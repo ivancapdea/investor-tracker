@@ -23,6 +23,7 @@ import {
   getInversiones,
   deleteInversion,
   deleteRealizedTrade,
+  undoRealizedTrade,
   getErrorMessage,
   isTokenRequired,
   saveAccessToken,
@@ -40,6 +41,7 @@ import { useRoute, type AssetRef } from './utils/useRoute';
 import type {
   InversionesResponse,
   PortfolioSummary,
+  RealizedTrade,
   ServerStatus,
   TabId,
   CryptoInvestment,
@@ -83,6 +85,8 @@ function App() {
   // Estados de Modales de Edición y Venta
   const [editingItem, setEditingItem] = useState<EditableItem | null>(null);
   const [sellingItem, setSellingItem] = useState<SellableItem | null>(null);
+  // Deshaciendo o borrando una venta: impide repetir la petición
+  const [isTradeBusy, setIsTradeBusy] = useState<boolean>(false);
 
   const { alerts, reloadAlerts } = useAlerts(data);
   // Panel de alertas: null = cerrado. assetKey rellena el activo de una alerta nueva
@@ -371,17 +375,39 @@ function App() {
     [handleRefresh]
   );
 
-  const handleDeleteTrade = useCallback(
-    async (tradeId: number) => {
+  // Acciones sobre una venta cerrada. Si fallan también se recarga: la lista puede ser antigua
+  const runTradeAction = useCallback(
+    async (action: () => Promise<string | void>, fallback: string) => {
+      setIsTradeBusy(true);
       try {
-        await deleteRealizedTrade(tradeId);
-        handleRefresh();
+        const message = await action();
+        if (message) alert(message);
       } catch (err) {
-        console.error('Error al eliminar operación cerrada:', err);
-        alert('No se pudo eliminar el registro de venta.');
+        console.error('Error en una operación cerrada:', err);
+        alert(getErrorMessage(err, fallback));
       }
+      await handleRefresh();
+      setIsTradeBusy(false);
     },
     [handleRefresh]
+  );
+
+  const handleUndoTrade = useCallback(
+    (trade: RealizedTrade) =>
+      runTradeAction(
+        async () => (await undoRealizedTrade(trade)).message,
+        'no se pudo deshacer la venta.'
+      ),
+    [runTradeAction]
+  );
+
+  const handleDeleteTrade = useCallback(
+    (trade: RealizedTrade) =>
+      runTradeAction(
+        () => deleteRealizedTrade(trade),
+        'no se pudo borrar la venta del historial.'
+      ),
+    [runTradeAction]
   );
 
   const assetPageProps = {
@@ -526,7 +552,9 @@ function App() {
                 onOpenAsset={openAsset}
                 isAnonymized={isAnonymized}
                 valuationMode={valuationMode}
+                onUndoTrade={handleUndoTrade}
                 onDeleteTrade={handleDeleteTrade}
+                isTradeBusy={isTradeBusy}
               />
             )}
 

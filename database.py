@@ -2,6 +2,7 @@ import json
 import os
 import re
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -20,6 +21,18 @@ engine = create_engine(f"sqlite:///{DB_PATH.as_posix()}", echo=False, connect_ar
 Base = declarative_base()
 SessionLocal = sessionmaker(bind=engine)
 
+
+@contextmanager
+def write_session():
+    """
+    Sesión que bloquea las demás escrituras antes de leer: lo leído sigue siendo cierto al guardar.
+    Dentro no se consulta la red ni se llama a get_usd_to_eur_rate, que confirma la sesión que recibe.
+    """
+    with SessionLocal.begin() as session:
+        session.execute(text("BEGIN IMMEDIATE"))
+        yield session
+
+
 class CryptoInvestment(Base):
     __tablename__ = 'crypto_investments'
     
@@ -36,6 +49,8 @@ class CryptoInvestment(Base):
     buy_fx_estimated = Column(Boolean, nullable=True)
     buy_date = Column(String, nullable=True)   # 'YYYY-MM-DD'
     fee_eur = Column(Float, nullable=True)     # comisión total de compra en EUR
+    # Une la compra a sus ventas, para deshacerlas. Vacío hasta la primera
+    lot_uid = Column(String, nullable=True)
     # Columnas persistentes para almacenar las últimas cotizaciones válidas
     last_price_usd = Column(Float, nullable=True)
     last_price_eur = Column(Float, nullable=True)
@@ -56,6 +71,8 @@ class SkinInvestment(Base):
     buy_price = Column(Float, nullable=False)  # precio unitario en EUR
     buy_date = Column(String, nullable=True)   # 'YYYY-MM-DD'
     fee_eur = Column(Float, nullable=True)     # comisión total de compra en EUR
+    # Une la compra a sus ventas, para deshacerlas. Vacío hasta la primera
+    lot_uid = Column(String, nullable=True)
     # Columnas persistentes para almacenar las últimas cotizaciones válidas
     last_csfloat_price = Column(Float, nullable=True)
     last_steam_price = Column(Float, nullable=True)
@@ -127,6 +144,8 @@ class RealizedTrade(Base):
     sold_at = Column(DateTime, default=datetime.utcnow)
     buy_date = Column(String, nullable=True)       # 'YYYY-MM-DD'
     fees_eur = Column(Float, nullable=True)        # comisiones de compra y venta ya descontadas del PnL
+    # Lo que la venta quitó de la compra y las condiciones de esta. Vacío: no se puede deshacer
+    undo_json = Column(Text, nullable=True)
 
 class AppSetting(Base):
     __tablename__ = 'app_settings'
@@ -202,6 +221,7 @@ _MIGRATIONS = {
         ("buy_date", "TEXT"),
         ("fee_eur", "FLOAT"),
         ("pending_prices_json", "TEXT"),
+        ("lot_uid", "TEXT"),
     ],
     "crypto_investments": [
         ("last_price_usd", "FLOAT"),
@@ -214,6 +234,7 @@ _MIGRATIONS = {
         ("fee_eur", "FLOAT"),
         ("price_changes_json", "TEXT"),
         ("paid_price_eur", "FLOAT"),
+        ("lot_uid", "TEXT"),
     ],
     "portfolio_snapshots": [
         ("min_value_eur", "FLOAT"),
@@ -222,6 +243,7 @@ _MIGRATIONS = {
     "realized_trades": [
         ("buy_date", "TEXT"),
         ("fees_eur", "FLOAT"),
+        ("undo_json", "TEXT"),
     ],
 }
 
