@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Callable, Iterable, NamedTuple, Optional
 
-from sqlalchemy import func
+from sqlalchemy import and_, func
 
 import proveedores
 from database import (
@@ -312,10 +312,20 @@ class SkinReferences(NamedTuple):
 
 def _latest_skin_prices(session, last_day: str, first_day: str = "") -> dict[str, PriceHistory]:
     """Último precio guardado de cada skin entre dos días, ambos incluidos."""
-    rows = (
-        session.query(PriceHistory)
+    # Los días se buscan en el índice: solo se lee una fila por skin, por largo que sea el histórico
+    latest = (
+        session.query(PriceHistory.asset_key, func.max(PriceHistory.day).label("day"))
         .filter(PriceHistory.asset_type == "skin", PriceHistory.day.between(first_day, last_day))
-        .order_by(PriceHistory.day)
+        .group_by(PriceHistory.asset_key)
+        .subquery()
+    )
+    rows = session.query(PriceHistory).join(
+        latest,
+        and_(
+            PriceHistory.asset_type == "skin",
+            PriceHistory.asset_key == latest.c.asset_key,
+            PriceHistory.day == latest.c.day,
+        ),
     )
     return {r.asset_key: r for r in rows}
 

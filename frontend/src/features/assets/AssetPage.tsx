@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Bell,
@@ -9,6 +9,7 @@ import {
   Plus,
   type LucideIcon,
 } from 'lucide-react';
+import { ChartSlot } from '../../components/ChartSlot';
 import { DivergingBar } from '../../components/DivergingBar';
 import { InvestmentActionMenu } from '../../components/InvestmentActionMenu';
 import { StalePriceMark } from '../../components/StalePriceMark';
@@ -20,8 +21,8 @@ import type {
 } from '../../types/api';
 import type { ValuationMode } from '../../types/investments';
 import {
-  formatMaskedAmount,
   formatDay,
+  formatMaskedAmount,
   formatMaskedCurrency,
   formatMaskedPercentage,
   formatMaskedPnl,
@@ -32,8 +33,11 @@ import {
 import type { AssetRef } from '../../utils/navigation';
 import { AlertList } from '../alerts/AlertList';
 import type { AssetDetail } from './assetDetail';
-import { PriceHistoryChart } from './PriceHistoryChart';
 import { usePriceHistory } from './usePriceHistory';
+
+const PriceHistoryChart = lazy(async () => ({
+  default: (await import('./PriceHistoryChart')).PriceHistoryChart,
+}));
 
 type AssetItem = CryptoInvestment | SkinInvestment;
 
@@ -256,15 +260,17 @@ export function AssetPage<Item extends AssetItem>({
       {/* Precio */}
       <section className={`p-4 sm:p-5 ${CARD}`}>
         {points.length > 1 ? (
-          <PriceHistoryChart
-            points={points}
-            averageCost={averageCost}
-            purchases={purchases}
-            undatedCount={lots.length - purchases.length}
-            highlightedId={highlightedId}
-            sourceNote={describeSources(history!.sources, isNet)}
-            isAnonymized={isAnonymized}
-          />
+          <ChartSlot className="h-80">
+            <PriceHistoryChart
+              points={points}
+              averageCost={averageCost}
+              purchases={purchases}
+              undatedCount={lots.length - purchases.length}
+              highlightedId={highlightedId}
+              sourceNote={describeSources(history!.sources, isNet)}
+              isAnonymized={isAnonymized}
+            />
+          </ChartSlot>
         ) : (
           <div
             role="status"

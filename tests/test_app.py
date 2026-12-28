@@ -477,6 +477,22 @@ class PriceHistoryTests(AppTestCase):
         self.assertEqual((data["previous_day"], data["history_since"]), (self.day(3), self.day(5)))
         self.assertEqual([s["previous_price_eur"] for s in data["skins"]], [4, 7, None, 8])
 
+    def test_solo_lee_una_fila_por_skin_aunque_el_historico_sea_largo(self):
+        for name in ("Caja", "Otra"):
+            for days_ago in range(1, 60):
+                self.past("skin", name, days_ago, days_ago)
+        read = []
+
+        def on_load(row, _):
+            read.append((row.asset_key, row.day))
+
+        event.listen(PriceHistory, "load", on_load)
+        self.addCleanup(event.remove, PriceHistory, "load", on_load)
+        with SessionLocal() as s:
+            references = ps.load_skin_references(s)
+        self.assertEqual({r.price_eur for r in references.previous.values()}, {1})
+        self.assertLessEqual(len(read), 2 * (1 + len(ps.SKIN_CHANGE_PERIODS)))
+
     def test_sin_historico_no_hay_referencia(self):
         self.crypto(), self.skin()
         data = self.portfolio()
