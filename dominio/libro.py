@@ -194,23 +194,26 @@ def _lot(purchase: Movement, sold: list[Movement], version: str, trashed: Option
 
 
 def _check_links(movements: list[Movement]) -> None:
-    lots, known = set(), set()
+    lots, known = set(), {}
     for m in movements:
         if m.kind not in KINDS:
             raise Invalid(f"El libro tiene un movimiento de un tipo que esta versión no conoce: {m.kind}.")
         if m.kind == "purchase":
-            lots.add(m.id)
-        if m.lot_id not in lots or (m.kind == "purchase") != (m.lot_id == m.id):
+            lots.add((m.id, m.asset_type))
+        if (m.lot_id, m.asset_type) not in lots or (m.kind == "purchase") != (m.lot_id == m.id):
             raise Invalid("El libro tiene un movimiento sin su compra.")
-        if m.kind in ("correction", "void") and (m.lot_id, m.target_id) not in known:
+        target = known.get((m.lot_id, m.target_id))
+        if m.kind == "void" and not target or m.kind == "correction" and target not in ("purchase", "sale"):
             raise Invalid("El libro corrige o anula un movimiento que no existe.")
-        known.add((m.lot_id, m.id))
+        known[m.lot_id, m.id] = m.kind
 
 
 def check(lot: Lot) -> None:
     """Reglas que cumple cualquier compra. Se comprueban con el movimiento nuevo antes de guardarlo."""
     if lot.amount < 0:
         raise Invalid("No se pueden vender más unidades de las compradas.")
+    if lot.trashed and lot.sales:
+        raise Invalid("Una compra con ventas no puede estar en la papelera.")
     for sale in lot.sales:
         if lot.buy_date and sale.data.operation_on and sale.data.operation_on < lot.buy_date:
             raise Invalid(f"La fecha de compra no puede ser posterior a su venta del {sale.data.operation_on}.")

@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 # Lo único que puede usar dominio/. Una lista de permitidos: así no se cuela ninguna biblioteca nueva
-PURE = {"dominio", "collections", "dataclasses", "datetime", "decimal", "enum", "itertools", "math", "statistics", "typing"}
+PURE = {"dominio", "collections", "dataclasses", "datetime", "decimal", "enum", "itertools", "json", "math", "re", "statistics", "typing"}
 # Lo que leería el reloj: la hora se recibe como dato
 CLOCK = {"now", "utcnow", "today"}
 

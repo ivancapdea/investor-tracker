@@ -109,6 +109,14 @@ class RuleTests(unittest.TestCase):
             check_disposable(read([BUY, move("sale", "v")])["c"])
         check_disposable(read([BUY, move("sale", "v"), move("void", "a", target="v")])["c"])
 
+    def test_una_compra_con_ventas_no_esta_en_la_papelera(self):
+        with self.assertRaises(Invalid):
+            check(read([BUY, move("sale", "v"), move("void", "a", target="c")])["c"])
+
+    def test_no_se_corrige_una_anulacion(self):
+        with self.assertRaises(Invalid):
+            read([BUY, move("void", "a", target="c"), move("correction", "k", target="a")])
+
     def test_solo_los_tipos_que_se_saben_calcular(self):
         for kind in ("deposit", "swap", "otro"):
             with self.subTest(kind), self.assertRaises(Invalid):
@@ -116,7 +124,8 @@ class RuleTests(unittest.TestCase):
 
     def test_un_movimiento_sin_su_compra_no_se_acepta(self):
         for orphan in (move("sale", "v", lot="z"), move("void", "a", target="z"), move("correction", "k", target="z"),
-                       move("purchase", "x", lot="c")):
+                       move("purchase", "x", lot="c"),
+                       move("sale", "v", asset_type="skin")):
             with self.subTest(orphan.kind), self.assertRaises(Invalid):
                 read([BUY, orphan])
 
