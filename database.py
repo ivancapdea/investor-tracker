@@ -1,5 +1,4 @@
 import json
-import os
 import re
 import sqlite3
 from contextlib import contextmanager
@@ -16,13 +15,12 @@ from sqlalchemy import Boolean, CheckConstraint, create_engine, Column, Index, I
 from sqlalchemy.orm import Session, declarative_base, sessionmaker, with_loader_criteria
 from sqlalchemy.sql import visitors
 
+from configuracion import read_settings
 from dominio.decimales import as_text, exact
 from dominio.libro import KINDS, RESERVED_KINDS
 from registro import log
 
-# Ruta absoluta: la base usada no depende de la carpeta desde la que se arranque la app.
-# INVESTOR_DB_PATH permite apuntar a otra base (por ejemplo, en los tests).
-DB_PATH = Path(os.getenv("INVESTOR_DB_PATH") or Path(__file__).resolve().parent / "inversiones.db")
+DB_PATH = read_settings().db_path
 BACKUP_DIR = DB_PATH.parent / "backups"
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migraciones"
 # Copias diarias que se conservan. Las hechas antes de migrar, importar o restaurar no se borran
@@ -101,7 +99,7 @@ def portfolio_session(portfolio_id: int) -> Session:
 def write_session(portfolio_id: int | None):
     """
     Sesión que bloquea las demás escrituras antes de leer: lo leído sigue siendo cierto al guardar. Sin cartera, para
-    los datos comunes. Dentro no se consulta la red ni se llama a get_usd_to_eur_rate, que confirma la sesión que recibe.
+    los datos comunes. Dentro no se consulta la red.
     """
     with portfolio_session(portfolio_id) as session, session.begin():
         session.execute(text("BEGIN IMMEDIATE"))

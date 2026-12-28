@@ -15,8 +15,8 @@ from typing import Callable, Iterable, NamedTuple, Optional
 
 from sqlalchemy import func
 
+import proveedores
 from database import (
-    AppSetting,
     PortfolioSnapshot,
     PriceHistory,
     Quote,
@@ -26,18 +26,14 @@ from database import (
     portfolio_session,
     write_session,
 )
-from api_manager import (
-    APIManager,
-    VERIFIED_CG_MAP,
-    fetch_fresh_usd_to_eur_rate,
-    get_usd_to_eur_rate,
-)
 from dominio.activos import AssetKey, asset_key, skin_name, written_skin_name
 from dominio.decimales import exact, shown
 from dominio.libro import Lot, Movement
 from dominio.precios import expired_markets, pick_skin_price
 from dominio.valoracion import Valuation, percentage, total, value_position
+from proveedores.coingecko import VERIFIED_CG_MAP
 from registro import log
+from services import exchange, skin_prices
 from services.ledger import closed_sales, held, load_holdings, load_lots, load_quotes, record, sold_at, stamp
 
 # Antigüedad máxima de un precio antes de refrescarlo
@@ -65,8 +61,6 @@ _state_lock = threading.Lock()
 _running = {"crypto": 0, "skins": 0}
 _full_running = {"crypto": False, "skins": False}
 _last_full_start = {"crypto": 0.0, "skins": 0.0}
-
-api_client = APIManager()
 
 # Funciones que se ejecutan en el hilo del refresco cada vez que terminan de actualizarse precios
 after_refresh: list[Callable[[], None]] = []
@@ -103,6 +97,7 @@ def start_refresh(kind: str, keys: Optional[Iterable[AssetKey]] = None, force: b
 
     def run():
         try:
+            exchange.refresh_rate(force)
             refresh(force=force, keys=keys)
             for callback in after_refresh:
                 callback()
@@ -132,8 +127,10 @@ def has_stale_prices(session, kind: str) -> bool:
 
 def ensure_fresh_prices(session, force: bool = False) -> None:
     """Programa en segundo plano los refrescos necesarios. Nunca bloquea."""
+    # El cambio se actualiza en cualquiera de los dos, aunque no haya ninguna criptomoneda
+    stale = {"crypto": exchange.load_rate(session).is_stale, "skins": False}
     for kind in _ASSET_TYPE:
-        if force or has_stale_prices(session, kind):
+        if force or stale[kind] or has_stale_prices(session, kind):
             start_refresh(kind, force=force)
 
 
@@ -217,8 +214,9 @@ def refresh_crypto_prices(force: bool = False, keys: Optional[list[AssetKey]] = 
             if not targets:
                 return
 
-            prices, ok = api_client.get_crypto_prices([t["cg_id"] for t in targets.values()])
-            if not ok:
+            coingecko = proveedores.current.coingecko
+            prices = coingecko.prices([t["cg_id"] for t in targets.values()])
+            if prices is None:
                 log.warning("[Crypto Refresh] CoinGecko no disponible: se conservan precios e identificadores.")
                 return
 
@@ -229,18 +227,19 @@ def refresh_crypto_prices(force: bool = False, keys: Optional[list[AssetKey]] = 
                 if t["cg_id"] in prices or t["verified"] or t["symbol"] in VERIFIED_CG_MAP:
                     continue
                 if t["symbol"] not in discovered:
-                    discovered[t["symbol"]] = api_client.search_coingecko_id(t["symbol"]) or ""
+                    discovered[t["symbol"]] = coingecko.find_id(t["symbol"]) or ""
                 if discovered[t["symbol"]]:
                     t["cg_id"] = discovered[t["symbol"]]
             new_ids = [i for i in discovered.values() if i and i not in prices]
             if new_ids:
-                prices.update(api_client.get_crypto_prices(new_ids)[0])
-            long_changes = api_client.get_crypto_long_changes(list(prices))
+                prices.update(coingecko.prices(new_ids) or {})
+            long_changes = coingecko.long_changes(prices)
 
             now_dt = datetime.utcnow()
             updated = 0
             history = []
             with write_session(None) as session:
+                usd_to_eur = float(exchange.usd_to_eur(session))
                 for key, quote in load_quotes(session, targets).items():
                     target = targets[key]
                     price = prices.get(target["cg_id"])
@@ -248,9 +247,9 @@ def refresh_crypto_prices(force: bool = False, keys: Optional[list[AssetKey]] = 
                         log.warning("[Crypto Refresh] '%s' (ID: %s) sin cotización.", target["symbol"], target["cg_id"])
                         continue
                     quote.coingecko_id = target["cg_id"]
-                    quote.price_usd = price["usd"]
-                    quote.price_eur = price["eur"]
-                    changes = {"1d": price["change_24h"], **long_changes.get(target["cg_id"], {})}
+                    quote.price_usd = price.usd.amount if price.usd else price.eur.amount / usd_to_eur
+                    quote.price_eur = price.eur.amount if price.eur else price.usd.in_eur(usd_to_eur)
+                    changes = {"1d": price.change_24h, **long_changes.get(target["cg_id"], {})}
                     quote.price_changes_json = json.dumps({k: v for k, v in changes.items() if v is not None})
                     quote.updated_at = now_dt
                     session.add(quote)
@@ -393,7 +392,7 @@ def _known_skin_prices(quote: Quote) -> dict:
 def _keep_newer(prices: dict, saved: dict) -> dict:
     """
     Otro refresco de la misma skin pudo guardar sus precios mientras este consultaba: de cada mercado, vale el
-    dato más reciente. prices es lo que devuelve get_unified_skin_prices; saved, _known_skin_prices.
+    dato más reciente. prices es lo que devuelve skin_prices.unified_prices; saved, _known_skin_prices.
     """
     newer = {m for m, day in saved["dates"].items() if day > prices["dates"].get(m, datetime.min)}
     if not newer:
@@ -418,7 +417,9 @@ def _update_skin_prices(force: bool, keys: Optional[list[AssetKey]]):
     if not known:
         return
 
-    prices = api_client.get_unified_skin_prices(list(known), known)
+    with SessionLocal() as session:
+        usd_to_eur = float(exchange.usd_to_eur(session))
+    prices = skin_prices.unified_prices(list(known), known, usd_to_eur)
 
     now_dt = datetime.utcnow()
     updated = 0
@@ -476,18 +477,18 @@ def backfill_buy_fx_rates() -> None:
     for portfolio_id in portfolio_ids():
         with portfolio_session(portfolio_id) as session:
             missing = _without_fx_rate(session)
-            setting = session.get(AppSetting, "usd_eur_rate")
         if not missing:
             continue
-        rate = setting.value if setting else fetch_fresh_usd_to_eur_rate()
-        rate = exact(rate) if rate else None
-        if not rate or rate <= 0:
+        exchange.refresh_rate()
+        with SessionLocal() as session:
+            rate = exchange.load_rate(session)
+        if rate.is_emergency:
             log.warning("[FX Rate] Sin cambio real disponible: el coste histórico se fijará en el próximo arranque.")
             return
         with write_session(portfolio_id) as session:
             missing = _without_fx_rate(session)  # pueden haberse editado mientras se consultaba
             for lot in missing:
-                record(session, fix_fx_rate(lot, rate))
+                record(session, fix_fx_rate(lot, rate.value))
         log.info("[FX Rate] Coste en EUR fijado para %s posiciones con un cambio estimado.", len(missing))
 
 
@@ -716,7 +717,7 @@ def record_daily_snapshot(session=None):
         return
     with snapshot_lock:
         try:
-            fx_rate = get_usd_to_eur_rate(session)
+            fx_rate = exchange.usd_to_eur(session)
             metrics = compute_portfolio_metrics(session, fx_rate)
 
             total_value_eur = metrics["total"].value

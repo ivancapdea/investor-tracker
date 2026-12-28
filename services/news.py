@@ -10,9 +10,10 @@ from typing import Literal, Mapping
 
 from pydantic import AwareDatetime, BaseModel
 
+from configuracion import read_settings
 from database import DB_PATH, StablecoinBalance
 from registro import log
-from services.news_feeds import SOURCES, NewsItem, Source, download, parse_date, parse_feed, parse_summaries
+from services.news_feeds import SOURCES as ALL_SOURCES, NewsItem, Source, download, parse_date, parse_feed, parse_summaries
 from services.news_rules import RULES, Candidate, Portfolio, keep_unannounced, pick_featured, score
 from services.news_terms import EVENTS
 from services.ledger import load_holdings
@@ -23,6 +24,7 @@ REFRESH_WAIT = timedelta(minutes=15)
 RETRY_WAIT = timedelta(minutes=5)
 FORCE_WAIT = timedelta(minutes=1)
 MAX_RETRY_AFTER = timedelta(hours=24)
+SOURCES = tuple(source for source in ALL_SOURCES if source.id not in read_settings().disabled_sources)
 
 
 class FeedState(BaseModel):

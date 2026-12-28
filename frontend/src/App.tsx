@@ -484,6 +484,7 @@ function App() {
           <StalePricesNotice
             cryptos={isAssetShown ? assetLots.cryptos : activeTab === 'skins' ? [] : data.cryptos}
             skins={isAssetShown ? assetLots.skins : activeTab === 'crypto' ? [] : data.skins}
+            approximateRate={data.usd_eur_rate_estimated ? data.usd_eur_rate : undefined}
             onRetry={handleManualRefresh}
           />
         )}

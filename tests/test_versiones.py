@@ -96,7 +96,7 @@ class VersionTests(AppTestCase):
                     self.assertEqual(self.sell("crypto", item, 0.4, old).status_code, 200)
                     return {day: 0.8 for day in days}
 
-                with mock.patch("casos_de_uso.comun.get_usd_to_eur_rates_on", rates):
+                with mock.patch("services.exchange.rates_on", rates):
                     if edit_dates:
                         r = self.client.put("/api/inversiones/fechas-compra",
                                             json={"fechas": [{"id": item, "buy_date": "2024-01-02", "version": old}]})

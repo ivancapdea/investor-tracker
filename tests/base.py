@@ -22,18 +22,20 @@ os.environ["INVESTOR_DB_PATH"] = str(FOLDER / "test.db")
 from anyio.from_thread import start_blocking_portal  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-import api_manager  # noqa: E402
 import database  # noqa: E402
 import main  # noqa: E402
+import proveedores  # noqa: E402
 from database import (  # noqa: E402
     DEFAULT_PORTFOLIO, AlertEvent, AppSetting, MovementRow, Portfolio, PortfolioSnapshot, PriceAlert, PriceHistory, Quote, SessionLocal,
     StablecoinBalance, portfolio_session, unlocked_ledger, write_session,
 )
+from configuracion import read_settings  # noqa: E402
 from dominio.activos import asset_key  # noqa: E402
 from dominio.decimales import exact  # noqa: E402
 from dominio.libro import Movement, void  # noqa: E402
+from proveedores.cliente import Http, Reply  # noqa: E402
 from registro import log  # noqa: E402
-from services import ledger, news, portfolio_service as ps  # noqa: E402
+from services import exchange, ledger, news, portfolio_service as ps  # noqa: E402
 
 assert FOLDER in database.DB_PATH.parents
 
@@ -41,6 +43,12 @@ log.addHandler(logging.NullHandler())  # los avisos esperados no ensucian la sal
 
 MODELS = (MovementRow, Quote, PortfolioSnapshot, PriceHistory, StablecoinBalance, PriceAlert, AlertEvent, AppSetting)
 QUOTE_FIELDS = {c.name for c in Quote.__table__.columns}
+
+
+def new_providers(**settings):
+    """Los proveedores sin nada en memoria. settings cambia la configuración: disabled_sources, claves…"""
+    proveedores.current = proveedores.Providers(replace(read_settings(), **settings))
+    return proveedores.current
 
 
 def private_session():
@@ -63,7 +71,10 @@ class FakeNetwork:
         self.markets = None
         self.series = {}  # {fuente: función(url, params) -> JSON o None}, para el histórico
 
-    def get(self, client, url, source, context="", headers=None, params=None, timeout=10):
+    def get(self, url, source, context="", headers=None, params=None, timeout=10):
+        return Reply(*self._answer(url, source, params))
+
+    def _answer(self, url, source, params):
         self.urls.append((source, url))
         if source in self.series:
             data = self.series[source](url, params or {})
@@ -83,7 +94,7 @@ class FakeNetwork:
             if isinstance(self.steam, int):
                 return self.steam, None, {}
             return 200, {"success": True, "lowest_price": f"{self.steam:.2f}€".replace(".", ",")}, {}
-        return 0, None, None
+        return (0,)
 
 
 class PageClient(TestClient):
@@ -127,17 +138,17 @@ class AppTestCase(unittest.TestCase):
             s.query(Portfolio).update({"alert_settings_json": None})
             s.add(AppSetting(key="usd_eur_rate", value="0.9", updated_at=datetime.utcnow()))
         self.net = FakeNetwork()
-        ps.api_client = api_manager.APIManager()
+        new_providers()
+        exchange._retry_at = 0.0
         for kind in ("crypto", "skins"):
             ps._last_full_start[kind] = 0.0
         self.toasts = []
         patches = [
             mock.patch("services.alerts.notify_windows", lambda *text: self.toasts.append(text)),
-            mock.patch.object(api_manager.APIManager, "_safe_json_get", lambda c, *a, **k: self.net.get(c, *a, **k)),
-            mock.patch.object(api_manager, "fetch_fresh_usd_to_eur_rate", lambda: None),
-            mock.patch("casos_de_uso.comun.get_usd_to_eur_rates_on", self.fx_rates),
+            mock.patch.object(Http, "get", lambda http, *a, **k: self.net.get(*a, **k)),
+            mock.patch.object(exchange, "rates_on", self.fx_rates),
             mock.patch("services.news_feeds.http_get", side_effect=ConnectionError("sin conexión")),
-            mock.patch.object(api_manager.time, "sleep", lambda s: None),
+            mock.patch("proveedores.cliente.time.sleep", lambda s: None),
         ]
         for p in patches:
             p.start()

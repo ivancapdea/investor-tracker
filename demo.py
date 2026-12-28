@@ -25,22 +25,24 @@ signal.signal(signal.SIGINT, lambda *args: sys.exit())  # Ctrl+C cierra sin traz
 TEMP = tempfile.TemporaryDirectory(prefix="investor_demo_", ignore_cleanup_errors=True)
 os.environ["INVESTOR_DB_PATH"] = str(Path(TEMP.name) / "demo.db")
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"  # sin las claves de .env
-for variable in ("APP_ACCESS_TOKEN", "CSFLOAT_API_KEY", "STEAMWEBAPI_KEY"):
+for variable in ("APP_ACCESS_TOKEN", "CSFLOAT_API_KEY", "STEAMWEBAPI_KEY", "DISABLED_SOURCES"):
     os.environ.pop(variable, None)
 
 try:
     import uvicorn
 
-    import api_manager
     import database
     import main
+    import proveedores
     import routers.alerts
     from database import (
         DEFAULT_PORTFOLIO, AlertEvent, AppSetting, PortfolioSnapshot, PriceAlert, PriceHistory, StablecoinBalance, write_session,
     )
     from dominio.decimales import exact
     from dominio.libro import Movement
-    from services import alerts, ledger, news, news_feeds, portfolio_service, price_series
+    from proveedores.cliente import Price, Reply
+    from proveedores.coingecko import CoinPrice
+    from services import alerts, ledger, news, news_feeds, price_series, skin_prices
     from services.news_feeds import Source
 except ImportError as e:
     sys.exit(f"Falta una dependencia ({e.name}). Ejecuta instalar.bat y vuelve a intentarlo.")
@@ -263,14 +265,15 @@ def fake_http_get(url: str, headers: dict, timeout: float) -> news_feeds.Reply:
 # ---------------------------------------------------------------- arranque
 
 
-def fake_crypto_prices(ids: list[str]) -> tuple[dict[str, dict], bool]:
+def fake_crypto_prices(ids: list[str]) -> dict[str, CoinPrice]:
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     return {
-        key: {"usd": PRICES[key][-1] / FX_RATE, "eur": PRICES[key][-1], "change_24h": change(key, 1)}
+        key: CoinPrice(Price(PRICES[key][-1] / FX_RATE, "USD", "demo", now), Price(PRICES[key][-1], "EUR", "demo", now), change(key, 1))
         for key in COINS if key in ids
-    }, True
+    }
 
 
-def fake_skin_prices(names: list[str], known_prices: dict) -> dict[str, dict]:
+def fake_skin_prices(names: list[str], known: dict, usd_to_eur: float) -> dict[str, dict]:
     return {
         key: {"precio_csfloat": PRICES[key][-1], "precio_steam": steam_price(PRICES[key][-1]), "precio_skinport": None,
               "external_prices": {}, "pending": {}, "dates": {}, "fresh": True}
@@ -285,13 +288,13 @@ def fake_notification(title: str, body: str) -> bool:
 
 def replace_network() -> None:
     """Sustituye lo que usa la red o las notificaciones, en cada módulo que lo llama."""
-    api_manager.APIManager._safe_json_get = lambda *args, **kwargs: (0, None, None)
-    api_manager.fetch_fresh_usd_to_eur_rate = portfolio_service.fetch_fresh_usd_to_eur_rate = lambda: FX_RATE
-    api_manager._fetch_fx_series = lambda period: {period.partition("..")[0]: FX_RATE}
-    client = portfolio_service.api_client
-    client.get_crypto_prices = fake_crypto_prices
-    client.get_crypto_long_changes = lambda ids: {key: {"7d": change(key, 7), "30d": change(key, 30)} for key in ids}
-    client.get_unified_skin_prices = fake_skin_prices
+    sources = proveedores.current
+    sources.http.get = lambda *args, **kwargs: Reply(0)
+    sources.frankfurter.latest = lambda: Price(FX_RATE, "EUR", "demo", datetime.now(timezone.utc).replace(tzinfo=None))
+    sources.frankfurter.daily = lambda period: {period.partition("..")[0]: FX_RATE}
+    sources.coingecko.prices = fake_crypto_prices
+    sources.coingecko.long_changes = lambda ids: {key: {"7d": change(key, 7), "30d": change(key, 30)} for key in ids}
+    skin_prices.unified_prices = fake_skin_prices
     alerts.notify_windows = routers.alerts.notify_windows = fake_notification
     news.SOURCES = SOURCES
     news_feeds.http_get = fake_http_get

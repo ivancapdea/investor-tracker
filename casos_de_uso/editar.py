@@ -5,7 +5,6 @@ from datetime import date
 from decimal import Decimal
 from typing import Iterable, NamedTuple, Optional
 
-from api_manager import get_usd_to_eur_rate
 from casos_de_uso.comun import Fx, fx_rate_for, fx_warning, get_purchase, past_fx_rates, refresh_price
 from database import portfolio_session, write_session
 from dominio.activos import asset_key
@@ -14,6 +13,7 @@ from dominio.decimales import same_when_sent
 from dominio.errores import Conflict, NeedsConfirmation, NotFound
 from dominio.libro import Lot, Movement, SalesChange, sales_change, whole_purchase
 from schemas import EditarInversion, FechasCompra
+from services.exchange import usd_to_eur
 from services.ledger import held, load_lots, preview, record, stamp
 
 
@@ -30,7 +30,7 @@ def edit_purchase(portfolio_id: int, kind: str, lot_id: str, changes: EditarInve
     """
     fx = None
     with portfolio_session(portfolio_id) as session:
-        current_fx = get_usd_to_eur_rate(session)
+        current_fx = usd_to_eur(session)
         if kind == "crypto" and changes.buy_date:
             # Antes de bloquear la base: puede consultar la red
             if _dates_differ(get_purchase(session, kind, lot_id, changes.version), changes):
@@ -59,7 +59,7 @@ def set_buy_dates(portfolio_id: int, changes: FechasCompra) -> DatesSaved:
     rates = past_fx_rates(days)
     with portfolio_session(portfolio_id) as session:
         fx = {day: fx_rate_for(session, day, rates) for day in days}
-        current_fx = get_usd_to_eur_rate(session)
+        current_fx = usd_to_eur(session)
 
     with write_session(portfolio_id) as session:
         lots = [lot for lot in held(load_lots(session)) if lot.id in wanted and lot.asset_type == "crypto"]

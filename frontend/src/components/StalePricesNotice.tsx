@@ -12,6 +12,8 @@ interface PricedItem {
 interface StalePricesNoticeProps {
   cryptos: PricedItem[];
   skins: PricedItem[];
+  /** Cambio USD/EUR fijo que se está usando porque no se conoce el real. */
+  approximateRate?: number;
   onRetry: () => void;
 }
 
@@ -24,13 +26,13 @@ function describe(items: PricedItem[], one: string, many: string): string | null
   return `${count} ${count === 1 ? one : many}${since ? ` (desde ${formatMoment(since)})` : ''}`;
 }
 
-/** Avisa de que se están mostrando precios antiguos y de cuándo son. */
-export const StalePricesNotice: React.FC<StalePricesNoticeProps> = ({ cryptos, skins, onRetry }) => {
+/** Avisa de que se están mostrando precios antiguos, y de cuándo son, o importes con un cambio aproximado. */
+export const StalePricesNotice: React.FC<StalePricesNoticeProps> = ({ cryptos, skins, approximateRate, onRetry }) => {
   const parts = [
     describe(cryptos, 'criptomoneda', 'criptomonedas'),
     describe(skins, 'skin', 'skins'),
   ].filter((part) => part !== null);
-  if (parts.length === 0) return null;
+  if (parts.length === 0 && approximateRate === undefined) return null;
 
   return (
     <div
@@ -39,7 +41,11 @@ export const StalePricesNotice: React.FC<StalePricesNoticeProps> = ({ cryptos, s
     >
       <div className="flex items-center gap-2">
         <Clock className="w-4 h-4 shrink-0" />
-        <span>Precios sin actualizar: {parts.join(' y ')}. Se usan los últimos conocidos.</span>
+        <span>
+          {parts.length > 0 && `Precios sin actualizar: ${parts.join(' y ')}. Se usan los últimos conocidos. `}
+          {approximateRate !== undefined &&
+            `No se ha podido consultar el cambio USD/EUR: los importes en dólares se convierten a ${approximateRate.toLocaleString('es-ES')}, un valor aproximado.`}
+        </span>
       </div>
       <button
         type="button"

@@ -14,9 +14,11 @@ from datetime import date, datetime, timedelta, timezone
 from statistics import median
 from typing import Callable, Optional
 
-from api_manager import APIManager, get_usd_to_eur_rates_on
+import proveedores
 from database import DB_PATH
+from proveedores.cliente import DailyPrices
 from registro import log
+from services.exchange import rates_on
 
 CACHE_DIR = DB_PATH.parent / "cache"
 CACHE_SECONDS = 6 * 3600
@@ -47,9 +49,11 @@ Prices = dict[str, float]
 _locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
 
 
-def _to_eur(prices_usd: Prices) -> Prices:
-    rates = get_usd_to_eur_rates_on(prices_usd)
-    return {day: price * rates[day] for day, price in prices_usd.items() if day in rates and price > 0}
+def _to_eur(daily: DailyPrices) -> Prices:
+    if daily.currency == "EUR":
+        return daily.prices
+    rates = rates_on(daily.prices)
+    return {day: price * rates[day] for day, price in daily.prices.items() if day in rates and price > 0}
 
 
 def _covers(prices: Prices, start: date) -> bool:
@@ -65,7 +69,7 @@ def _is_same_coin(prices: Prices, current_price_eur: float) -> bool:
 
 
 def _exchange_prices(
-    fetch: Callable[[str, date], Prices], tickers: list[str], start: date, current_price_eur: float
+    fetch: Callable[[str, date], DailyPrices], tickers: list[str], start: date, current_price_eur: float
 ) -> Prices:
     """Precios en EUR de un exchange, unidos a los del nombre anterior de la moneda si lo tuvo."""
     prices = _to_eur(fetch(tickers[0], start))
@@ -78,14 +82,13 @@ def _exchange_prices(
     return prices
 
 
-def _download_crypto(
-    client: APIManager, cg_id: str, symbol: str, start: date, current_price_eur: float
-) -> tuple[Prices, list[str]]:
+def _download_crypto(cg_id: str, symbol: str, start: date, current_price_eur: float) -> tuple[Prices, list[str]]:
     tickers = RENAMED_TICKERS.get(cg_id, [symbol])
+    current = proveedores.current
     sources = {
-        "binance": lambda: _exchange_prices(client.get_binance_daily, tickers, start, current_price_eur),
-        "kucoin": lambda: _exchange_prices(client.get_kucoin_daily, tickers, start, current_price_eur),
-        "coingecko": lambda: client.get_coingecko_daily(cg_id),
+        "binance": lambda: _exchange_prices(current.binance.daily, tickers, start, current_price_eur),
+        "kucoin": lambda: _exchange_prices(current.kucoin.daily, tickers, start, current_price_eur),
+        "coingecko": lambda: _to_eur(current.coingecko.daily(cg_id)),
     }
     prices: Prices = {}
     used = []
@@ -141,8 +144,7 @@ def first_day(buy_dates: list[str]) -> date:
 
 
 def load_prices(
-    client: APIManager, asset_type: str, key: str, symbol: str = "", start: date = date.min,
-    current_price_eur: float = 0.0,
+    asset_type: str, key: str, symbol: str = "", start: date = date.min, current_price_eur: float = 0.0
 ) -> tuple[Prices, list[str]]:
     """
     Precios diarios en EUR de un activo y las fuentes usadas. Descarga como mucho cada CACHE_SECONDS;
@@ -157,9 +159,9 @@ def load_prices(
                 return cached["prices"], cached["sources"]
 
         if asset_type == "crypto":
-            prices, sources = _download_crypto(client, key, symbol, start, current_price_eur)
+            prices, sources = _download_crypto(key, symbol, start, current_price_eur)
         else:
-            prices, sources = _to_eur(client.get_csfloat_sales(key)), ["csfloat"]
+            prices, sources = _to_eur(proveedores.current.csfloat.daily(key)), ["csfloat"]
         if not prices:
             return (cached["prices"], cached["sources"]) if cached else ({}, [])
 

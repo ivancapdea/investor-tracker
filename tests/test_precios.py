@@ -1,19 +1,21 @@
 """Precio de las skins: lecturas disparatadas, mercados que dejan de responder y varias compras iguales."""
 import json
 from datetime import datetime, timedelta
+from unittest import mock
 
-from tests.base import AppTestCase, clear_tables, private_session  # primero: elige la base de datos temporal
+from tests.base import AppTestCase, clear_tables, new_providers, private_session  # primero: elige la base de datos temporal
 
-import api_manager
+import proveedores
 from database import AlertEvent, MovementRow, PriceAlert, PriceHistory, Quote, SessionLocal
 from dominio.activos import AssetKey
-from services import alerts, portfolio_service as ps
+from proveedores.cliente import Price
+from services import alerts, portfolio_service as ps, skin_prices
 
 
 class SkinPriceTestCase(AppTestCase):
     def read(self, csfloat=None, steam=None, skinport=None, minutes=0):
         """Refresco completo con esos precios en EUR; None = el mercado no responde."""
-        ps.api_client = api_manager.APIManager()  # sin lo leído antes en memoria
+        new_providers()  # sin lo leído antes en memoria
         self.net.csfloat = None if csfloat is None else csfloat / 0.9 * 100
         self.net.steam = None if steam is None else float(steam)
         self.net.series.pop("Skinport", None)
@@ -105,7 +107,9 @@ class AbsurdPriceTests(SkinPriceTestCase):
     def test_una_lectura_guardada_en_memoria_no_se_confirma_a_si_misma(self):
         item = self.skin(csfloat_price=10)
         self.read(csfloat=1000)
-        ps.api_client.csfloat_cache["Caja"]["timestamp"] -= 1860
+        memory = proveedores.current.csfloat.memory
+        price, at = memory.last("Caja"), datetime.utcnow() - timedelta(minutes=31)
+        memory.save("Caja", price._replace(at=at), at)
         self.forward(31)
         self.net.csfloat = None  # CSFloat ya no responde: solo queda la lectura de antes
         ps.refresh_skin_prices(force=True)
@@ -142,9 +146,8 @@ class ExpiredPriceTests(SkinPriceTestCase):
 
     def test_una_respuesta_antigua_de_steamwebapi_no_es_un_precio_reciente(self):
         item = self.dated(csfloat_days=8, steam_days=8)
-        ps.api_client = api_manager.APIManager()
-        ps.api_client.steamwebapi_key = "de-prueba"
-        ps.api_client.steamwebapi_cache["Caja"] = {"data": {"steam_price": 50, "external_prices": {}}, "timestamp": 0}
+        old = datetime(2020, 1, 1)
+        new_providers(steamwebapi_key="de-prueba").steamwebapi.memory.save("Caja", {"steam": Price(50, "EUR", "steamwebapi", old)}, old)
         ps.refresh_skin_prices(force=True)
         self.assertEqual(self.value(item), (100, "csfloat"))
         self.assertEqual(self.history(), [])
@@ -215,7 +218,7 @@ class SeveralLotsTests(SkinPriceTestCase):
 
     def test_al_consultar_solo_la_compra_nueva_tambien_cuenta_lo_guardado(self):
         old = self.dated(0, csfloat_price=100, steam_price=110)
-        ps.api_client = api_manager.APIManager()
+        new_providers()
         self.net.csfloat = 100  # 0,90 €
         new = self.post(tipo="skin", market_hash_name="Caja", amount=1, buy_price=90).json()["id"]
         self.assertEqual([self.value(item)[0] for item in (old, new)], [100, 100])
@@ -229,18 +232,18 @@ class SeveralLotsTests(SkinPriceTestCase):
 
     def test_un_refresco_lento_no_pisa_otro_mas_reciente(self):
         item = self.dated(1, csfloat_price=10)
-        ps.api_client = client = api_manager.APIManager()
-        query = client.get_unified_skin_prices
+        new_providers()
+        query = skin_prices.unified_prices
 
-        def slow(names, known):
-            prices = query(names, known)  # no responde nadie: conserva los 10 €
-            client.get_unified_skin_prices = query
+        def slow(*args):
+            prices = query(*args)  # no responde nadie: conserva los 10 €
+            skin_prices.unified_prices = query
             self.net.csfloat = 12 / 0.9 * 100
             ps.refresh_skin_prices(keys=[AssetKey("skin", "Caja")], force=True)  # otro refresco empieza después y acaba antes
             return prices
 
-        client.get_unified_skin_prices = slow
-        ps.refresh_skin_prices(force=True)
+        with mock.patch.object(skin_prices, "unified_prices", slow):
+            ps.refresh_skin_prices(force=True)
         self.assertEqual(self.value(item), (12, "csfloat"))
         s = self.quote(item)
         self.assertLess(datetime.utcnow() - s.price_dates["csfloat"], timedelta(minutes=1))
@@ -249,7 +252,7 @@ class SeveralLotsTests(SkinPriceTestCase):
     def test_todas_las_compras_valen_lo_mismo(self):
         lots = [self.dated(0, csfloat_price=10), self.dated(0, csfloat_price=10)]
         self.net.csfloat = 1200  # 10,80 €
-        ps.api_client = api_manager.APIManager()
+        new_providers()
         ps.refresh_skin_prices(keys=[AssetKey("skin", "Caja")])
         self.assertEqual([self.value(item)[0] for item in lots], [10.8, 10.8])
 

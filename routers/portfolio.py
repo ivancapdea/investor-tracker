@@ -2,8 +2,8 @@ from fastapi import APIRouter
 
 from database import PortfolioSnapshot, portfolio_session
 from routers.cartera import CurrentPortfolio
-from api_manager import get_usd_to_eur_rate
 from dominio.decimales import shown
+from services.exchange import usd_to_eur
 from services.portfolio_service import (
     build_summary,
     ensure_fresh_prices,
@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api", tags=["Portfolio"])
 def get_resumen(portfolio: CurrentPortfolio, force: bool = False):
     with portfolio_session(portfolio) as session:
         ensure_fresh_prices(session, force=force)
-        summary = build_summary(session, get_usd_to_eur_rate(session))
+        summary = build_summary(session, usd_to_eur(session))
         # Durante un refresco hay precios a medias: el snapshot se guarda al terminar
         if not is_refreshing():
             record_daily_snapshot(session)

@@ -10,11 +10,11 @@ from fastapi import APIRouter, Response
 from sqlalchemy import text
 
 from database import PortfolioSnapshot, PriceAlert, PriceHistory, StablecoinBalance, portfolio_session
-from api_manager import get_usd_to_eur_rate
 from dominio.activos import asset_key
 from dominio.decimales import json_number, shown
 from dominio.ventas import amount_received
 from routers.cartera import CurrentPortfolio
+from services.exchange import usd_to_eur
 from services.ledger import load_lots, load_movements, load_quotes
 from services.portfolio_service import build_active_positions, build_closed_sales, build_stablecoins, history_key
 
@@ -139,7 +139,7 @@ def export_csv(portfolio: CurrentPortfolio, scope: Literal["active", "trades"] =
             writer.writerow([float(v) if isinstance(v, Decimal) else v for v in row])
 
         if scope == "active":
-            fx_rate = get_usd_to_eur_rate(session)
+            fx_rate = usd_to_eur(session)
             crypto_list, skin_list = build_active_positions(session, fx_rate)
 
             writer.writerow([
@@ -218,7 +218,7 @@ def export_csv(portfolio: CurrentPortfolio, scope: Literal["active", "trades"] =
 
             filename = f"cartera_activa_{today_str}.csv"
         else:
-            trades = build_closed_sales(session, get_usd_to_eur_rate(session))
+            trades = build_closed_sales(session, usd_to_eur(session))
             writer.writerow([
                 "ID",
                 "Fecha",

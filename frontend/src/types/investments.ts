@@ -98,6 +98,8 @@ export interface InversionesResponse {
   realized_trades?: RealizedTrade[];
   trash: TrashedPurchase[];
   usd_eur_rate?: number;
+  /** True si no se conoce ningún cambio real y se usa uno fijo. */
+  usd_eur_rate_estimated: boolean;
   /** Día (UTC) con el que se comparan hoy las skins; null si aún no hay histórico. */
   previous_day: string | null;
   /** Primer día (UTC) con precios de skins guardados. */

@@ -22,15 +22,17 @@ from tests.base import FOLDER, AppTestCase, clear_tables, private_session  # pri
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 
-import api_manager
 import database
 import importar_datos
 import main
-from casos_de_uso import comun
+import proveedores
 from database import AlertEvent, AppSetting, MovementRow, PortfolioSnapshot, PriceAlert, PriceHistory, Quote, SessionLocal, StablecoinBalance, DEFAULT_PORTFOLIO, write_session
 from dominio.libro import Movement
+from proveedores.cliente import Price
+from proveedores.coingecko import CoinPrice
 from routers.investments import API_VERSION
-from services import alerts, ledger, news, notifications, portfolio_service as ps, price_series
+from services import alerts, exchange, ledger, news, notifications, portfolio_service as ps, price_series, skin_prices
+from services.exchange import rates_on  # el real: los tests lo sustituyen en su módulo
 
 
 class CostTests(AppTestCase):
@@ -67,8 +69,7 @@ class CostTests(AppTestCase):
         with SessionLocal.begin() as s:
             s.query(AppSetting).delete()
         item = self.crypto(buy_fx_rate=None)
-        with mock.patch.object(ps, "fetch_fresh_usd_to_eur_rate", lambda: None):
-            ps.backfill_buy_fx_rates()
+        ps.backfill_buy_fx_rates()
         self.assertIsNone(self.lot(item).buy_fx_rate)
 
     def test_editar_fecha_recalcula_el_cambio(self):
@@ -106,17 +107,16 @@ class CostTests(AppTestCase):
 
     def test_cambio_historico_en_una_sola_consulta(self):
         series = {"2024-01-04": 0.91, "2024-01-05": 0.92, "2024-01-08": 0.93}
-        response = mock.Mock(status_code=200, json=lambda: {"rates": {d: {"EUR": r} for d, r in series.items()}})
-        with mock.patch.object(api_manager, "_fx_history", {}), \
-                mock.patch.object(api_manager.cf_requests, "get", return_value=response) as get:
+        self.net.series["Frankfurter"] = lambda url, params: {"rates": {d: {"EUR": r} for d, r in series.items()}}
+        with mock.patch.object(exchange, "_history", {}):
             # Domingo: vale el cambio del viernes. Antes del primer dato no se inventa ninguno
             days = ["2024-01-08", "2024-01-07", "2024-01-01"]
-            self.assertEqual(api_manager.get_usd_to_eur_rates_on(days), {"2024-01-08": 0.93, "2024-01-07": 0.92})
-            self.assertEqual(api_manager.get_usd_to_eur_rates_on(days[:2]), {"2024-01-08": 0.93, "2024-01-07": 0.92})
-            self.assertEqual(get.call_count, 1)
-            self.assertIn("2023-12-22..2024-01-08", get.call_args.args[0])
-            get.side_effect = OSError("sin conexión")
-            self.assertEqual(api_manager.get_usd_to_eur_rates_on(["2024-02-01"]), {})
+            self.assertEqual(rates_on(days), {"2024-01-08": 0.93, "2024-01-07": 0.92})
+            self.assertEqual(rates_on(days[:2]), {"2024-01-08": 0.93, "2024-01-07": 0.92})
+            [(_, url)] = self.net.urls
+            self.assertIn("2023-12-22..2024-01-08", url)
+            del self.net.series["Frankfurter"]  # sin conexión
+            self.assertEqual(rates_on(["2024-02-01"]), {})
 
     def test_editar_cantidad_conserva_fecha_y_cambio(self):
         item = self.crypto(buy_date="2024-01-02", buy_fx_rate=0.8, buy_fx_estimated=False, fee_eur=3)
@@ -349,7 +349,7 @@ class PriceTests(AppTestCase):
         known, unknown = self.crypto(coingecko_id="bitcoin"), self.crypto(coin_id="zzz", symbol="ZZZ")
         for response in (429, 500, None):
             self.net.coins = response
-            ps.api_client.crypto_blocked_until = 0
+            proveedores.current.coingecko.blocked_until = 0
             ps.refresh_crypto_prices(force=True)
         self.assertEqual(self.quote(known).coingecko_id, "bitcoin")
         self.assertIsNone(self.quote(unknown).coingecko_id)
@@ -402,21 +402,21 @@ class PriceTests(AppTestCase):
 
     def test_borrar_durante_el_refresco_no_pierde_el_resto(self):
         gone, kept = self.skin(market_hash_name="A"), self.skin(market_hash_name="B")
-        real = ps.api_client.get_unified_skin_prices
+        real = skin_prices.unified_prices
         self.net.csfloat = 1000
 
         def fetch(*args, **kwargs):
             self.client.delete(f"/api/inversiones/skin/{gone}")
             return real(*args, **kwargs)
 
-        with mock.patch.object(ps.api_client, "get_unified_skin_prices", fetch):
+        with mock.patch.object(skin_prices, "unified_prices", fetch):
             ps.refresh_skin_prices(force=True)
         self.assertEqual(self.quote(kept).csfloat_price, 9)
 
     def test_editar_durante_el_refresco_no_mezcla_precios(self):
         item = self.skin(market_hash_name="A")
-        with mock.patch.object(ps.api_client, "get_unified_skin_prices") as fetch:
-            def rename(names, known_prices):
+        with mock.patch.object(skin_prices, "unified_prices") as fetch:
+            def rename(names, known, usd_to_eur):
                 self.correct(item, market_hash_name="B")
                 return {n: dict(precio_csfloat=7, precio_steam=None, precio_skinport=None,
                                 external_prices={}, pending={}, dates={}, fresh=True) for n in names}
@@ -1022,7 +1022,7 @@ class SaleHistoryTests(AppTestCase):
         self.crypto(coin_id="ethereum", symbol="ETH")
         self.net.coins = {"bitcoin": {"usd": 300, "eur": 270}}
         started = datetime.utcnow()
-        with mock.patch.object(ps.api_client, "get_crypto_prices", wraps=ps.api_client.get_crypto_prices) as fetch:
+        with mock.patch.object(proveedores.current.coingecko, "prices", wraps=proveedores.current.coingecko.prices) as fetch:
             item = self.undo(trade)["id"]
         fetch.assert_called_once_with(["bitcoin"])
         self.assertEqual(self.quote(item).price_eur, 270)
@@ -1199,12 +1199,12 @@ class SaleHistoryTests(AppTestCase):
         with SessionLocal.begin() as s:
             s.query(AppSetting).delete()
 
-        def fetch():  # mientras se consulta el cambio, el usuario corrige las unidades
+        def fetch(url, params):  # mientras se consulta el cambio, el usuario corrige las unidades
             self.correct(item, quantity=D(20))
-            return 0.9
+            return {"rates": {"EUR": 0.9}}
 
-        with mock.patch.object(ps, "fetch_fresh_usd_to_eur_rate", fetch):
-            ps.backfill_buy_fx_rates()
+        self.net.series["Frankfurter"] = fetch
+        ps.backfill_buy_fx_rates()
         self.assertEqual((self.lot(item).amount, self.lot(item).buy_fx_rate), (20, D("0.9")))
 
     def test_dos_alertas_iguales_a_la_vez(self):
@@ -1218,15 +1218,16 @@ class SaleHistoryTests(AppTestCase):
     def test_tim04_no_espera_a_la_consulta_de_precios(self):
         item = self.crypto(coin_id="bitcoin", amount=4)
         trade = self.sell("crypto", item, 1)
-        prices = {"bitcoin": {"usd": 300, "eur": 270, "change_24h": 0}}, True
-        self.undo_while_waiting(ps.api_client, "get_crypto_prices", prices,
+        now = datetime.utcnow()
+        prices = {"bitcoin": CoinPrice(Price(300, "USD", "coingecko", now), Price(270, "EUR", "coingecko", now), 0)}
+        self.undo_while_waiting(proveedores.current.coingecko, "prices", prices,
                                 lambda: ps.refresh_crypto_prices(force=True), trade)
         self.assertEqual((self.lot(item).amount, self.quote(item).price_eur), (4, 270))
 
     def test_tim04_no_espera_a_una_venta_que_consulta_el_cambio(self):
         item = self.crypto(amount=2)
         trade = self.sell("skin", self.skin(amount=3), 1)
-        self.undo_while_waiting(comun, "get_usd_to_eur_rate", D("0.9"),
+        self.undo_while_waiting(exchange, "refresh_rate", None,
                                 lambda: self.post_sale("crypto", item, 1), trade)
         self.assertEqual((self.amounts(), self.amounts("crypto")), ([(3, 0)], [(1, 0)]))
 
@@ -1346,7 +1347,7 @@ class PriceSeriesTests(AppTestCase):
         for p in (
             mock.patch.object(price_series, "CACHE_DIR", Path(folder.name) / "cache"),
             # Un dólar vale 0,5 EUR hasta hace 100 días y 0,8 desde entonces
-            mock.patch.object(price_series, "get_usd_to_eur_rates_on", lambda days: {
+            mock.patch.object(price_series, "rates_on", lambda days: {
                 d: 0.5 if d < day_ago(100).isoformat() else 0.8 for d in days}),
         ):
             p.start()

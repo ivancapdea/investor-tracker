@@ -44,7 +44,7 @@ venv\Scripts\python demo.py
 
 Para cerrarla usa `detener_app.bat`. Tras descargar una versión nueva: `detener_app.bat`, `instalar.bat` e `iniciar_app.vbs`.
 
-## Claves (opcional)
+## Configuración (opcional)
 
 Se escriben en `.env` y se leen al arrancar:
 
@@ -53,6 +53,9 @@ Se escriben en `.env` y se leen al arrancar:
 | `CSFLOAT_API_KEY` | Precios de CSFloat. Sin ella, las skins usan Steam y otros mercados. |
 | `STEAMWEBAPI_KEY` | Precios de más mercados de skins. |
 | `APP_ACCESS_TOKEN` | Clave para entrar desde otros dispositivos. Vacía, la app solo responde en este equipo. |
+| `DISABLED_SOURCES` | Fuentes que no se consultan, separadas por comas: `waxpeer,bit2me`. La lista completa está en `configuracion.py`. |
+
+Si un valor está mal escrito, la app no arranca y el motivo queda en `arranque.log`.
 
 ## De dónde salen los precios
 
@@ -113,7 +116,7 @@ tailscale serve --bg 8000
 | Módulo o carpeta | Para qué sirve |
 |---|---|
 | `main.py` | Arranca el servidor, sirve la página compilada y actualiza precios y noticias cada cierto tiempo. |
-| `api_manager.py` | Consulta los precios y el cambio USD/EUR en los servicios externos. |
+| `configuracion.py` | Lee y comprueba `.env`. Es el único archivo que lo hace. |
 | `database.py` | Define las tablas, las pone al día al arrancar y hace las copias de seguridad. |
 | `migraciones/` | Cambios de la base de datos, uno por archivo y en orden (Alembic). |
 | `schemas.py` | Valida los datos que recibe la API. |
@@ -124,6 +127,9 @@ tailscale serve --bg 8000
 | `routers/` | Rutas de la API, un archivo por área: validan, llaman a un caso de uso o a un servicio y responden. |
 | `casos_de_uso/` | Operaciones que cambian la cartera: registrar, editar, vender, deshacer, eliminar y restaurar. |
 | `dominio/` | Reglas de cálculo sin base de datos, red ni reloj: libro de movimientos, coste, venta, valoración, precio de las skins y comisiones. |
+| `proveedores/` | Consulta los precios y el cambio USD/EUR en los servicios externos, un archivo por fuente. |
+| `services/exchange.py` | Guarda el cambio USD/EUR y lo renueva cada 12 horas. |
+| `services/skin_prices.py` | Contrasta lo que dice cada mercado y elige el precio de cada skin. |
 | `services/ledger.py` | Lee y escribe el libro de movimientos. |
 | `services/portfolio_service.py` | Actualiza los precios en segundo plano, valora las posiciones y guarda la evolución diaria. |
 | `services/price_series.py` | Descarga el histórico de precios de cada ficha y lo guarda en `cache/`. |
@@ -136,7 +142,7 @@ tailscale serve --bg 8000
 | `frontend/src/` | Interfaz, descrita en [su README](frontend/README.md). |
 | `tests/` | Tests del backend y de las reglas de noticias. |
 
-Cada capa solo usa las que tiene debajo: rutas, casos de uso, servicios y dominio. `tests/test_arquitectura.py` lo comprueba.
+Cada capa solo usa las que tiene debajo: rutas, casos de uso, servicios, proveedores y dominio. `tests/test_arquitectura.py` lo comprueba.
 
 - **Cambios en la base de datos.** Un cambio en `database.py` necesita su archivo en `migraciones/versions/`; `tests/test_migraciones.py` falla si falta. Al arrancar se aplican los pendientes, con una copia previa: o se completan todos o la base queda como estaba.
 - **Libro de movimientos.** La base no guarda posiciones, solo movimientos: compra, venta, corrección y anulación. `dominio/libro.py` calcula con ellos lo que queda de cada compra y el beneficio de cada venta. Un movimiento guardado no se cambia: se corrige o se anula con otro. Solo se borran al vaciar la papelera o al restaurar una copia.
@@ -144,6 +150,8 @@ Cada capa solo usa las que tiene debajo: rutas, casos de uso, servicios y domini
 - **Copia JSON.** Lleva el libro completo (`"format": 2`). Las copias de versiones anteriores se convierten al restaurarlas.
 - **Importes y cantidades.** Se guardan y se calculan como decimales exactos, no como `float`. `dominio/decimales.py` fija los decimales y el redondeo.
 - **Datos antiguos en pantalla.** Cada compra y cada saldo lleva una `version`, que cambia con cualquier operación sobre él. Quien lo modifica envía la que tenía delante; si ya no es la actual, el servidor responde 409 y no toca nada.
+- **Fuentes externas.** Un proveedor devuelve cada precio con su moneda, fuente y hora, y si es solo una referencia. No conoce la base ni decide qué precio vale. Se identifica como `InvestmentTracker`, no como un navegador.
+- **Cambio USD/EUR.** Se renueva en segundo plano. Si nunca se ha podido consultar, se usa 0,92 y la página lo avisa.
 - **Precios anómalos.** Si el precio de una skin en un mercado baja más de un 85 % o sube en la misma proporción (×6,7), se mantiene el anterior hasta que otro mercado lo confirme. Si no hay otro, basta con una lectura parecida al menos 30 minutos después. La primera lectura también se contrasta.
 - **Precios antiguos de CSFloat.** Si nadie vende una skin allí durante 7 días, se valora con otro mercado que tenga un precio reciente.
 - **Acceso desde otros dispositivos.** El servidor solo escucha en `127.0.0.1`. Lo que llega a través de Tailscale se reconoce por las cabeceras del proxy y necesita la clave; las peticiones con origen en otra web se rechazan.

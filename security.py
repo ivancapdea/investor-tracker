@@ -10,12 +10,13 @@ Control de acceso a la API.
 """
 
 import hmac
-import os
 import re
 from urllib.parse import unquote, urlsplit
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+
+from configuracion import read_settings
 
 TOKEN_HEADER = "X-Access-Token"
 PUBLIC_PATHS = {"/api/health"}
@@ -67,7 +68,7 @@ async def require_access(request: Request, call_next):
         return _deny(403, "origin_not_allowed", "Origen no permitido.")
 
     if not _is_local(request):
-        token = os.getenv("APP_ACCESS_TOKEN", "").strip()
+        token = read_settings().access_token
         if not token:
             return _deny(
                 403,

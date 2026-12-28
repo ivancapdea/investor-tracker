@@ -9,10 +9,10 @@ import threading
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from api_manager import get_usd_to_eur_rate
 from database import AlertEvent, Portfolio, PriceAlert, portfolio_ids, portfolio_of, portfolio_session, write_session
 from dominio.decimales import Number, exact, shown
 from registro import log
+from services.exchange import usd_to_eur
 from services.notifications import notify_windows
 from services.portfolio_service import build_active_positions, load_skin_references
 
@@ -43,7 +43,7 @@ def load_assets(session) -> dict[tuple[str, str], dict]:
     {(tipo, clave): {"name", "price", "amount", "change", "since"}}.
     """
     references = load_skin_references(session)
-    cryptos, skins = build_active_positions(session, get_usd_to_eur_rate(session), references)
+    cryptos, skins = build_active_positions(session, usd_to_eur(session), references)
     assets = {}
     updated = {}
     for kind, price_field, positions in (

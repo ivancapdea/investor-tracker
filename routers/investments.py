@@ -3,7 +3,6 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, status
 
-from api_manager import get_usd_to_eur_rate
 from casos_de_uso.deshacer import forget_sale, undo_sale
 from casos_de_uso.editar import edit_purchase, set_buy_dates
 from casos_de_uso.papelera import delete_purchase, purge_date, purge_purchase, restore_purchase, trashed
@@ -13,6 +12,7 @@ from database import last_daily_backup, portfolio_session
 from dominio.decimales import shown
 from routers.cartera import CurrentPortfolio
 from schemas import NuevaInversion, EditarInversion, FechasCompra, RegistrarVenta
+from services.exchange import load_rate
 from services.ledger import load_lots
 from services.portfolio_service import (
     asset_name,
@@ -29,7 +29,7 @@ from services.portfolio_service import (
 router = APIRouter(prefix="/api", tags=["Investments"])
 
 # El frontend comprueba esta versión para avisar si el servidor en marcha es antiguo
-API_VERSION = 14
+API_VERSION = 15
 
 
 def _validate_asset_type(tipo: str) -> str:
@@ -62,7 +62,8 @@ def get_inversiones(portfolio: CurrentPortfolio, force: bool = False, passive: b
         if not passive:
             ensure_fresh_prices(session, force=force)
         refreshing = is_refreshing()
-        fx_rate = get_usd_to_eur_rate(session)
+        rate = load_rate(session)
+        fx_rate = rate.value
         references = load_skin_references(session)
         lots = load_lots(session)
         crypto_list, skin_list = build_active_positions(session, fx_rate, references, lots)
@@ -93,6 +94,7 @@ def get_inversiones(portfolio: CurrentPortfolio, force: bool = False, passive: b
                 for lot in trashed(lots)
             ],
             "usd_eur_rate": fx_rate,
+            "usd_eur_rate_estimated": rate.is_emergency,
             # Histórico de skins: último día anterior a hoy, con el que se comparan, y primer día guardado
             "previous_day": references.previous_day,
             "history_since": references.since,

@@ -3,9 +3,6 @@ import asyncio
 import itertools
 from contextlib import asynccontextmanager
 from decimal import Decimal
-from dotenv import load_dotenv
-
-load_dotenv()
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder

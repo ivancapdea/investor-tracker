@@ -1,4 +1,4 @@
-"""Cada capa solo usa las que tiene debajo: rutas -> casos de uso -> servicios -> dominio."""
+"""Cada capa solo usa las que tiene debajo: rutas -> casos de uso -> servicios -> proveedores -> dominio."""
 import ast
 import unittest
 from pathlib import Path
@@ -40,11 +40,23 @@ class ArchitectureTests(unittest.TestCase):
         above = {
             "casos_de_uso": {"fastapi", "starlette", "main", "routers"},
             "services": {"fastapi", "starlette", "main", "routers", "casos_de_uso"},
+            "proveedores": {"fastapi", "starlette", "main", "routers", "casos_de_uso", "services", "database", "sqlalchemy", "os"},
         }
         for folder, forbidden in above.items():
             for path, tree in modules(folder).items():
                 with self.subTest(path):
                     self.assertEqual(imported(tree) & forbidden, set())
+
+    def test_la_configuracion_se_lee_en_un_solo_sitio(self):
+        """demo.py la prepara y notifications.py pasa el entorno a PowerShell; ninguno lee ajustes de la aplicación."""
+        allowed = {"configuracion.py", "demo.py", "services/notifications.py"}
+        paths = [*ROOT.glob("*.py"), *(p for f in ("routers", "casos_de_uso", "services", "proveedores", "dominio") for p in (ROOT / f).rglob("*.py"))]
+        for path in paths:
+            name = path.relative_to(ROOT).as_posix()
+            with self.subTest(name):
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+                read = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)} & {"getenv", "environ"}
+                self.assertTrue(name in allowed or not read | (imported(tree) & {"dotenv"}))
 
     def test_las_rutas_no_calculan_importes(self):
         for path, tree in modules("routers").items():

@@ -12,6 +12,7 @@ from sqlalchemy import exists, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
+import proveedores
 from casos_de_uso import papelera
 from database import (
     DEFAULT_PORTFOLIO, AlertEvent, MovementRow, Portfolio, PortfolioSnapshot, PriceAlert, SessionLocal, StablecoinBalance, portfolio_session,
@@ -219,7 +220,7 @@ class RouteTests(TwoPortfoliosTestCase):
 
     def test_un_refresco_actualiza_lo_de_todas_sin_repetir(self):
         asked = []
-        with mock.patch.object(ps.api_client, "get_crypto_prices", lambda ids: (asked.extend(ids), ({}, True))[1]):
+        with mock.patch.object(proveedores.current.coingecko, "prices", lambda ids: asked.extend(ids) or {}):
             ps.refresh_crypto_prices(force=True)
         self.assertEqual(sorted(asked), ["propia", "secreta"])
 

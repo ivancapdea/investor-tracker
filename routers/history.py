@@ -29,16 +29,15 @@ def get_history(portfolio: CurrentPortfolio, asset_type: Literal["crypto", "skin
         }
 
     # Sin sesión abierta: la descarga puede tardar
-    client = portfolio_service.api_client
     if asset_type == "crypto":
         prices, sources = price_series.load_prices(
-            client, asset_type, asset_key,
+            asset_type, asset_key,
             symbol=positions[0].lot.symbol.strip().upper(),
             start=price_series.first_day([h.lot.buy_date for h in positions if h.lot.buy_date]),
             current_price_eur=float(max(h.quote.price_eur or 0 for h in positions)),
         )
     else:
-        prices, sources = price_series.load_prices(client, asset_type, asset_key)
+        prices, sources = price_series.load_prices(asset_type, asset_key)
         prices = price_series.without_unusual_sales(prices)
     if not prices:
         prices, sources = own_prices, ["app"] if own_prices else []

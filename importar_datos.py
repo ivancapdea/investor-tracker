@@ -14,10 +14,10 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-from api_manager import VERIFIED_CG_MAP
 from database import DEFAULT_PORTFOLIO, backup_database, init_db, write_session
 from dominio.decimales import exact
 from dominio.libro import Lot, Movement, void
+from proveedores.coingecko import VERIFIED_CG_MAP
 from services.ledger import held, load_lots, record, stamp
 
 CSV_NAME = "Copia_de_CSGO_Investments_STEAM_MARKET.csv"

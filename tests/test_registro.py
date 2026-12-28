@@ -10,13 +10,13 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from tests.base import AppTestCase, clear_tables, private_session  # primero: elige la base de datos temporal
+from tests.base import AppTestCase, clear_tables, new_providers, private_session  # primero: elige la base de datos temporal
 
 from sqlalchemy.exc import IntegrityError
 
-import api_manager
 import main
 from database import MovementRow, PortfolioSnapshot, Quote
+from proveedores.csfloat import CSFloat
 from registro import LOG_NAME, log, start_logging, stop_logging
 from services import portfolio_service as ps
 
@@ -44,7 +44,7 @@ class RefreshIsolationTests(AppTestCase):
         """Actualiza las dos skins; el refresco las consulta en el orden indicado."""
         clear_tables(MovementRow, Quote)
         ids = {name: self.skin(market_hash_name=name) for name in order}
-        ps.api_client = api_manager.APIManager()
+        new_providers()
         ps.refresh_skin_prices(force=True)
         return {name: self.quote(i).csfloat_price for name, i in ids.items()}
 
@@ -55,14 +55,14 @@ class RefreshIsolationTests(AppTestCase):
                 self.assertEqual(self.refresh(order), {KNIFE: 9.0, CASE: 9.0})
 
     def test_el_fallo_de_una_skin_no_afecta_a_las_demas(self):
-        real = api_manager.APIManager.get_csfloat_price
+        real = CSFloat.price
 
         def price(client, name):
             if name == KNIFE:
                 raise ValueError("respuesta inesperada")
             return real(client, name)
 
-        with mock.patch.object(api_manager.APIManager, "get_csfloat_price", price):
+        with mock.patch.object(CSFloat, "price", price):
             for order in ((KNIFE, CASE), (CASE, KNIFE)):
                 with self.subTest(primera=order[0]):
                     self.assertEqual(self.refresh(order), {KNIFE: None, CASE: 9.0})
@@ -132,14 +132,13 @@ class LogPrivacyTests(AppTestCase):
 
 class LogSecretsTests(unittest.TestCase):
     def test_un_error_de_conexion_no_escribe_la_clave(self):
-        client = api_manager.APIManager()
-        client.steamwebapi_key = "clave-secreta"
+        providers = new_providers(steamwebapi_key="clave-secreta")
 
         def fail(url, **kwargs):
             raise ConnectionError(f"no se pudo abrir {url}")
 
-        with mock.patch.object(client.session, "get", fail), self.assertLogs(LOG_NAME, "DEBUG") as logs:
-            client.get_steamwebapi_data("Caja")
+        with mock.patch.object(providers.http.session, "get", fail), self.assertLogs(LOG_NAME, "DEBUG") as logs:
+            providers.steamwebapi.prices("Caja")
         self.assertIn("ConnectionError", "\n".join(logs.output))
         self.assertNotIn("clave-secreta", "\n".join(logs.output))
 

@@ -4,12 +4,12 @@ from datetime import date
 from decimal import Decimal
 from typing import NamedTuple, Optional
 
-from api_manager import get_usd_to_eur_rate, get_usd_to_eur_rates_on, is_usd_to_eur_rate_recent
 from database import Versioned
 from dominio.activos import asset_key
 from dominio.decimales import exact
 from dominio.errores import Conflict, NotFound
 from dominio.libro import Lot
+from services import exchange
 from services.ledger import held, load_lot
 from services.portfolio_service import start_refresh
 
@@ -41,6 +41,7 @@ class Fx(NamedTuple):
 
     rate: Decimal
     source: str
+    is_emergency: bool = False  # no se conocía ninguno
 
     @property
     def estimated(self) -> bool:
@@ -49,7 +50,7 @@ class Fx(NamedTuple):
 
 def past_fx_rates(days) -> dict[str, Decimal]:
     """Cambio USD->EUR de cada día ya pasado, en una sola consulta."""
-    rates = get_usd_to_eur_rates_on(day.isoformat() for day in days if day < date.today())
+    rates = exchange.rates_on(day.isoformat() for day in days if day < date.today())
     return {day: exact(rate) for day, rate in rates.items()}
 
 
@@ -60,12 +61,18 @@ def fx_rate_for(session, day: Optional[date], rates: Optional[dict[str, Decimal]
         if rate:
             return Fx(rate, "historical")
     # Sin fecha, o sin el cambio de esa fecha, solo queda el último conocido
-    rate = get_usd_to_eur_rate(session)
-    estimated = day is None or day < date.today() or not is_usd_to_eur_rate_recent(session)
-    return Fx(rate, "estimated" if estimated else "current")
+    exchange.refresh_rate()
+    last = exchange.load_rate(session)
+    estimated = day is None or day < date.today() or not last.is_recent
+    return Fx(last.value, "estimated" if estimated else "current", last.is_emergency)
 
 
 def fx_warning(fx: Fx, day: Optional[date]) -> Optional[str]:
+    if fx.is_emergency:
+        return (
+            f"No se pudo consultar el cambio USD/EUR y no hay ninguno anterior: se ha usado {fx.rate}, aproximado. "
+            "Corrige la operación cuando haya conexión."
+        ).replace(".", ",", 1)
     if fx.estimated and day is not None:
         return "No se pudo consultar el cambio USD/EUR de esa fecha: se ha usado uno aproximado."
     return None

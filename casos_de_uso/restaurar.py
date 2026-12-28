@@ -7,12 +7,12 @@ from typing import NamedTuple, Optional
 
 from sqlalchemy.exc import IntegrityError
 
-from api_manager import get_usd_to_eur_rate
 from database import (
     PortfolioSnapshot,
     PriceAlert,
     PriceHistory,
     Quote,
+    SessionLocal,
     StablecoinBalance,
     backup_database,
     write_session,
@@ -22,6 +22,7 @@ from dominio.errores import Invalid
 from dominio.libro import Movement
 from dominio.migracion_v1 import MigrationError, movements_from_v1, quotes_from_v1
 from schemas import CopiaAntigua, CopiaSeguridad
+from services.exchange import refresh_rate, usd_to_eur
 from services.ledger import held, load_lots, new_id, replace_ledger
 
 
@@ -34,13 +35,19 @@ class Restored(NamedTuple):
     snapshots: int
 
 
+def _current_rate() -> Decimal:
+    refresh_rate()
+    with SessionLocal() as session:
+        return usd_to_eur(session)
+
+
 def restore_backup(portfolio_id: int, copy: CopiaSeguridad | CopiaAntigua) -> Restored:
     """
     Sustituye toda la cartera por la copia. Antes guarda la base actual en backups/. Se aplica completa
     o no se aplica. Los precios son comunes a todas las carteras: solo se añaden los que faltan.
     """
     if isinstance(copy, CopiaAntigua):
-        movements, quotes = _from_old_copy(copy, copy.usd_eur_rate or get_usd_to_eur_rate())
+        movements, quotes = _from_old_copy(copy, copy.usd_eur_rate or _current_rate())
     else:
         movements = [Movement(**_to_columns(m)) for m in copy.movements]
         quotes = [_quote_columns(q) for q in copy.quotes]
