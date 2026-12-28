@@ -13,6 +13,7 @@ import threading
 import time
 import unittest
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal as D
 from pathlib import Path
 from unittest import mock
 from urllib.parse import quote
@@ -60,7 +61,7 @@ class CostTests(AppTestCase):
         item = self.crypto(buy_fx_rate=None)
         ps.backfill_buy_fx_rates()
         c = self.get(CryptoInvestment, item)
-        self.assertEqual((c.buy_fx_rate, c.buy_fx_estimated), (0.9, True))
+        self.assertEqual((c.buy_fx_rate, c.buy_fx_estimated), (D("0.9"), True))
 
     def test_sin_cambio_real_no_fija_uno_inventado(self):
         with SessionLocal.begin() as s:
@@ -74,7 +75,7 @@ class CostTests(AppTestCase):
         item = self.crypto(buy_fx_estimated=True)
         self.client.put(f"/api/inversiones/crypto/{item}", json=dict(amount=1, buy_price=100, buy_date="2024-01-02"))
         c = self.get(CryptoInvestment, item)
-        self.assertEqual((c.buy_fx_rate, c.buy_fx_estimated), (0.8, False))
+        self.assertEqual((c.buy_fx_rate, c.buy_fx_estimated), (D("0.8"), False))
 
     def save_dates(self, **dates):
         fechas = [{"id": int(key[1:]), "buy_date": day} for key, day in dates.items()]
@@ -87,14 +88,14 @@ class CostTests(AppTestCase):
         self.assertEqual(r.json(), {"message": "2 fechas guardadas.", "warning": None, "cost_change_eur": -20.0})
         saved = [self.get(CryptoInvestment, i) for i in (old, today, other)]
         self.assertEqual([(c.buy_date, c.buy_fx_rate, c.buy_fx_estimated) for c in saved],
-                         [("2024-01-02", 0.8, False), (date.today().isoformat(), 0.9, False), (None, 0.9, True)])
+                         [("2024-01-02", D("0.8"), False), (date.today().isoformat(), D("0.9"), False), (None, D("0.9"), True)])
 
     def test_varias_fechas_sin_cambio_disponible(self):
         known, unknown = self.crypto(buy_fx_estimated=True), self.crypto(buy_fx_estimated=True)
         r = self.save_dates(**{f"c{known}": "2024-01-02", f"c{unknown}": "2023-05-05"}).json()
         self.assertIn("de 1 de ellas", r["warning"])
         c = self.get(CryptoInvestment, unknown)
-        self.assertEqual((c.buy_date, c.buy_fx_rate, c.buy_fx_estimated), ("2023-05-05", 0.9, True))
+        self.assertEqual((c.buy_date, c.buy_fx_rate, c.buy_fx_estimated), ("2023-05-05", D("0.9"), True))
 
     def test_varias_fechas_todo_o_nada(self):
         item = self.crypto(buy_fx_estimated=True)
@@ -121,7 +122,7 @@ class CostTests(AppTestCase):
         item = self.crypto(buy_date="2024-01-02", buy_fx_rate=0.8, buy_fx_estimated=False, fee_eur=3)
         self.client.put(f"/api/inversiones/crypto/{item}", json=dict(amount=5, buy_price=100))
         c = self.get(CryptoInvestment, item)
-        self.assertEqual((c.amount, c.buy_fx_rate, c.buy_date, c.fee_eur), (5, 0.8, "2024-01-02", 3))
+        self.assertEqual((c.amount, c.buy_fx_rate, c.buy_date, c.fee_eur), (5, D("0.8"), "2024-01-02", 3))
 
     def buy_in_eur(self, **values):
         body = dict(tipo="crypto", coin_id="btc", symbol="BTC", amount=1, buy_price=100, buy_currency="EUR")
@@ -136,7 +137,7 @@ class CostTests(AppTestCase):
         self.client.put(f"/api/inversiones/crypto/{item}", json=dict(amount=1, buy_price=shown, buy_date="2024-01-02"))
         self.assertEqual(self.cost_eur(), 100)
         c = self.get(CryptoInvestment, item)
-        self.assertEqual((c.buy_price, c.buy_fx_rate, c.buy_fx_estimated), (125, 0.8, False))
+        self.assertEqual((c.buy_price, c.buy_fx_rate, c.buy_fx_estimated), (125, D("0.8"), False))
 
     def test_varias_fechas_no_cambian_lo_pagado_en_euros(self):
         item = self.buy_in_eur()
@@ -978,7 +979,7 @@ class UndoTests(AppTestCase):
         def realized():
             ps.record_daily_snapshot()
             with SessionLocal() as s:
-                return s.query(PortfolioSnapshot).one().realized_pnl_eur
+                return float(s.query(PortfolioSnapshot).one().realized_pnl_eur)
 
         bought = {
             "crypto": dict(coin_id="btc", symbol="BTC", amount=0.7, buy_price=100, buy_currency="EUR",
@@ -1136,7 +1137,7 @@ class UndoTests(AppTestCase):
                     for n in order:
                         self.undo(sales[n])
                 [lot] = self.lots("crypto")
-                self.assertEqual((lot.amount, lot.buy_fx_rate, lot.buy_fx_estimated), (4, 0.9, True))
+                self.assertEqual((lot.amount, lot.buy_fx_rate, lot.buy_fx_estimated), (4, D("0.9"), True))
 
     def test_req08_vuelve_el_resto_que_se_descarta_al_vender(self):
         self.undo(self.sell("crypto", self.crypto(fee_eur=5), 0.999999995))
@@ -1425,7 +1426,7 @@ class UndoTests(AppTestCase):
     def test_tim04_no_espera_a_una_venta_que_consulta_el_cambio(self):
         item = self.crypto(amount=2)
         trade = self.sell("skin", self.skin(amount=3), 1)
-        self.undo_while_waiting(comun, "get_usd_to_eur_rate", 0.9,
+        self.undo_while_waiting(comun, "get_usd_to_eur_rate", D("0.9"),
                                 lambda: self.post_sale("crypto", item, 1), trade)
         self.assertEqual((self.amounts(), self.amounts("crypto")), ([(3, 0)], [(1, 0)]))
 
@@ -1472,7 +1473,7 @@ class UndoTests(AppTestCase):
                            buy_fx_estimated=False, coingecko_id="bitcoin")
         skin = self.skin(amount=4, fee_eur=8, wear="Field-Tested", float_value=0.1234567890123456)
         self.sell("crypto", coin, 0.1)
-        self.sell("crypto", coin, self.lots("crypto")[0].amount)
+        self.sell("crypto", coin, float(self.lots("crypto")[0].amount))
         self.sell("skin", skin, 1)
 
     def test_if05_la_copia_conserva_los_datos_para_deshacer(self):
@@ -1490,7 +1491,7 @@ class UndoTests(AppTestCase):
         for trade in self.trades():
             self.undo(trade)
         self.assertEqual(self.amounts(), [(4, 8)])
-        self.assertEqual([x.amount for x in self.lots("crypto")], [2, 1 / 3])
+        self.assertEqual([x.amount for x in self.lots("crypto")], [2, D(str(1 / 3))])
 
     def test_if05_la_copia_es_de_un_solo_instante(self):
         item = self.skin(amount=4)

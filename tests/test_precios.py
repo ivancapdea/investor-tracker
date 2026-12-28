@@ -36,7 +36,7 @@ class SkinPriceTestCase(AppTestCase):
 
     def history(self):
         with SessionLocal() as s:
-            return [(r.price_eur, r.source) for r in s.query(PriceHistory)]
+            return [(float(r.price_eur), r.source) for r in s.query(PriceHistory)]
 
 
 class AbsurdPriceTests(SkinPriceTestCase):

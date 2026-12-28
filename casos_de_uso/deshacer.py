@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from decimal import Decimal
 from typing import Literal, NamedTuple, Optional
 
 from casos_de_uso.comun import MODELS, refresh_price
@@ -17,7 +18,7 @@ class Undone(NamedTuple):
     kind: str
     purchase_id: int
     name: str
-    amount: float
+    amount: Decimal | int
 
 
 def sale_ref(trade: RealizedTrade) -> str:
@@ -39,27 +40,29 @@ def undo_sale(trade_id: int, ref: str) -> Undone:
                 "Esta venta se registró antes de que la app pudiera deshacerlas. "
                 "Si fue un error, añade las unidades a mano y borra la venta del historial."
             )
-        undo = json.loads(trade.undo_json)
         kind = trade.asset_type
         model = MODELS[kind]
+        # La parte de la compra que se vendió, como otra compra
+        sold = model(**{field: value for field, value in json.loads(trade.undo_json).items() if field != "sale_uid"})
         lots = []
-        if undo["lot_uid"]:  # sin vínculo coincidirían todas las compras que tampoco lo tienen
-            lots = session.query(model).filter(model.lot_uid == undo["lot_uid"]).order_by(model.id).all()
-        lot = next((x for x in lots if same_purchase(kind, _conditions(kind, x), undo)), None)
+        if sold.lot_uid:  # sin vínculo coincidirían todas las compras que tampoco lo tienen
+            lots = session.query(model).filter(model.lot_uid == sold.lot_uid).order_by(model.id).all()
+        lot = next((x for x in lots if same_purchase(kind, _conditions(kind, x), _conditions(kind, sold))), None)
+        amount = sold.amount
         if lot:
             result = "merged"
-            lot.amount += undo["amount"]
-            lot.fee_eur = (lot.fee_eur or 0.0) + (undo["fee_eur"] or 0.0)
+            lot.amount += amount
+            lot.fee_eur = (lot.fee_eur or 0) + (sold.fee_eur or 0)
             if kind == "crypto" and not lot.buy_fx_rate:
-                lot.buy_fx_rate, lot.buy_fx_estimated = undo["buy_fx_rate"], undo["buy_fx_estimated"]
+                lot.buy_fx_rate, lot.buy_fx_estimated = sold.buy_fx_rate, sold.buy_fx_estimated
         else:
             result = "separate" if lots else "recreated"
-            lot = model(**{field: value for field, value in undo.items() if field != "sale_uid"})
+            lot = sold
             session.add(lot)
         session.delete(trade)
         session.flush()
         name = lot.symbol if kind == "crypto" else resolve_exact_market_hash_name(lot)
-        undone = Undone(result, kind, lot.id, name, undo["amount"])
+        undone = Undone(result, kind, lot.id, name, amount)
 
     if undone.result != "merged":
         refresh_price(kind, undone.purchase_id)

@@ -28,7 +28,7 @@ def get_history(asset_type: Literal["crypto", "skin"], asset_key: str):
         if not positions:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Ese activo no está en tu cartera.")
         own_prices = {
-            row.day: row.price_eur
+            row.day: float(row.price_eur)
             for row in session.query(PriceHistory).filter_by(asset_type=asset_type, asset_key=asset_key)
         }
 
@@ -39,7 +39,7 @@ def get_history(asset_type: Literal["crypto", "skin"], asset_key: str):
             client, asset_type, asset_key,
             symbol=positions[0].symbol.strip().upper(),
             start=price_series.first_day([c.buy_date for c in positions if c.buy_date]),
-            current_price_eur=max(c.last_price_eur or 0.0 for c in positions),
+            current_price_eur=float(max(c.last_price_eur or 0 for c in positions)),
         )
     else:
         prices, sources = price_series.load_prices(client, asset_type, asset_key)

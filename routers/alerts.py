@@ -47,7 +47,8 @@ def get_alerts():
                     # None si el activo ya no está en la cartera: no se consulta su precio
                     "price_eur": assets.get((a.asset_type, a.asset_key), {}).get("price"),
                 }
-                for a in session.query(PriceAlert).order_by(PriceAlert.asset_name, PriceAlert.target_eur)
+                # En Python: en la base el precio es texto y 100 iría antes que 9
+                for a in sorted(session.query(PriceAlert), key=lambda a: (a.asset_name, a.target_eur))
             ],
             # Activos para los que se puede crear una alerta
             "assets": sorted(

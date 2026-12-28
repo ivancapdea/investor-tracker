@@ -18,6 +18,7 @@ from database import (
     PriceHistory,
     backup_database,
 )
+from dominio.decimales import json_number
 from dominio.errores import Invalid
 from schemas import CopiaSeguridad
 
@@ -62,13 +63,13 @@ def restore_backup(copy: CopiaSeguridad) -> Restored:
         external, dates = values.pop("external_prices"), values.pop("price_dates")
         rows.append(SkinInvestment(
             **values,
-            external_prices_json=json.dumps(external) if external else None,
+            external_prices_json=json.dumps(external, default=json_number) if external else None,
             price_dates_json=json.dumps({market: _utc(day).isoformat() for market, day in dates.items()}) if dates else None,
         ))
     for t in copy.realized_trades:
         values = _to_columns(t)
         del values["undo"]
-        rows.append(RealizedTrade(**values, undo_json=t.undo.model_dump_json() if t.undo else None))
+        rows.append(RealizedTrade(**values, undo_json=json.dumps(_to_columns(t.undo), default=json_number) if t.undo else None))
     rows += [PortfolioSnapshot(**_to_columns(p)) for p in copy.portfolio_snapshots]
     rows += [StablecoinBalance(**_to_columns(b)) for b in copy.stablecoin_balances or []]
     replaced = [CryptoInvestment, SkinInvestment, RealizedTrade, PortfolioSnapshot, StablecoinBalance]

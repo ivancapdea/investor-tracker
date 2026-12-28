@@ -12,10 +12,12 @@ import urllib.parse
 from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Any, Optional, Dict, Iterable, List
 from dotenv import load_dotenv
 
 from database import SessionLocal, AppSetting
+from dominio.decimales import exact
 from dominio.precios import expired_markets, filter_anomaly, is_abrupt, pick_skin_price
 from registro import log
 
@@ -181,7 +183,7 @@ def fetch_fresh_usd_to_eur_rate() -> Optional[float]:
     return None
 
 
-def get_usd_to_eur_rate(db=None, force: bool = False) -> float:
+def get_usd_to_eur_rate(db=None, force: bool = False) -> Decimal:
     """
     Devuelve la tasa de cambio dinámica USD -> EUR protegida con threading.Lock()
     y cacheada en SQLite (app_settings) con TTL de 12 horas.
@@ -199,10 +201,10 @@ def get_usd_to_eur_rate(db=None, force: bool = False) -> float:
                 elapsed_hours = (now - setting.updated_at).total_seconds() / 3600.0
                 if elapsed_hours < FX_CACHE_TTL_HOURS:
                     try:
-                        cached_val = float(setting.value)
+                        cached_val = exact(setting.value)
                         if cached_val > 0:
                             return cached_val
-                    except ValueError:
+                    except InvalidOperation:
                         pass
 
             fresh_rate = None
@@ -221,20 +223,20 @@ def get_usd_to_eur_rate(db=None, force: bool = False) -> float:
                     session.add(setting)
                 session.commit()
                 log.info("[FX Rate] Cambio USD -> EUR actualizado.")
-                return fresh_rate
+                return exact(fresh_rate)
 
             if setting:
                 try:
-                    val = float(setting.value)
+                    val = exact(setting.value)
                     if val > 0:
                         return val
-                except ValueError:
+                except InvalidOperation:
                     pass
 
-            return TIPO_CAMBIO_USD_EUR
+            return exact(TIPO_CAMBIO_USD_EUR)
         except Exception:
             log.exception("[FX Rate] Error al obtener el tipo de cambio")
-            return TIPO_CAMBIO_USD_EUR
+            return exact(TIPO_CAMBIO_USD_EUR)
         finally:
             if close_session and session:
                 session.close()
@@ -470,7 +472,7 @@ class APIManager:
                 log.warning("[CoinGecko] HTTP %s", status_code)
             return {}, False
 
-        fx_rate = get_usd_to_eur_rate()
+        fx_rate = float(get_usd_to_eur_rate())
         prices: Dict[str, dict] = {}
         for cg_id in ids:
             entry = data.get(cg_id)
@@ -645,7 +647,7 @@ class APIManager:
 
         status_code, data, _ = self._safe_json_get(WAXPEER_PRICES_URL, "Waxpeer", timeout=12)
         if status_code == 200 and isinstance(data, dict):
-            fx_rate = get_usd_to_eur_rate()
+            fx_rate = float(get_usd_to_eur_rate())
             precios: Dict[str, float] = {}
             for it in data.get("items", []):
                 name = it.get("name")
@@ -710,7 +712,7 @@ class APIManager:
                 price_cents = listings[0].get("price")
                 if price_cents is not None:
                     price_usd = float(price_cents) / 100.0
-                    price_eur = round(price_usd * get_usd_to_eur_rate(), 2)
+                    price_eur = round(price_usd * float(get_usd_to_eur_rate()), 2)
                     self.csfloat_cache[market_hash_name] = {"price": price_eur, "timestamp": now}
                     return price_eur
             self.csfloat_cache[market_hash_name] = {"price": None, "timestamp": now}
@@ -797,7 +799,7 @@ class APIManager:
         )
         if status_code == 200 and isinstance(data, dict):
             is_usd = str(data.get("currency", "USD")).upper() == "USD"
-            fx_rate = get_usd_to_eur_rate() if is_usd else 1.0
+            fx_rate = float(get_usd_to_eur_rate()) if is_usd else 1.0
 
             steam_price: Optional[float] = None
             raw_steam = (

@@ -1,7 +1,10 @@
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Annotated, Literal, Optional, Union
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+
+from dominio.decimales import LARGEST, exact
 
 
 def _validate_past_date(value: date) -> date:
@@ -14,8 +17,10 @@ def _validate_past_date(value: date) -> date:
 
 
 FechaPasada = Annotated[date, AfterValidator(_validate_past_date)]
-Cantidad = Annotated[float, Field(gt=0, allow_inf_nan=False)]
-Importe = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+# Primero el máximo: exact() redondea a los decimales que se guardan y una cantidad mínima puede quedar en cero
+Numero = Annotated[Decimal, Field(ge=-LARGEST, le=LARGEST), AfterValidator(exact)]
+Cantidad = Annotated[Numero, Field(gt=0)]
+Importe = Annotated[Numero, Field(ge=0)]
 FloatSkin = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 
 
@@ -35,7 +40,7 @@ class NuevaInversion(BaseModel):
     amount: Cantidad = Field(..., description="Cantidad adquirida")
     buy_price: Importe = Field(..., description="Precio unitario (buy_currency en crypto, EUR en skins)")
     buy_date: Optional[FechaPasada] = Field(None, description="Fecha de compra")
-    fee_eur: Importe = Field(0.0, description="Comisión total de la compra en EUR")
+    fee_eur: Importe = Field(Decimal(0), description="Comisión total de la compra en EUR")
 
 
 class EditarInversion(BaseModel):
@@ -105,7 +110,7 @@ class RegistrarVenta(BaseModel):
     amount_sold: Cantidad = Field(..., description="Cantidad a vender")
     sell_price: Importe = Field(..., description="Precio unitario de venta (USD para crypto, EUR para skins)")
     sold_on: Optional[FechaPasada] = Field(None, description="Fecha de la venta (hoy si se omite)")
-    fee_eur: Importe = Field(0.0, description="Comisión de la venta en EUR")
+    fee_eur: Importe = Field(Decimal(0), description="Comisión de la venta en EUR")
 
 
 class DeshacerVenta(BaseModel):
@@ -125,20 +130,20 @@ class _CryptoPurchase(_BackupRow):
     coin_id: str
     symbol: str
     coingecko_id: Optional[str] = None
-    amount: float = Field(gt=0)
-    buy_price: float = Field(ge=0)
-    paid_price_eur: Optional[float] = Field(None, ge=0)
-    buy_fx_rate: Optional[float] = Field(None, gt=0)
+    amount: Cantidad
+    buy_price: Importe
+    paid_price_eur: Optional[Importe] = None
+    buy_fx_rate: Optional[Cantidad] = None
     buy_fx_estimated: Optional[bool] = None
     buy_date: Optional[date] = None
-    fee_eur: Optional[float] = None
+    fee_eur: Optional[Numero] = None
     lot_uid: Optional[str] = None
 
 
 class CryptoBackup(_CryptoPurchase):
     id: int
-    last_price_usd: Optional[float] = None
-    last_price_eur: Optional[float] = None
+    last_price_usd: Optional[Numero] = None
+    last_price_eur: Optional[Numero] = None
     prices_updated_at: Optional[datetime] = None
 
 
@@ -147,18 +152,18 @@ class _SkinPurchase(_BackupRow):
     wear: Optional[str] = None
     float_value: Optional[float] = None
     amount: int = Field(gt=0)
-    buy_price: float = Field(ge=0)
+    buy_price: Importe
     buy_date: Optional[date] = None
-    fee_eur: Optional[float] = None
+    fee_eur: Optional[Numero] = None
     lot_uid: Optional[str] = None
 
 
 class SkinBackup(_SkinPurchase):
     id: int
-    last_csfloat_price: Optional[float] = None
-    last_steam_price: Optional[float] = None
-    last_skinport_price: Optional[float] = None
-    external_prices: dict[str, float] = {}
+    last_csfloat_price: Optional[Numero] = None
+    last_steam_price: Optional[Numero] = None
+    last_skinport_price: Optional[Numero] = None
+    external_prices: dict[str, Numero] = {}
     price_dates: dict[str, datetime] = {}  # ausente en copias antiguas
     prices_updated_at: Optional[datetime] = None
 
@@ -166,7 +171,7 @@ class SkinBackup(_SkinPurchase):
 class StablecoinBackup(_BackupRow):
     id: int
     symbol: str
-    amount: float = Field(gt=0)
+    amount: Cantidad
     location: Optional[str] = None
 
 
@@ -175,7 +180,7 @@ class PriceAlertBackup(_BackupRow):
     asset_key: str
     asset_name: str
     direction: Literal["up", "down"]
-    target_eur: float = Field(gt=0)
+    target_eur: Cantidad
 
 
 class CryptoUndo(_CryptoPurchase):
@@ -190,13 +195,13 @@ class _TradeBackup(_BackupRow):
     id: int
     asset_name: str
     detail: Optional[str] = None
-    amount_sold: float
-    buy_price_eur: float
-    sell_price_eur: float
-    pnl_eur: float
-    pnl_percentage: float
+    amount_sold: Numero
+    buy_price_eur: Numero
+    sell_price_eur: Numero
+    pnl_eur: Numero
+    pnl_percentage: Numero
     buy_date: Optional[date] = None
-    fees_eur: Optional[float] = None
+    fees_eur: Optional[Numero] = None
     sold_at: Optional[datetime] = None
 
 
@@ -216,13 +221,13 @@ TradeBackup = Annotated[Union[CryptoTradeBackup, SkinTradeBackup], Field(discrim
 class SnapshotBackup(_BackupRow):
     id: int
     date: date
-    total_value_eur: float
-    min_value_eur: Optional[float] = None
-    max_value_eur: Optional[float] = None
-    total_invested_eur: float
-    crypto_value_eur: float
-    skins_value_eur: float
-    realized_pnl_eur: float = 0.0
+    total_value_eur: Numero
+    min_value_eur: Optional[Numero] = None
+    max_value_eur: Optional[Numero] = None
+    total_invested_eur: Numero
+    crypto_value_eur: Numero
+    skins_value_eur: Numero
+    realized_pnl_eur: Numero = Decimal(0)
     created_at: Optional[datetime] = None
 
 
@@ -230,14 +235,14 @@ class PriceHistoryBackup(_BackupRow):
     asset_type: Literal["crypto", "skin"]
     asset_key: str
     day: date
-    price_eur: float = Field(gt=0)
-    price_usd: Optional[float] = None
-    steam_price_eur: Optional[float] = None
+    price_eur: Cantidad
+    price_usd: Optional[Numero] = None
+    steam_price_eur: Optional[Numero] = None
     source: str
 
 
 class CopiaSeguridad(_BackupRow):
-    usd_eur_rate: Optional[float] = Field(None, gt=0)
+    usd_eur_rate: Optional[Cantidad] = None
     crypto_investments: list[CryptoBackup]
     skin_investments: list[SkinBackup]
     realized_trades: list[TradeBackup]

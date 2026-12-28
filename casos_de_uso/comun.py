@@ -1,10 +1,12 @@
 """Lo que comparten varias operaciones."""
 
 from datetime import date
+from decimal import Decimal
 from typing import Optional
 
 from api_manager import get_usd_to_eur_rate, get_usd_to_eur_rates_on, is_usd_to_eur_rate_recent
 from database import CryptoInvestment, SkinInvestment
+from dominio.decimales import exact
 from dominio.errores import NotFound
 from services.portfolio_service import start_refresh
 
@@ -23,12 +25,13 @@ def refresh_price(kind: str, item_id: int) -> None:
     start_refresh("crypto" if kind == "crypto" else "skins", ids=[item_id], force=True)
 
 
-def past_fx_rates(days) -> dict[str, float]:
+def past_fx_rates(days) -> dict[str, Decimal]:
     """Cambio USD->EUR de cada día ya pasado, en una sola consulta."""
-    return get_usd_to_eur_rates_on(day.isoformat() for day in days if day < date.today())
+    rates = get_usd_to_eur_rates_on(day.isoformat() for day in days if day < date.today())
+    return {day: exact(rate) for day, rate in rates.items()}
 
 
-def fx_rate_for(session, day: Optional[date], rates: Optional[dict[str, float]] = None) -> tuple[float, bool]:
+def fx_rate_for(session, day: Optional[date], rates: Optional[dict[str, Decimal]] = None) -> tuple[Decimal, bool]:
     """Cambio USD->EUR para una fecha, de rates si ya se consultó. Retorna (tasa, es_estimada)."""
     if day is not None and day < date.today():
         rate = (past_fx_rates([day]) if rates is None else rates).get(day.isoformat())

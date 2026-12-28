@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, status
@@ -8,6 +9,7 @@ from casos_de_uso.editar import delete_purchase, edit_purchase, set_buy_dates
 from casos_de_uso.registrar import register_purchase
 from casos_de_uso.vender import sell_purchase
 from database import RealizedTrade, SessionLocal, last_daily_backup
+from dominio.decimales import shown
 from schemas import NuevaInversion, EditarInversion, FechasCompra, RegistrarVenta, DeshacerVenta
 from services.portfolio_service import (
     build_active_positions,
@@ -39,7 +41,7 @@ def _with_warning(message: str, warning: Optional[str]) -> dict:
     return {"message": f"{message} {warning}" if warning else message, "warning": warning}
 
 
-def _units(amount: float) -> str:
+def _units(amount: Decimal | int) -> str:
     """Unidades en español, con 8 decimales como mucho: 1234567.5 -> '1.234.567,5'."""
     return f"{amount:,.8f}".rstrip("0").rstrip(".").translate(str.maketrans(",.", ".,"))
 
@@ -71,12 +73,12 @@ def get_inversiones(force: bool = False, passive: bool = False):
                 "asset_name": t.asset_name,
                 "detail": t.detail,
                 "amount_sold": t.amount_sold,
-                "buy_price_eur": round(t.buy_price_eur, 10),
-                "sell_price_eur": round(t.sell_price_eur, 10),
-                "pnl_eur": round(t.pnl_eur, 2),
-                "pnl_percentage": round(t.pnl_percentage, 2),
+                "buy_price_eur": shown(t.buy_price_eur, 10),
+                "sell_price_eur": shown(t.sell_price_eur, 10),
+                "pnl_eur": shown(t.pnl_eur),
+                "pnl_percentage": shown(t.pnl_percentage),
                 "buy_date": t.buy_date,
-                "fees_eur": t.fees_eur or 0.0,
+                "fees_eur": t.fees_eur or 0,
                 "sold_at": iso_utc(t.sold_at),
                 "sale_ref": sale_ref(t),
                 "can_undo": bool(t.undo_json),
@@ -96,7 +98,7 @@ def get_inversiones(force: bool = False, passive: bool = False):
             "skins": skin_list,
             "stablecoins": build_stablecoins(session, fx_rate),
             "realized_trades": trades_list,
-            "usd_eur_rate": round(fx_rate, 6),
+            "usd_eur_rate": shown(fx_rate, 6),
             # Histórico de skins: último día anterior a hoy, con el que se comparan, y primer día guardado
             "previous_day": references.previous_day,
             "history_since": references.since,
@@ -129,7 +131,7 @@ def put_buy_dates(payload: FechasCompra):
             if saved.without_rate
             else None
         ),
-        "cost_change_eur": round(saved.cost_change_eur, 2),
+        "cost_change_eur": shown(saved.cost_change_eur),
     }
 
 
@@ -161,7 +163,7 @@ def registrar_venta(tipo: str, item_id: int, payload: RegistrarVenta):
         "trade_id": sold.trade_id,
         "pnl_eur": sold.pnl_eur,
         "pnl_percentage": sold.pnl_percentage,
-        "remaining_amount": round(sold.remaining_amount, 8),
+        "remaining_amount": shown(sold.remaining_amount, 8),
     }
 
 

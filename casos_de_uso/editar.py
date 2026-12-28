@@ -1,13 +1,14 @@
 """Corregir o borrar una compra, y poner fecha a varias."""
 
-import math
 from datetime import date
+from decimal import Decimal
 from typing import NamedTuple, Optional
 
 from api_manager import get_usd_to_eur_rate
 from casos_de_uso.comun import fx_rate_for, fx_warning, get_purchase, past_fx_rates, refresh_price
 from database import CryptoInvestment, SessionLocal, SkinInvestment
 from dominio.compras import usd_price, whole_units
+from dominio.decimales import Number, same_when_sent
 from dominio.errores import NotFound
 from schemas import EditarInversion
 from services.portfolio_service import crypto_buy_price_eur, resolve_exact_market_hash_name
@@ -16,7 +17,7 @@ from services.portfolio_service import crypto_buy_price_eur, resolve_exact_marke
 class DatesSaved(NamedTuple):
     count: int
     without_rate: int  # compras que siguen con un cambio estimado
-    cost_change_eur: float
+    cost_change_eur: Decimal
 
 
 def edit_purchase(kind: str, item_id: int, changes: EditarInversion) -> Optional[str]:
@@ -25,18 +26,23 @@ def edit_purchase(kind: str, item_id: int, changes: EditarInversion) -> Optional
     with SessionLocal() as session:
         record = get_purchase(session, kind, item_id)
         if kind == "crypto":
-            record.amount = changes.amount
+            record.amount = _resent(changes.amount, record.amount)
             asset_changed, warning = _edit_crypto(session, record, changes)
         else:
             record.amount = whole_units(changes.amount)
-            record.buy_price = changes.buy_price
+            record.buy_price = _resent(changes.buy_price, record.buy_price)
             asset_changed = _edit_skin(record, changes)
         if "fee_eur" in changes.model_fields_set:
-            record.fee_eur = changes.fee_eur or 0.0
+            record.fee_eur = _resent(changes.fee_eur or Decimal(0), record.fee_eur)
         session.commit()
     if asset_changed:
         refresh_price(kind, item_id)
     return warning
+
+
+def _resent(sent: Decimal, saved: Optional[Number]) -> Number:
+    """El valor guardado si la página devuelve el mismo que recibió, que puede tener menos cifras."""
+    return saved if saved is not None and same_when_sent(sent, saved) else sent
 
 
 def delete_purchase(kind: str, item_id: int) -> None:
@@ -54,8 +60,8 @@ def set_buy_dates(days: dict[int, date]) -> DatesSaved:
             raise NotFound("Alguna de las compras ya no existe. Recarga la página e inténtalo de nuevo.")
         current_rate = get_usd_to_eur_rate(session)
 
-        def cost() -> float:
-            return sum(crypto_buy_price_eur(c, current_rate) * c.amount for c in records)
+        def cost() -> Decimal:
+            return sum((crypto_buy_price_eur(c, current_rate) * c.amount for c in records), Decimal(0))
 
         before = cost()
         without_rate = sum(1 for c in records if _set_buy_date(session, c, days[c.id], rates))
@@ -65,7 +71,7 @@ def set_buy_dates(days: dict[int, date]) -> DatesSaved:
 
 
 def _set_buy_date(
-    session, record: CryptoInvestment, day: date, rates: Optional[dict[str, float]] = None
+    session, record: CryptoInvestment, day: date, rates: Optional[dict[str, Decimal]] = None
 ) -> Optional[str]:
     """Guarda la fecha de compra y el cambio de ese día. Retorna un aviso si no se pudo consultar."""
     fx_rate, estimated = fx_rate_for(session, day, rates)
@@ -96,7 +102,7 @@ def _edit_crypto(session, record: CryptoInvestment, changes: EditarInversion) ->
         asset_changed = True
 
     # El formulario reenvía el precio en USD aunque no se haya tocado
-    if not math.isclose(changes.buy_price, record.buy_price):
+    if not same_when_sent(changes.buy_price, record.buy_price):
         record.buy_price = changes.buy_price
         record.paid_price_eur = None
 

@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from database import SessionLocal, PortfolioSnapshot
 from api_manager import get_usd_to_eur_rate
+from dominio.decimales import shown
 from services.portfolio_service import (
     build_summary,
     ensure_fresh_prices,
@@ -39,13 +40,13 @@ def get_snapshots(limit: int = 365):
             {
                 "id": row.id,
                 "date": row.date,
-                "total_value_eur": round(row.total_value_eur, 2),
-                "min_value_eur": round(row.min_value_eur, 2) if row.min_value_eur is not None else round(row.total_value_eur, 2),
-                "max_value_eur": round(row.max_value_eur, 2) if row.max_value_eur is not None else round(row.total_value_eur, 2),
-                "total_invested_eur": round(row.total_invested_eur, 2),
-                "crypto_value_eur": round(row.crypto_value_eur, 2),
-                "skins_value_eur": round(row.skins_value_eur, 2),
-                "realized_pnl_eur": round(row.realized_pnl_eur, 2),
+                "total_value_eur": shown(row.total_value_eur),
+                "min_value_eur": shown(row.min_value_eur) if row.min_value_eur is not None else shown(row.total_value_eur),
+                "max_value_eur": shown(row.max_value_eur) if row.max_value_eur is not None else shown(row.total_value_eur),
+                "total_invested_eur": shown(row.total_invested_eur),
+                "crypto_value_eur": shown(row.crypto_value_eur),
+                "skins_value_eur": shown(row.skins_value_eur),
+                "realized_pnl_eur": shown(row.realized_pnl_eur),
             }
             for row in rows
         ]

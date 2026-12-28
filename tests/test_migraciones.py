@@ -9,6 +9,7 @@ from tests.base import database  # antes que nada: la base temporal
 
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 
 # La primera versión de la aplicación
 FIRST = """
@@ -50,6 +51,11 @@ class MigrationTests(unittest.TestCase):
     def backups(self):
         return len(list(database.BACKUP_DIR.glob("*pre_migracion.db")))
 
+    def migrate_to(self, revision):
+        """Deja la base como la dejaría una versión anterior de la aplicación."""
+        with mock.patch.object(ScriptDirectory, "get_current_head", return_value=revision):
+            database.init_db()
+
     def assert_schema_is_current(self):
         """Nadie ha cambiado un modelo sin su migración."""
         with self.engine.connect() as conn:
@@ -69,6 +75,24 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(self.backups(), 1)
         self.assertEqual(self.query("select symbol, amount + 0, buy_fx_rate from crypto_investments"), [("BTC", 0.1, None)])
         self.assertEqual(self.query("select market_hash_name, amount, buy_price + 0 from skin_investments"), [("Caja", 3, 9.99)])
+
+    def test_los_importes_pasan_a_texto_sin_cambiar_de_valor(self):
+        self.migrate_to("0001")
+        numbers = [0.1, 1 / 3, 1e-07, 0.1 + 0.2, 123456789.12345678, 80.0]
+        con = sqlite3.connect(self.path)
+        con.executemany("insert into crypto_investments (coin_id, symbol, amount, buy_price) values ('btc', 'BTC', ?, 1)",
+                        [(n,) for n in numbers])
+        con.execute("insert into price_history values ('crypto', 'bitcoin', '2026-01-01', 95.5, null, null, 'coingecko')")
+        con.execute("insert into skin_investments (market_hash_name, float_value, amount, buy_price) values ('Caja', 0.15, 3, 9.99)")
+        con.commit()
+        con.close()
+        database.init_db()
+        self.assert_schema_is_current()
+        rows = self.query("select amount, typeof(amount), fee_eur from crypto_investments order by id")
+        self.assertEqual([(float(text), kind, fee) for text, kind, fee in rows], [(n, "text", None) for n in numbers])
+        self.assertEqual([text for text, *_ in rows][::2], ["0.1", "0.0000001", "123456789.12345678"])
+        self.assertEqual(self.query("select price_eur, price_usd from price_history"), [("95.5", None)])
+        self.assertEqual(self.query("select float_value, amount, buy_price from skin_investments"), [(0.15, 3, "9.99")])
 
     def test_un_fallo_a_medias_deja_la_base_como_estaba(self):
         self.sql(FIRST)

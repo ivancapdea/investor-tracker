@@ -7,9 +7,11 @@ Alertas de precio. Se comprueban cada vez que termina un refresco de cotizacione
 import json
 import threading
 from datetime import datetime, timedelta
+from decimal import Decimal
 
 from api_manager import get_usd_to_eur_rate
 from database import AlertEvent, AppSetting, PriceAlert, SessionLocal
+from dominio.decimales import Number, exact, shown
 from registro import log
 from services.notifications import notify_windows
 from services.portfolio_service import build_active_positions, load_skin_references
@@ -17,9 +19,9 @@ from services.portfolio_service import build_active_positions, load_skin_referen
 SETTINGS_KEY = "alert_settings"
 DEFAULT_SETTINGS = {"moves_enabled": True, "crypto_pct": 10.0, "skin_pct": 15.0, "windows_enabled": True}
 # Un porcentaje grande sobre céntimos no merece un aviso: cambio mínimo en el valor de la cartera
-MIN_MOVE_EUR = 1.0
+MIN_MOVE_EUR = Decimal(1)
 # Cambio mínimo por unidad en skins, el mismo que en la tarjeta «Movimientos de precio»
-MIN_SKIN_CHANGE_EUR = 0.1
+MIN_SKIN_CHANGE_EUR = Decimal("0.1")
 # Un mismo movimiento no se repite en este plazo
 MOVE_REPEAT_HOURS = 24
 EVENT_RETENTION_DAYS = 90
@@ -53,7 +55,7 @@ def load_assets(session) -> dict[tuple[str, str], dict]:
             if p[price_field] <= 0:
                 continue
             key = (kind, p["asset_key"])
-            asset = assets.setdefault(key, {"amount": 0.0})
+            asset = assets.setdefault(key, {"amount": 0})
             asset["amount"] += p["amount"]
             # Todas las compras de un activo valen lo mismo: cuenta la cotización más reciente
             if p["prices_updated_at"] and p["prices_updated_at"] < updated.get(key, ""):
@@ -105,10 +107,10 @@ def _sharp_moves(session, assets: dict, settings: dict) -> list[AlertEvent]:
         if not change or not change["pct"] or abs(change["pct"]) < settings[f"{kind}_pct"]:
             continue
         pct, steam_pct = change["pct"], change["steam_pct"]
-        unit_change = abs(asset["price"] - asset["price"] / (1 + pct / 100))
+        unit_change = abs(asset["price"] - asset["price"] / (1 + exact(pct) / 100))
         if unit_change * asset["amount"] < MIN_MOVE_EUR:
             continue
-        if kind == "skin" and round(unit_change, 2) < MIN_SKIN_CHANGE_EUR:
+        if kind == "skin" and shown(unit_change) < MIN_SKIN_CHANGE_EUR:
             continue
         # Si Steam va en sentido contrario, lo probable es que solo haya cambiado la oferta más baja
         if steam_pct is not None and steam_pct * pct < 0:
@@ -129,12 +131,12 @@ def _sharp_moves(session, assets: dict, settings: dict) -> list[AlertEvent]:
     return sorted(events, key=lambda e: -abs(e.change_pct))
 
 
-def _number(value: float, decimals: int) -> str:
-    return f"{value:,.{decimals}f}".translate(str.maketrans(",.", ".,"))
+def _number(value: Number, decimals: int) -> str:
+    return f"{shown(value, decimals):,}".translate(str.maketrans(",.", ".,"))
 
 
-def _price(value: float) -> str:
-    return f"{_number(value, 2 if value >= 1 else 4 if value >= 0.01 else 8)} €"
+def _price(value: Decimal) -> str:
+    return f"{_number(value, 2 if value >= 1 else 4 if value >= Decimal('0.01') else 8)} €"
 
 
 def describe(event: AlertEvent) -> tuple[str, str]:

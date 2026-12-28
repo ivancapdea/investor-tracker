@@ -2,12 +2,14 @@
 
 import json
 from datetime import date, datetime, time, timezone
+from decimal import Decimal
 from typing import NamedTuple, Optional
 from uuid import uuid4
 
 from casos_de_uso.comun import fx_rate_for, fx_warning, get_purchase
 from database import CryptoInvestment, RealizedTrade, SessionLocal, SkinInvestment, write_session
 from dominio.compras import CONDITIONS
+from dominio.decimales import exact, json_number
 from dominio.ventas import check_sale, sell
 from schemas import RegistrarVenta
 from services.portfolio_service import crypto_buy_price_eur, resolve_exact_market_hash_name
@@ -15,14 +17,14 @@ from services.portfolio_service import crypto_buy_price_eur, resolve_exact_marke
 
 class Sold(NamedTuple):
     trade_id: int
-    pnl_eur: float
-    pnl_percentage: float
-    remaining_amount: float
+    pnl_eur: Decimal
+    pnl_percentage: Decimal
+    remaining_amount: Decimal
     warning: Optional[str]
 
 
 def sell_purchase(kind: str, item_id: int, order: RegistrarVenta) -> Sold:
-    fx_rate, warning = 1.0, None
+    fx_rate, warning = Decimal(1), None
     if kind == "crypto":
         # Antes de bloquear la base: puede consultar la red
         sold_on = order.sold_on or date.today()
@@ -43,7 +45,7 @@ def sell_purchase(kind: str, item_id: int, order: RegistrarVenta) -> Sold:
 
         sale = sell(
             held=record.amount,
-            lot_fee=record.fee_eur or 0.0,
+            lot_fee=record.fee_eur or Decimal(0),
             unit_cost=unit_cost,
             amount=amount,
             unit_price=unit_price,
@@ -80,7 +82,7 @@ def _sold_at(day: Optional[date]) -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def undo_data(record: CryptoInvestment | SkinInvestment, amount: float, fee_eur: float) -> str:
+def undo_data(record: CryptoInvestment | SkinInvestment, amount: Decimal | int, fee_eur: Decimal) -> str:
     """Datos para deshacer una venta: las columnas de la compra, con lo que la venta quita de ella."""
     record.lot_uid = record.lot_uid or uuid4().hex
     is_crypto = isinstance(record, CryptoInvestment)
@@ -88,4 +90,5 @@ def undo_data(record: CryptoInvestment | SkinInvestment, amount: float, fee_eur:
     if is_crypto:
         fields.append("coingecko_id")
     data = {field: getattr(record, field) for field in fields}
-    return json.dumps({**data, "amount": amount, "fee_eur": fee_eur, "sale_uid": uuid4().hex})
+    data.update(amount=amount, fee_eur=exact(fee_eur), sale_uid=uuid4().hex)
+    return json.dumps(data, default=json_number)

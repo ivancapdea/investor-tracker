@@ -2,6 +2,7 @@ import io
 import csv
 import json
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Response
@@ -18,6 +19,7 @@ from database import (
     PriceHistory,
 )
 from api_manager import get_usd_to_eur_rate
+from dominio.decimales import json_number, shown
 from dominio.ventas import amount_received
 from services.portfolio_service import build_active_positions, build_stablecoins
 
@@ -49,7 +51,7 @@ def export_backup_json():
         today_str = datetime.utcnow().strftime("%Y-%m-%d")
         payload = {
             "exported_at": datetime.utcnow().replace(tzinfo=timezone.utc).isoformat(),
-            "usd_eur_rate": round(fx_rate, 6),
+            "usd_eur_rate": shown(fx_rate, 6),
             "crypto_investments": [
                 {
                     "id": c.id,
@@ -152,7 +154,7 @@ def export_backup_json():
         }
 
         filename = f"investment_tracker_backup_{today_str}.json"
-        content = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
+        content = json.dumps(payload, indent=2, ensure_ascii=False, default=json_number).encode("utf-8")
         return Response(
             content=content,
             media_type="application/json; charset=utf-8",
@@ -172,6 +174,10 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
         today_str = datetime.utcnow().strftime("%Y-%m-%d")
         output = io.StringIO()
         writer = csv.writer(output)
+
+        def write(row: list) -> None:
+            """Los importes, como los muestra Python: 80.0"""
+            writer.writerow([float(v) if isinstance(v, Decimal) else v for v in row])
 
         if scope == "active":
             fx_rate = get_usd_to_eur_rate(session)
@@ -194,7 +200,7 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
             ])
 
             for c in crypto_list:
-                writer.writerow([
+                write([
                     "crypto",
                     _text(c["symbol"]),
                     _text(c["coin_id"]),
@@ -211,7 +217,7 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
                 ])
 
             for b in build_stablecoins(session, fx_rate):
-                writer.writerow([
+                write([
                     "estable",
                     _text(b["symbol"]),
                     _text(b["location"]),
@@ -235,7 +241,7 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
                     detail_parts.append(f"Float {s['float_value']:.4f}")
                 detail_str = " | ".join(detail_parts) if detail_parts else ""
 
-                writer.writerow([
+                write([
                     "skin",
                     _text(s["market_hash_name"]),
                     _text(detail_str),
@@ -275,20 +281,20 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
             ])
 
             for t in trades:
-                writer.writerow([
+                write([
                     t.id,
                     t.sold_at.isoformat() if t.sold_at else "",
                     t.asset_type,
                     _text(t.asset_name),
                     _text(t.detail),
                     t.amount_sold,
-                    round(t.buy_price_eur, 10),
-                    round(t.sell_price_eur, 10),
-                    round(amount_received(t.sell_price_eur, t.amount_sold), 2),
-                    t.fees_eur or 0.0,
+                    shown(t.buy_price_eur, 10),
+                    shown(t.sell_price_eur, 10),
+                    shown(amount_received(t.sell_price_eur, t.amount_sold)),
+                    t.fees_eur or Decimal(0),
                     t.buy_date or "",
-                    round(t.pnl_eur, 2),
-                    round(t.pnl_percentage, 2),
+                    shown(t.pnl_eur),
+                    shown(t.pnl_percentage),
                 ])
 
             filename = f"operaciones_cerradas_{today_str}.csv"

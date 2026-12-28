@@ -172,7 +172,7 @@ class JourneyTests(AppTestCase):
             ("POST", f"{skin}/vender", {"amount_sold": 0.5, "sell_price": 1}, 400,
              "La cantidad para skins debe ser un número entero mayor o igual a 1."),
             ("POST", f"{skin}/vender", {"amount_sold": 5, "sell_price": 1}, 400,
-             "La cantidad a vender (5.0) supera la posición disponible (4)."),
+             "La cantidad a vender (5) supera la posición disponible (4)."),
             ("POST", f"{crypto}/vender", {**sale, "sold_on": "2024-01-01"}, 400,
              "La fecha de venta no puede ser anterior a la de compra (2024-01-02)."),
             ("PUT", "/api/inversiones/fechas-compra", {"fechas": [{"id": 999, "buy_date": "2024-01-02"}]}, 404,
