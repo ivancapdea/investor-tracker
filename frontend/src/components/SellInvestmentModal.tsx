@@ -18,8 +18,10 @@ import {
   formatMaskedPercentage,
   formatMaskedPnl,
   formatPrice,
+  explainNumber,
   parseNumber,
   parseOptionalNumber,
+  parseUnits,
   pnlColor,
   todayIso,
   toInputValue,
@@ -79,9 +81,7 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
 
   // Cálculos en tiempo real de preview
   const preview = useMemo(() => {
-    const parsedAmount = item.tipo === 'skin'
-      ? parseInt(amountSold, 10)
-      : parseNumber(amountSold);
+    const parsedAmount = item.tipo === 'skin' ? parseUnits(amountSold) : parseNumber(amountSold);
     const parsedPrice = parseNumber(sellPrice);
     const sellFee = parseOptionalNumber(feeEur);
 
@@ -134,7 +134,12 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
     setSuccessMessage(null);
 
     if (!preview) {
-      setErrorMessage('Por favor, introduce una cantidad y un precio de venta válidos.');
+      setErrorMessage(
+        explainNumber(amountSold) ??
+          explainNumber(sellPrice) ??
+          explainNumber(feeEur) ??
+          'Por favor, introduce una cantidad y un precio de venta válidos.'
+      );
       return;
     }
 

@@ -3,6 +3,7 @@ import { Loader2 } from 'lucide-react';
 import { createAlert, getErrorMessage } from '../../services/api';
 import type { AlertAsset } from '../../types/investments';
 import {
+  explainNumber,
   formatMaskedPrice,
   formatWholePercentage,
   parseNumber,
@@ -37,6 +38,7 @@ export const NewAlertForm: React.FC<NewAlertFormProps> = ({
   const asset = assets.find((a) => a.asset_key === assetKey);
   const targetEur = parseNumber(target);
   const isValid = asset !== undefined && Number.isFinite(targetEur) && targetEur > 0;
+  const targetProblem = explainNumber(target);
   const distancePct = isValid ? (targetEur / asset.price_eur - 1) * 100 : 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -123,9 +125,9 @@ export const NewAlertForm: React.FC<NewAlertFormProps> = ({
             `. Te avisará si ${distancePct > 0 ? 'sube' : 'baja'} hasta tu precio (${formatWholePercentage(distancePct)})`}
         </p>
       )}
-      {errorMessage && (
+      {(targetProblem ?? errorMessage) && (
         <p role="alert" className="mt-2 text-xs text-rose-300">
-          {errorMessage}
+          {targetProblem ?? errorMessage}
         </p>
       )}
     </form>

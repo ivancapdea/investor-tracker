@@ -126,7 +126,8 @@ tailscale serve --bg 8000
 | `frontend/src/` | Interfaz, descrita en [su README](frontend/README.md). |
 | `tests/` | Tests del backend y de las reglas de noticias. |
 
-- **Precios anómalos.** Si el precio de una skin en CSFloat o Steam cae más de un 85 %, se mantiene el anterior hasta que otra lectura parecida lo confirme, al menos 30 minutos después.
+- **Precios anómalos.** Si el precio de una skin en un mercado baja más de un 85 % o sube en la misma proporción (×6,7), se mantiene el anterior hasta que otro mercado lo confirme. Si no hay otro, basta con una lectura parecida al menos 30 minutos después. La primera lectura también se contrasta.
+- **Precios antiguos de CSFloat.** Si nadie vende una skin allí durante 7 días, se valora con otro mercado que tenga un precio reciente.
 - **Acceso desde otros dispositivos.** El servidor solo escucha en `127.0.0.1`. Lo que llega a través de Tailscale se reconoce por las cabeceras del proxy y necesita la clave; las peticiones con origen en otra web se rechazan.
 
 ## Desarrollo
@@ -137,10 +138,11 @@ tailscale serve --bg 8000
 venv\Scripts\python -m unittest
 cd frontend
 npm run lint
+npm test
 npm run build
 ```
 
-Los tests usan una base temporal y no llaman a servicios externos. GitHub los ejecuta, junto con `lint` y `build`, en cada push y pull request a `main`.
+Los tests del backend usan una base temporal y no llaman a servicios externos. GitHub ejecuta los cuatro comandos en cada push y pull request a `main`.
 
 ## Qué no se sube
 

@@ -10,7 +10,7 @@ import {
   Crosshair,
 } from 'lucide-react';
 import { getErrorMessage, updateInversion } from '../services/api';
-import { formatPrice, parseNumber, parseOptionalNumber, todayIso, toInputValue } from '../utils/formatters';
+import { explainNumber, formatPrice, parseNumber, parseOptionalNumber, parseUnits, todayIso, toInputValue } from '../utils/formatters';
 import { useDelayedClose } from '../utils/useDelayedClose';
 import type { EditarInversionPayload } from '../types/investments';
 
@@ -93,7 +93,7 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
 
     const fee = parseOptionalNumber(feeEur);
     if (isNaN(fee) || fee < 0) {
-      setErrorMessage('La comisión debe ser 0 o superior.');
+      setErrorMessage(explainNumber(feeEur) ?? 'La comisión debe ser 0 o superior.');
       return;
     }
     const common = { buy_date: buyDate || null, fee_eur: fee };
@@ -101,12 +101,12 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
     if (item.tipo === 'crypto') {
       const amountNum = parseNumber(cryptoAmount);
       if (isNaN(amountNum) || amountNum <= 0) {
-        setErrorMessage('La cantidad debe ser mayor que 0.');
+        setErrorMessage(explainNumber(cryptoAmount) ?? 'La cantidad debe ser mayor que 0.');
         return;
       }
       const buyPriceNum = parseNumber(cryptoBuyPriceUsd);
       if (isNaN(buyPriceNum) || buyPriceNum < 0) {
-        setErrorMessage('El precio de compra unitario en USD debe ser 0 o superior.');
+        setErrorMessage(explainNumber(cryptoBuyPriceUsd) ?? 'El precio de compra unitario en USD debe ser 0 o superior.');
         return;
       }
       if (!symbol.trim()) {
@@ -124,14 +124,14 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
 
       await sendUpdate(payload);
     } else {
-      const amountNum = parseInt(skinAmount, 10);
+      const amountNum = parseUnits(skinAmount);
       if (isNaN(amountNum) || amountNum <= 0) {
-        setErrorMessage('La cantidad de items debe ser un número entero mayor o igual a 1.');
+        setErrorMessage(explainNumber(skinAmount) ?? 'La cantidad debe ser un número entero, 1 como mínimo.');
         return;
       }
       const buyPriceNum = parseNumber(skinBuyPriceEur);
       if (isNaN(buyPriceNum) || buyPriceNum < 0) {
-        setErrorMessage('El precio de compra unitario en EUR debe ser 0 o superior.');
+        setErrorMessage(explainNumber(skinBuyPriceEur) ?? 'El precio de compra unitario en EUR debe ser 0 o superior.');
         return;
       }
       if (!marketHashName.trim()) {
@@ -143,7 +143,7 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
       if (floatValue.trim()) {
         const f = parseNumber(floatValue);
         if (isNaN(f) || f < 0 || f > 1) {
-          setErrorMessage('El float debe estar entre 0 y 1.');
+          setErrorMessage(explainNumber(floatValue) ?? 'El float debe estar entre 0 y 1.');
           return;
         }
         parsedFloat = f;

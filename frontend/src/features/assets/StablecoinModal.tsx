@@ -6,7 +6,7 @@ import {
   type StablecoinBalance,
   type StablecoinSymbol,
 } from '../../types/investments';
-import { parseNumber, toInputValue } from '../../utils/formatters';
+import { explainNumber, parseNumber, toInputValue } from '../../utils/formatters';
 
 interface StablecoinModalProps {
   /** Saldo que se edita; null para añadir uno. */
@@ -48,7 +48,7 @@ export const StablecoinModal: React.FC<StablecoinModalProps> = ({ balance, onClo
     e.preventDefault();
     const value = parseNumber(amount);
     if (!Number.isFinite(value) || value <= 0) {
-      setErrorMessage('La cantidad debe ser mayor que 0.');
+      setErrorMessage(explainNumber(amount) ?? 'La cantidad debe ser mayor que 0.');
       return;
     }
     run(

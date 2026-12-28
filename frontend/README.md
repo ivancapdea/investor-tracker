@@ -19,6 +19,7 @@ Página en React, TypeScript, Vite y Tailwind. La instalación y el uso de la ap
 |---|---|
 | `npm run dev` | Servidor de desarrollo en `http://localhost:5173`, con recarga al guardar |
 | `npm run build` | Comprueba los tipos y compila en `dist/`, la carpeta que sirve el backend |
+| `npm test` | Pasa los tests de las funciones de `src/utils/` con Vitest |
 | `npm run lint` | Revisa el código con ESLint |
 | `npm run preview` | Sirve `dist/` en `http://localhost:4173`, sin la API: solo para ver la compilación |
 

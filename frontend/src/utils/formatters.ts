@@ -12,14 +12,49 @@ export function todayIso(): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
+// «12.000» puede ser 12.000 o 12 con tres decimales; «0.125» solo puede ser un decimal
+const AMBIGUOUS = /^-?0*[1-9]\d*\.\d{3}$/;
+const VALID = [
+  /^-?\d+(?:[.,]\d*)?$/, // 1234 · 1234,56 · 1234.56
+  /^-?[.,]\d+$/, // ,5
+  /^-?\d{1,3}(?:\.\d{3})+,\d*$/, // 1.234,56
+  /^-?\d{1,3}(?:\.\d{3}){2,}$/, // 1.234.567
+  /^-?\d+(?:[.,]\d+)?e[+-]?\d+$/i, // 1,5e-7
+];
+/** Formato inglés: 1,234.56 */
+const REVERSED = /^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
+
 /**
  * Interpreta un número escrito por el usuario: '1234,56', '1.234,56' o '1234.56'.
- * Vacío o no válido = NaN.
+ * Vacío, ambiguo o no válido = NaN; explainNumber dice por qué.
  */
 export function parseNumber(value: string): number {
   const text = value.trim();
-  if (!text) return NaN;
-  return Number(text.includes(',') ? text.replaceAll('.', '').replace(',', '.') : text);
+  if (AMBIGUOUS.test(text) || !VALID.some((format) => format.test(text))) return NaN;
+  const hasThousands = text.includes(',') || text.indexOf('.') !== text.lastIndexOf('.');
+  const number = Number((hasThousands ? text.replaceAll('.', '') : text).replace(',', '.'));
+  return Number.isFinite(number) ? number : NaN;
+}
+
+/** Como parseNumber, para unidades que no se dividen: con decimales = NaN. */
+export function parseUnits(value: string): number {
+  const number = parseNumber(value);
+  return Number.isInteger(number) ? number : NaN;
+}
+
+/** Por qué no se acepta un número y cómo escribirlo; null si no hay una causa concreta que explicar. */
+export function explainNumber(value: string): string | null {
+  const text = value.trim();
+  if (AMBIGUOUS.test(text)) {
+    const thousands = text.replace('.', '');
+    const decimal = text.replace('.', ',');
+    return `«${text}» puede ser ${thousands} o ${toInputValue(Number(text))}. Escribe ${thousands} o ${decimal}.`;
+  }
+  if (REVERSED.test(text) && Number.isNaN(parseNumber(text))) {
+    const fixed = text.replaceAll(',', '').replace('.', ',');
+    return `«${text}» no se entiende: la coma separa los decimales. Escribe ${fixed}.`;
+  }
+  return null;
 }
 
 /** Como parseNumber, para campos opcionales: vacío = 0. */

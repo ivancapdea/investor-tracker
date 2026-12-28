@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { getErrorMessage, saveAlertSettings, sendTestNotification } from '../../services/api';
 import type { AlertSettings } from '../../types/investments';
-import { parseNumber, toInputValue } from '../../utils/formatters';
+import { explainNumber, parseNumber, toInputValue } from '../../utils/formatters';
 
 interface AlertSettingsFormProps {
   settings: AlertSettings;
@@ -43,7 +43,8 @@ export const AlertSettingsForm: React.FC<AlertSettingsFormProps> = ({ settings, 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (![next.crypto_pct, next.skin_pct].every((pct) => pct >= 1 && pct <= 1000)) {
-      setMessage({ text: 'Los porcentajes deben estar entre 1 y 1000.', isError: true });
+      const reason = explainNumber(cryptoPct) ?? explainNumber(skinPct);
+      setMessage({ text: reason ?? 'Los porcentajes deben estar entre 1 y 1000.', isError: true });
       return;
     }
     run(
