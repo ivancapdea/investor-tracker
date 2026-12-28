@@ -1,0 +1,7 @@
+[
+  { "market": "crypto", "price": 100, "net": 99.8 },
+  { "market": "csfloat", "price": 100, "net": 98 },
+  { "market": "steam", "price": 115, "net": 100 },
+  { "market": "external", "price": 100, "net": 95 },
+  { "market": "none", "price": 100, "net": 100 }
+]

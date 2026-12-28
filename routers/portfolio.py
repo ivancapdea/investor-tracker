@@ -3,9 +3,9 @@ from fastapi import APIRouter
 from database import SessionLocal, PortfolioSnapshot
 from api_manager import get_usd_to_eur_rate
 from services.portfolio_service import (
+    build_summary,
     ensure_fresh_prices,
     is_refreshing,
-    compute_portfolio_metrics,
     record_daily_snapshot,
 )
 
@@ -14,62 +14,13 @@ router = APIRouter(prefix="/api", tags=["Portfolio"])
 
 @router.get("/resumen")
 def get_resumen(force: bool = False):
-    session = SessionLocal()
-    try:
+    with SessionLocal() as session:
         ensure_fresh_prices(session, force=force)
-        fx_rate = get_usd_to_eur_rate(session)
-        metrics = compute_portfolio_metrics(session, fx_rate)
-
-        crypto_invested = metrics["crypto_invested"]
-        crypto_value = metrics["crypto_value"]
-        skins_invested = metrics["skins_invested"]
-        skins_value = metrics["skins_value"]
-        total_portfolio_invested = metrics["total_invested"]
-        total_portfolio_value = metrics["total_value"]
-        total_realized_pnl = metrics["realized_pnl"]
-
-        crypto_profit = crypto_value - crypto_invested
-        crypto_profit_pct = (crypto_profit / crypto_invested * 100.0) if crypto_invested > 0 else 0.0
-
-        skins_profit = skins_value - skins_invested
-        skins_profit_pct = (skins_profit / skins_invested * 100.0) if skins_invested > 0 else 0.0
-
-        total_profit = total_portfolio_value - total_portfolio_invested
-        total_profit_pct = (total_profit / total_portfolio_invested * 100.0) if total_portfolio_invested > 0 else 0.0
-
-        pct_crypto_balance = (crypto_value / total_portfolio_value * 100.0) if total_portfolio_value > 0 else 0.0
-        pct_skins_balance = (skins_value / total_portfolio_value * 100.0) if total_portfolio_value > 0 else 0.0
-
+        summary = build_summary(session, get_usd_to_eur_rate(session))
         # Durante un refresco hay precios a medias: el snapshot se guarda al terminar
         if not is_refreshing():
             record_daily_snapshot(session)
-
-        return {
-            "total_value_eur": round(total_portfolio_value, 2),
-            "total_invested_eur": round(total_portfolio_invested, 2),
-            "total_pnl_eur": round(total_profit, 2),
-            "total_pnl_percentage": round(total_profit_pct, 2),
-            "total_realized_pnl_eur": round(total_realized_pnl, 2),
-            "usd_eur_rate": round(fx_rate, 6),
-            "breakdown": {
-                "crypto": {
-                    "total_value_eur": round(crypto_value, 2),
-                    "total_invested_eur": round(crypto_invested, 2),
-                    "pnl_eur": round(crypto_profit, 2),
-                    "pnl_percentage": round(crypto_profit_pct, 2),
-                    "allocation_percentage": round(pct_crypto_balance, 2),
-                },
-                "skins": {
-                    "total_value_eur": round(skins_value, 2),
-                    "total_invested_eur": round(skins_invested, 2),
-                    "pnl_eur": round(skins_profit, 2),
-                    "pnl_percentage": round(skins_profit_pct, 2),
-                    "allocation_percentage": round(pct_skins_balance, 2),
-                },
-            },
-        }
-    finally:
-        session.close()
+        return summary
 
 
 @router.get("/snapshots")

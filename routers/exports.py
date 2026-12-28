@@ -18,6 +18,7 @@ from database import (
     PriceHistory,
 )
 from api_manager import get_usd_to_eur_rate
+from dominio.ventas import amount_received
 from services.portfolio_service import build_active_positions, build_stablecoins
 
 router = APIRouter(prefix="/api/export", tags=["Exports"])
@@ -274,7 +275,6 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
             ])
 
             for t in trades:
-                total_received = round(t.sell_price_eur * t.amount_sold, 2)
                 writer.writerow([
                     t.id,
                     t.sold_at.isoformat() if t.sold_at else "",
@@ -284,7 +284,7 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
                     t.amount_sold,
                     round(t.buy_price_eur, 10),
                     round(t.sell_price_eur, 10),
-                    total_received,
+                    round(amount_received(t.sell_price_eur, t.amount_sold), 2),
                     t.fees_eur or 0.0,
                     t.buy_date or "",
                     round(t.pnl_eur, 2),

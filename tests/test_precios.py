@@ -250,16 +250,3 @@ class DayChangeTests(SkinPriceTestCase):
         self.skin(last_csfloat_price=78, buy_price=70, buy_date=f"{datetime.utcnow():%Y-%m-%d}",
                   prices_updated_at=datetime.utcnow())
         self.assertEqual(self.previous(), 70)
-
-
-class FilterTests(AppTestCase):
-    def test_limites(self):
-        def accepted(new, last, *others):
-            return api_manager.filter_anomaly(new, last, "x", others=others, now=0)[0]
-
-        self.assertEqual(accepted(6.6, 1), 6.6)  # hasta ×6,7 no hace falta confirmarlo
-        self.assertEqual(accepted(6.8, 1), 1)
-        self.assertEqual(accepted(1.6, 10), 1.6)
-        self.assertEqual(accepted(1.4, 10), 10)
-        self.assertEqual(accepted(6.8, 1, 2), 6.8)
-        self.assertEqual(accepted(6.8, 1, 0, None), 1)  # un mercado sin precio no confirma nada

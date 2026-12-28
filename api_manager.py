@@ -12,11 +12,11 @@ import urllib.parse
 from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
-from statistics import median
 from typing import Any, Optional, Dict, Iterable, List
 from dotenv import load_dotenv
 
 from database import SessionLocal, AppSetting
+from dominio.precios import expired_markets, filter_anomaly, is_abrupt, pick_skin_price
 from registro import log
 
 # Intentar usar curl_cffi para bypass de Cloudflare TLS; caer a requests estándar si no está instalado
@@ -40,10 +40,6 @@ FX_RETRY_SECONDS = 300               # Espera tras un fallo de los proveedores d
 MARKET_CACHE_TTL_SECONDS = 600       # 10 minutos
 COINGECKO_RATE_LIMIT_COOLDOWN = 60   # 60 segundos tras HTTP 429
 STEAMWEBAPI_BLOCK_SECONDS = 86400    # 24 horas tras HTTP 402/429
-ANOMALY_RATIO = 1 / 0.15             # Bajar más de un 85 %, o subir en la misma proporción (×6,7)
-ANOMALY_CONFIRM_SECONDS = 1800       # La segunda lectura debe llegar al menos 30 minutos después
-ANOMALY_CONFIRM_TOLERANCE = 0.5      # y parecerse a la primera (±50%)
-PRICE_MAX_AGE = timedelta(days=7)    # Sin confirmarse en este plazo, un precio de CSFloat cede ante otro reciente
 
 # URLs base de proveedores externos
 FRANKFURTER_API_URL = "https://api.frankfurter.dev/v1/latest?from=USD&to=EUR"
@@ -338,96 +334,6 @@ def parse_price_str(price_str: Optional[str]) -> Optional[float]:
         return round(float(cleaned), 2)
     except (ValueError, TypeError):
         return None
-
-
-def _is_abrupt(price: float, reference: float) -> bool:
-    return max(price, reference) / min(price, reference) > ANOMALY_RATIO
-
-
-def filter_anomaly(
-    new_price: Optional[float],
-    last_price: Optional[float],
-    item_name: str,
-    source: str = "API",
-    pending: Optional[dict] = None,
-    others: Iterable[Optional[float]] = (),
-    now: Optional[float] = None,
-) -> tuple[Optional[float], Optional[dict]]:
-    """
-    Retiene una lectura muy distinta del último precio guardado: puede ser un anuncio absurdo o un
-    error de la API. others son los precios del mismo artículo en los demás mercados.
-
-    - Si los hay, la lectura solo se acepta si se parece a alguno. Que se repita no la confirma: el
-      mismo anuncio seguiría ahí.
-    - Si no los hay, se acepta cuando otra lectura parecida llega al menos 30 minutos después.
-    - La primera lectura de un mercado se compara solo con los demás. Si es uno solo y no coinciden,
-      no se sabe cuál falla: se retiene la más cara, para no inflar la cartera.
-
-    Retorna (precio, lectura_pendiente). Mientras se retiene, el precio es el guardado (None en la
-    primera lectura). La lectura pendiente es None si no queda nada por confirmar.
-    """
-    if new_price is None or new_price <= 0:
-        return new_price, pending
-    has_last = last_price is not None and last_price > 0
-    if has_last and not _is_abrupt(new_price, last_price):
-        return new_price, None
-
-    others = [p for p in others if p and p > 0]
-    if any(not _is_abrupt(new_price, p) for p in others):
-        return new_price, None
-    if not has_last and (not others or (len(others) == 1 and new_price < others[0])):
-        return new_price, None
-
-    now = time.time() if now is None else now
-    similar = bool(pending) and (
-        abs(new_price - pending["price"]) / pending["price"] <= ANOMALY_CONFIRM_TOLERANCE
-    )
-    if not others and similar and now - pending["first_seen"] >= ANOMALY_CONFIRM_SECONDS:
-        log.info("[%s] Cambio abrupto confirmado para '%s'.", source, item_name)
-        return new_price, None
-
-    log.warning("[%s] Precio dudoso para '%s': no se usa hasta confirmarlo.", source, item_name)
-    return last_price if has_last else None, pending if similar else {"price": new_price, "first_seen": now}
-
-
-def is_recent(market: str, dates: Dict[str, datetime]) -> bool:
-    """False si ese mercado lleva más de PRICE_MAX_AGE sin confirmar su precio. Sin fecha, aún no se sabe."""
-    return market not in dates or datetime.utcnow() - dates[market] <= PRICE_MAX_AGE
-
-
-def pick_skin_price(
-    csfloat: Optional[float],
-    steam: Optional[float],
-    external_prices: Optional[Dict[str, float]],
-    skinport: Optional[float] = None,
-    dates: Optional[Dict[str, datetime]] = None,
-) -> tuple[float, str]:
-    """
-    Precio de valoración y su origen: CSFloat > Steam > mediana de mercados externos > Skinport.
-    La mediana evita que un único anuncio caro infle la cartera. dates indica cuándo respondió cada
-    mercado: un precio antiguo de CSFloat (nadie lo vende allí) solo se usa si no hay otro reciente.
-    """
-    dates = dates or {}
-    external_prices = external_prices or {}
-    if csfloat and csfloat > 0:
-        if not is_recent("csfloat", dates):
-            price, source = pick_skin_price(
-                None,
-                steam if is_recent("steam", dates) else None,
-                {name: price for name, price in external_prices.items() if is_recent(name, dates)},
-                skinport if is_recent("Skinport", dates) else None,
-            )
-            if price > 0:
-                return price, source
-        return csfloat, "csfloat"
-    if steam and steam > 0:
-        return steam, "steam"
-    external = [v for v in external_prices.values() if v and v > 0]
-    if external:
-        return round(median(external), 2), "external"
-    if skinport and skinport > 0:
-        return skinport, "external"
-    return 0.0, "none"
 
 
 # ==============================================================================
@@ -1055,15 +961,19 @@ class APIManager:
 
         # Cada lectura se contrasta con lo que se sabe de los demás mercados
         pending = dict(known_prices["pending"])
-        known = {name: price for name, price in stored.items() if is_recent(name, dates)} | readings
+        old = expired_markets(dates, now)
+        known = {name: price for name, price in stored.items() if name not in old} | readings
         prices = dict(stored)
         confirmed = set()
         for name, price in readings.items():
             others = [p for other, p in known.items() if other != name]
+            last = stored.get(name)
+            accepted, pending[name] = filter_anomaly(price, last, pending.get(name), others, now=time.time())
             label = {"csfloat": "CSFloat", "steam": "Steam"}.get(name, name)
-            accepted, pending[name] = filter_anomaly(
-                price, stored.get(name), exact_name, label, pending.get(name), others
-            )
+            if pending[name]:
+                log.warning("[%s] Precio dudoso para '%s': no se usa hasta confirmarlo.", label, exact_name)
+            elif last and is_abrupt(price, last):
+                log.info("[%s] Cambio abrupto confirmado para '%s'.", label, exact_name)
             if accepted:
                 prices[name] = accepted
                 dates.setdefault(name, now)
@@ -1073,7 +983,7 @@ class APIManager:
 
         external = {name: price for name, price in prices.items() if name not in ("csfloat", "steam")}
         price, source = pick_skin_price(
-            prices.get("csfloat"), prices.get("steam"), external, prices.get("Skinport"), dates
+            prices.get("csfloat"), prices.get("steam"), external, prices.get("Skinport"), expired_markets(dates, now)
         )
         return {
             "precio_csfloat": prices.get("csfloat"),

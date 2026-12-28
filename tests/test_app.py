@@ -388,13 +388,6 @@ class PriceTests(AppTestCase):
                      "Rio 2022 Dust II Souvenir Package", "Sticker | AWP Country", "★ Karambit | Doppler (Factory New)"):
             self.assertEqual(ps.resolve_exact_market_hash_name(SkinInvestment(market_hash_name=name)), name)
 
-    def test_caida_abrupta_se_acepta_al_confirmarse(self):
-        price, pending = api_manager.filter_anomaly(1, 10, "x", now=0)
-        self.assertEqual(price, 10)
-        price, pending = api_manager.filter_anomaly(1.1, 10, "x", pending=pending, now=60)
-        self.assertEqual(price, 10)
-        self.assertEqual(api_manager.filter_anomaly(1.1, 10, "x", pending=pending, now=1900), (1.1, None))
-
     def test_lectura_pendiente_se_guarda(self):
         self.net.csfloat = 100
         item = self.skin(last_csfloat_price=50)
@@ -402,9 +395,6 @@ class PriceTests(AppTestCase):
         s = self.get(SkinInvestment, item)
         self.assertEqual(s.last_csfloat_price, 50)
         self.assertIn("csfloat", s.pending_prices_json)
-
-    def test_valoracion_externa_usa_la_mediana(self):
-        self.assertEqual(api_manager.pick_skin_price(None, None, {"a": 1, "b": 2, "c": 99}), (2, "external"))
 
     def test_borrar_durante_el_refresco_no_pierde_el_resto(self):
         gone, kept = self.skin(market_hash_name="A"), self.skin(market_hash_name="B")

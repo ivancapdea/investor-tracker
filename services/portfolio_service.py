@@ -29,8 +29,10 @@ from api_manager import (
     VERIFIED_CG_MAP,
     fetch_fresh_usd_to_eur_rate,
     get_usd_to_eur_rate,
-    pick_skin_price,
 )
+from dominio.compras import unit_cost_eur
+from dominio.precios import expired_markets, pick_skin_price
+from dominio.valoracion import Valuation, percentage, total, value_position
 from registro import log
 
 # Majors cuyas cápsulas y paquetes se venden en Steam con el año en el nombre
@@ -500,46 +502,33 @@ def backfill_buy_fx_rates() -> None:
 
 def crypto_buy_price_eur(c: CryptoInvestment, fx_rate: float) -> float:
     """Coste unitario en EUR con el cambio del día de la compra."""
-    return c.buy_price * (c.buy_fx_rate or fx_rate)
-
-
-def _value_or_cost(price_eur: float, amount: float, invested: float) -> float:
-    """Valor de mercado o, mientras no haya cotización, el coste: no saber el precio no es perderlo todo."""
-    return price_eur * amount if price_eur > 0 else invested
+    return unit_cost_eur(c.buy_price, c.buy_fx_rate, fx_rate)
 
 
 def _crypto_position(c: CryptoInvestment, fx_rate: float) -> dict:
     price_usd = c.last_price_usd or 0.0
     price_eur = c.last_price_eur or price_usd * fx_rate
     buy_eur = crypto_buy_price_eur(c, fx_rate)
-    invested = buy_eur * c.amount + (c.fee_eur or 0.0)
     return {
         "price_usd": price_usd,
         "price_eur": price_eur,
         "buy_eur": buy_eur,
-        "invested": invested,
-        "value": _value_or_cost(price_eur, c.amount, invested),
+        "valuation": value_position(price_eur, buy_eur, c.amount, c.fee_eur or 0.0),
     }
 
 
 def _skin_position(s: SkinInvestment) -> dict:
     external = s.external_prices
     price, source = pick_skin_price(
-        s.last_csfloat_price, s.last_steam_price, external, s.last_skinport_price, s.price_dates
+        s.last_csfloat_price, s.last_steam_price, external, s.last_skinport_price,
+        expired_markets(s.price_dates, datetime.utcnow()),
     )
-    invested = s.buy_price * s.amount + (s.fee_eur or 0.0)
     return {
         "external": external,
         "price": price,
         "source": source,
-        "invested": invested,
-        "value": _value_or_cost(price, s.amount, invested),
+        "valuation": value_position(price, s.buy_price, s.amount, s.fee_eur or 0.0),
     }
-
-
-def _pnl(value: float, invested: float) -> tuple[float, float]:
-    profit = value - invested
-    return profit, (profit / invested * 100.0) if invested > 0 else 0.0
 
 
 def iso_utc(value: Optional[datetime]) -> Optional[str]:
@@ -568,7 +557,7 @@ def build_active_positions(session, fx_rate: float, references: SkinReferences =
     crypto_list = []
     for c in session.query(CryptoInvestment).all():
         pos = _crypto_position(c, fx_rate)
-        profit, profit_pct = _pnl(pos["value"], pos["invested"])
+        valuation = pos["valuation"]
         changes = _crypto_changes(c)
         if c.buy_date and c.buy_date >= today:
             previous_price = pos["buy_eur"]
@@ -595,10 +584,10 @@ def build_active_positions(session, fx_rate: float, references: SkinReferences =
             "price_changes": changes,
             "prices_updated_at": iso_utc(c.prices_updated_at),
             "price_stale": _is_price_stale("crypto", pos["price_eur"], c.prices_updated_at),
-            "total_invested_eur": round(pos["invested"], 2),
-            "total_value_eur": round(pos["value"], 2),
-            "pnl_eur": round(profit, 2),
-            "pnl_percentage": round(profit_pct, 2),
+            "total_invested_eur": round(valuation.invested, 2),
+            "total_value_eur": round(valuation.value, 2),
+            "pnl_eur": round(valuation.profit, 2),
+            "pnl_percentage": round(valuation.profit_percentage, 2),
         })
 
     def rounded(value):
@@ -607,7 +596,7 @@ def build_active_positions(session, fx_rate: float, references: SkinReferences =
     skin_list = []
     for s in session.query(SkinInvestment).all():
         pos = _skin_position(s)
-        profit, profit_pct = _pnl(pos["value"], pos["invested"])
+        valuation = pos["valuation"]
         key = resolve_exact_market_hash_name(s)
         if previous_day and s.buy_date and s.buy_date > previous_day:
             previous_price = s.buy_price
@@ -637,10 +626,10 @@ def build_active_positions(session, fx_rate: float, references: SkinReferences =
             "price_changes": _skin_changes(key, pos, s.last_steam_price, references),
             "prices_updated_at": iso_utc(s.prices_updated_at),
             "price_stale": _is_price_stale("skins", pos["price"], s.prices_updated_at),
-            "total_invested_eur": round(pos["invested"], 2),
-            "total_value_eur": round(pos["value"], 2),
-            "pnl_eur": round(profit, 2),
-            "pnl_percentage": round(profit_pct, 2),
+            "total_invested_eur": round(valuation.invested, 2),
+            "total_value_eur": round(valuation.value, 2),
+            "pnl_eur": round(valuation.profit, 2),
+            "pnl_percentage": round(valuation.profit_percentage, 2),
         })
 
     return crypto_list, skin_list
@@ -667,24 +656,40 @@ def compute_portfolio_metrics(session, fx_rate: float) -> dict:
     Totales brutos en EUR de posiciones activas y PnL realizado. Las monedas estables suman lo mismo
     al valor y a lo invertido en cripto: no generan PnL.
     """
-    cryptos = [_crypto_position(c, fx_rate) for c in session.query(CryptoInvestment).all()]
-    skins = [_skin_position(s) for s in session.query(SkinInvestment).all()]
-
     stable_value = sum(b["value_eur"] for b in build_stablecoins(session, fx_rate))
+    cryptos = total(_crypto_position(c, fx_rate)["valuation"] for c in session.query(CryptoInvestment))
+    crypto = total([cryptos, Valuation(stable_value, stable_value)])
+    skins = total(_skin_position(s)["valuation"] for s in session.query(SkinInvestment))
+    return {
+        "crypto": crypto,
+        "skins": skins,
+        "total": total([crypto, skins]),
+        "realized_pnl": session.query(func.sum(RealizedTrade.pnl_eur)).scalar() or 0.0,
+    }
 
-    crypto_invested = sum(p["invested"] for p in cryptos) + stable_value
-    crypto_value = sum(p["value"] for p in cryptos) + stable_value
-    skins_invested = sum(p["invested"] for p in skins)
-    skins_value = sum(p["value"] for p in skins)
+
+def build_summary(session, fx_rate: float) -> dict:
+    """Totales de la cartera y su reparto, redondeados para mostrarlos."""
+    metrics = compute_portfolio_metrics(session, fx_rate)
+    whole = metrics["total"]
+
+    def figures(group: Valuation) -> dict:
+        return {
+            "total_value_eur": round(group.value, 2),
+            "total_invested_eur": round(group.invested, 2),
+            "pnl_eur": round(group.profit, 2),
+            "pnl_percentage": round(group.profit_percentage, 2),
+            "allocation_percentage": round(percentage(group.value, whole.value), 2),
+        }
 
     return {
-        "crypto_invested": crypto_invested,
-        "crypto_value": crypto_value,
-        "skins_invested": skins_invested,
-        "skins_value": skins_value,
-        "total_invested": crypto_invested + skins_invested,
-        "total_value": crypto_value + skins_value,
-        "realized_pnl": session.query(func.sum(RealizedTrade.pnl_eur)).scalar() or 0.0,
+        "total_value_eur": round(whole.value, 2),
+        "total_invested_eur": round(whole.invested, 2),
+        "total_pnl_eur": round(whole.profit, 2),
+        "total_pnl_percentage": round(whole.profit_percentage, 2),
+        "total_realized_pnl_eur": round(metrics["realized_pnl"], 2),
+        "usd_eur_rate": round(fx_rate, 6),
+        "breakdown": {"crypto": figures(metrics["crypto"]), "skins": figures(metrics["skins"])},
     }
 
 
@@ -707,13 +712,13 @@ def record_daily_snapshot(db=None):
             fx_rate = get_usd_to_eur_rate(session)
             metrics = compute_portfolio_metrics(session, fx_rate)
 
-            total_value_eur = round(metrics["total_value"], 2)
+            total_value_eur = round(metrics["total"].value, 2)
             if total_value_eur <= 0 and not _was_emptied(session):
                 return
 
-            total_invested_eur = round(metrics["total_invested"], 2)
-            crypto_value_eur = round(metrics["crypto_value"], 2)
-            skins_value_eur = round(metrics["skins_value"], 2)
+            total_invested_eur = round(metrics["total"].invested, 2)
+            crypto_value_eur = round(metrics["crypto"].value, 2)
+            skins_value_eur = round(metrics["skins"].value, 2)
             realized_pnl_eur = round(metrics["realized_pnl"], 2)
 
             today_str = datetime.utcnow().strftime("%Y-%m-%d")
