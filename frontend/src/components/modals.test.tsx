@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, test, vi } from 'vitest';
 import { StablecoinModal } from '../features/assets/StablecoinModal';
+import type { StablecoinBalance } from '../types/api';
 import { AddInvestmentModal } from './AddInvestmentModal';
 import { EditInvestmentModal, type EditableItem } from './EditInvestmentModal';
 import { SellInvestmentModal, type SellableItem } from './SellInvestmentModal';
@@ -27,13 +28,31 @@ const sell = (isAnonymized: boolean) => (
   <SellInvestmentModal item={forSale} onClose={nothing} onReload={nothing} isAnonymized={isAnonymized} />
 );
 
+const balance: StablecoinBalance = {
+  id: 1,
+  version: 'v1',
+  symbol: 'USDT',
+  amount: 7.125,
+  location: null,
+  price_eur: 1,
+  value_eur: 7,
+};
+const stablecoin = (isAnonymized: boolean, saved: StablecoinBalance | null) => (
+  <StablecoinModal
+    balance={saved}
+    isAnonymized={isAnonymized}
+    onClose={nothing}
+    onSaved={async () => undefined}
+  />
+);
+
 const windows: [string, ReactElement][] = [
   ['añadir cripto', <AddInvestmentModal {...add} />],
   ['añadir skin', <AddInvestmentModal {...add} preset={{ tipo: 'skin', marketHashName: 'X', wear: '' }} />],
   ['editar cripto', <EditInvestmentModal {...edit} item={crypto} />],
   ['editar skin', <EditInvestmentModal {...edit} item={skin} />],
   ['vender', sell(false)],
-  ['moneda estable', <StablecoinModal balance={null} onClose={nothing} onSaved={async () => undefined} />],
+  ['moneda estable', stablecoin(false, null)],
 ];
 
 const all = (html: string, pattern: RegExp) => [...html.matchAll(pattern)].map((match) => match[1]);
@@ -64,5 +83,23 @@ test('en modo privacidad la venta no enseña cuánto tienes ni a qué precio lo 
   for (const figure of ['7,125', '0,4321']) {
     expect(shown).toContain(figure);
     expect(hidden).not.toContain(figure);
+  }
+});
+
+test('en modo privacidad se tapan los campos ya rellenos hasta entrar en ellos', () => {
+  const forms = [
+    [<EditInvestmentModal {...edit} isAnonymized item={crypto} />, ['edit-amount', 'edit-price', 'edit-fee']],
+    [<EditInvestmentModal {...edit} isAnonymized item={skin} />, ['edit-units', 'edit-skin-price', 'edit-fee']],
+    [sell(true), ['sell-amount', 'sell-price']],
+    [stablecoin(true, balance), ['stablecoin-amount']],
+  ] as const;
+  for (const [element, ids] of forms) {
+    const html = renderToStaticMarkup(element);
+    for (const id of ids) {
+      const field = new RegExp(`<input[^>]* id="${id}"[^>]*>|<input id="${id}"[^>]*>`).exec(html)![0];
+      expect(field).toContain('field-private');
+      // Empezar en un campo relleno lo destaparía
+      expect(field.includes('data-autofocus') && !field.includes('value=""')).toBe(false);
+    }
   }
 });

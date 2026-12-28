@@ -152,6 +152,8 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
     }
   };
 
+  const privateField = isAnonymized ? 'field-private' : '';
+
   return (
     <Modal
       title="Registrar venta"
@@ -225,7 +227,7 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
             onChange={(e) => setAmountSold(e.target.value)}
             placeholder={`Máx: ${formatMaskedAmount(item.amount, isAnonymized)}`}
             required
-            className="field"
+            className={`field ${privateField}`}
           />
         </div>
 
@@ -247,7 +249,7 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
               onChange={(e) => setSellPrice(e.target.value)}
               placeholder="0,00"
               required
-              className="field pl-9"
+              className={`field pl-9 ${privateField}`}
             />
           </div>
           {item.current_price > 0 && (

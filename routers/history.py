@@ -26,10 +26,9 @@ def get_history(portfolio: CurrentPortfolio, asset_type: Literal["crypto", "skin
         ]
         if not positions:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Ese activo no está en tu cartera.")
-        own_prices = {
-            row.day: float(row.price_eur)
-            for row in session.query(PriceHistory).filter_by(asset_type=asset_type, asset_key=asset_key)
-        }
+        rows = session.query(PriceHistory).filter_by(asset_type=asset_type, asset_key=asset_key).all()
+        own_prices = {row.day: float(row.price_eur) for row in rows}
+        own_markets = {row.day: row.source for row in rows}
 
     # Sin sesión abierta: la descarga puede tardar
     if asset_type == "crypto":
@@ -42,10 +41,16 @@ def get_history(portfolio: CurrentPortfolio, asset_type: Literal["crypto", "skin
     else:
         prices, sources = price_series.load_prices(asset_type, asset_key)
         prices = price_series.without_unusual_sales(prices)
+    markets = {}
     if not prices:
         prices, sources = own_prices, ["app"] if own_prices else []
-    market = "crypto" if asset_type == "crypto" else "csfloat"
+        markets = own_markets  # la app guarda cada día el precio del mercado con el que valoró la skin
+
+    def net(day: str, price: float):
+        market = "crypto" if asset_type == "crypto" else markets.get(day, "csfloat")
+        return after_fee(exact(price), market)
+
     return {
-        "points": [(day, price, after_fee(exact(price), market)) for day, price in sorted(prices.items())],
+        "points": [(day, price, net(day, price)) for day, price in sorted(prices.items())],
         "sources": sources,
     }

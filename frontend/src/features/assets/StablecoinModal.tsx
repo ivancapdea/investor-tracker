@@ -10,12 +10,18 @@ import { explainNumber, parseNumber, toInputValue } from '../../utils/formatters
 interface StablecoinModalProps {
   /** Saldo que se edita; null para añadir uno. */
   balance: StablecoinBalance | null;
+  isAnonymized: boolean;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }
 
 /** Añade, edita o elimina el saldo de una moneda estable. */
-export const StablecoinModal: React.FC<StablecoinModalProps> = ({ balance, onClose, onSaved }) => {
+export const StablecoinModal: React.FC<StablecoinModalProps> = ({
+  balance,
+  isAnonymized,
+  onClose,
+  onSaved,
+}) => {
   const [symbol, setSymbol] = useState<StablecoinSymbol>(balance?.symbol ?? 'USDT');
   const [amount, setAmount] = useState(toInputValue(balance?.amount));
   const [location, setLocation] = useState(balance?.location ?? '');
@@ -54,6 +60,8 @@ export const StablecoinModal: React.FC<StablecoinModalProps> = ({ balance, onClo
     if (!balance || !window.confirm(`¿Eliminar el saldo de ${balance.symbol}?`)) return;
     run(() => deleteStablecoin(balance), 'no se pudo eliminar el saldo.');
   };
+
+  const privateField = isAnonymized && balance ? 'field-private' : '';
 
   return (
     <Modal
@@ -95,11 +103,11 @@ export const StablecoinModal: React.FC<StablecoinModalProps> = ({ balance, onClo
                 id="stablecoin-amount"
                 type="text"
                 inputMode="decimal"
-                data-autofocus
+                data-autofocus={!isAnonymized || !balance || undefined}
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder="100,00"
-                className="field"
+                className={`field ${privateField}`}
               />
             </div>
           </div>

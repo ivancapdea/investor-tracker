@@ -1526,6 +1526,14 @@ class PriceSeriesTests(AppTestCase):
         self.assertEqual(data["points"], [[day_ago(2).isoformat(), 70, 69.86], [day_ago(1).isoformat(), 75, 74.85]])
         self.assertEqual(data["sources"], ["app"])
 
+    def test_el_historico_de_la_app_descuenta_la_comision_de_cada_mercado(self):
+        self.skin(csfloat_price=100)
+        with SessionLocal.begin() as s:
+            for days, source in ((3, "steam"), (2, "external"), (1, "csfloat")):
+                s.add(PriceHistory(asset_type="skin", asset_key="Caja", day=day_ago(days).isoformat(),
+                                   price_eur=115, source=source))
+        self.assertEqual([round(net, 6) for _, _, net in self.series("Caja", "skin")["points"]], [100, 109.25, 112.7])
+
     def test_solo_consulta_activos_de_la_cartera(self):
         r = self.client.get("/api/historico", params={"asset_type": "crypto", "asset_key": "bitcoin"})
         self.assertEqual(r.status_code, 404)

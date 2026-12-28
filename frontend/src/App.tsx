@@ -334,13 +334,13 @@ function App() {
     (trade: RealizedTrade) =>
       runTradeAction(
         async () => {
-          const { message } = await undoRealizedTrade(trade);
-          // El mensaje del servidor dice cuántas unidades vuelven
-          return isAnonymized ? `Venta de ${trade.asset_name} deshecha.` : message;
+          await undoRealizedTrade(trade);
+          // Sin cantidades: se puede activar el modo privacidad mientras se espera la respuesta
+          return `Venta deshecha: ${trade.asset_name}, de vuelta en su compra.`;
         },
         'no se pudo deshacer la venta.'
       ),
-    [runTradeAction, isAnonymized]
+    [runTradeAction]
   );
 
   const handleDeleteTrade = useCallback(

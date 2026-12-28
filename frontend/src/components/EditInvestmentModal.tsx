@@ -72,6 +72,8 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
   const [buyDate, setBuyDate] = useState(item.buy_date || '');
   const [feeEur, setFeeEur] = useState(item.fee_eur ? toInputValue(item.fee_eur) : '');
 
+  const privateField = isAnonymized ? 'field-private' : '';
+
   // Estados de control
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -232,13 +234,13 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
               </label>
               <input
                 id="edit-amount"
-                data-autofocus
+                data-autofocus={!isAnonymized || undefined}
                 type="text"
                 value={cryptoAmount}
                 onChange={(e) => setCryptoAmount(e.target.value)}
                 placeholder="0,05"
                 required
-                className="field"
+                className={`field ${privateField}`}
               />
             </div>
 
@@ -255,7 +257,7 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
                   onChange={(e) => setCryptoBuyPriceUsd(e.target.value)}
                   placeholder="65000,00"
                   required
-                  className="field pl-9"
+                  className={`field pl-9 ${privateField}`}
                 />
               </div>
               {item.paid_price_eur != null && cryptoBuyPriceUsd === toInputValue(item.buy_price) ? (
@@ -335,14 +337,14 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
                 </label>
                 <input
                   id="edit-units"
-                  data-autofocus
+                  data-autofocus={!isAnonymized || undefined}
                   type="number"
                   min="1"
                   step="1"
                   value={skinAmount}
                   onChange={(e) => setSkinAmount(e.target.value)}
                   required
-                  className="field"
+                  className={`field ${privateField}`}
                 />
               </div>
 
@@ -357,7 +359,7 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
                   onChange={(e) => setSkinBuyPriceEur(e.target.value)}
                   placeholder="14,50"
                   required
-                  className="field"
+                  className={`field ${privateField}`}
                 />
               </div>
             </div>
@@ -390,7 +392,7 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
               value={feeEur}
               onChange={(e) => setFeeEur(e.target.value)}
               placeholder="0,00"
-              className="field"
+              className={`field ${privateField}`}
             />
           </div>
         </div>

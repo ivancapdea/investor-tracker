@@ -49,6 +49,17 @@
   .field {
     @apply w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 placeholder-zinc-500 tabular-nums transition-colors focus:outline-none focus:border-emerald-500/60;
   }
+  /* Dato guardado, en modo privacidad: cuatro puntos hasta que se entra en el campo */
+  .field-private:not(:focus):not(:placeholder-shown)::selection {
+    color: transparent;
+  }
+  .field-private:not(:focus):not(:placeholder-shown) {
+    color: transparent;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='6' fill='%23a1a1aa'%3E%3Ccircle cx='3' cy='3' r='2.5'/%3E%3Ccircle cx='11' cy='3' r='2.5'/%3E%3Ccircle cx='19' cy='3' r='2.5'/%3E%3Ccircle cx='27' cy='3' r='2.5'/%3E%3C/svg%3E");
+    background-position: left center;
+    background-origin: content-box;
+    background-repeat: no-repeat;
+  }
   .field-label {
     @apply block mb-1.5 text-xs font-medium text-zinc-300;
   }

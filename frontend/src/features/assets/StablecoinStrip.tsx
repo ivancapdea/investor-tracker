@@ -70,6 +70,7 @@ export const StablecoinStrip: React.FC<StablecoinStripProps> = ({
       {editing && (
         <StablecoinModal
           balance={editing === 'new' ? null : editing}
+          isAnonymized={isAnonymized}
           onClose={() => setEditing(null)}
           onSaved={onRefresh}
         />
