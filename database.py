@@ -111,6 +111,14 @@ class SkinInvestment(Base):
         return {}
 
     @property
+    def market_prices(self) -> dict[str, float]:
+        """Último precio en cada mercado: "csfloat", "steam" y los externos por su nombre."""
+        prices = {"csfloat": self.last_csfloat_price, "steam": self.last_steam_price, **self.external_prices}
+        if self.last_skinport_price:
+            prices["Skinport"] = self.last_skinport_price
+        return {market: price for market, price in prices.items() if price and price > 0}
+
+    @property
     def price_dates(self) -> dict[str, datetime]:
         """Última vez que respondió cada mercado. Falta en los precios guardados antes de anotarla."""
         return {market: datetime.fromisoformat(day) for market, day in json.loads(self.price_dates_json or "{}").items()}

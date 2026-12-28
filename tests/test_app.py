@@ -422,7 +422,7 @@ class PriceTests(AppTestCase):
     def test_editar_durante_el_refresco_no_mezcla_precios(self):
         item = self.skin(market_hash_name="A")
         with mock.patch.object(ps.api_client, "get_unified_skin_prices") as fetch:
-            def rename(names, db_fallbacks):
+            def rename(names, known_prices):
                 with SessionLocal.begin() as s:
                     s.get(SkinInvestment, item).market_hash_name = "B"
                 return {n: dict(precio_csfloat=7, precio_steam=None, precio_skinport=None,

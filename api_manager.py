@@ -958,13 +958,15 @@ class APIManager:
     def get_unified_skin_prices(
         self,
         exact_skin_names: List[str],
-        db_fallbacks: Optional[Dict[str, dict]] = None,
+        known_prices: Dict[str, dict],
     ) -> Dict[str, dict]:
         """
         Obtiene precios unificados para la lista de skins aplicando:
         Skinport + Waxpeer en paralelo -> CSFloat -> Steam Market -> respaldo steamwebapi.com
         -> contraste de cada lectura con los demás mercados -> pick_skin_price.
 
+        known_prices contiene lo guardado de cada skin: {"prices": {mercado: precio}, "dates": {mercado: momento
+        en que respondió}, "pending": {mercado: lectura dudosa}}.
         'fresh' indica si el precio de valoración procede de una respuesta reciente
         (False cuando se conserva el valor guardado).
         """
@@ -985,12 +987,11 @@ class APIManager:
         waxpeer_live = time.time() - self.waxpeer_cache["timestamp"] < self.cache_ttl
 
         results: Dict[str, dict] = {}
-        fallbacks = db_fallbacks or {}
         for exact_name in unique_skins:
             try:
                 results[exact_name] = self._unified_skin_price(
                     exact_name,
-                    fallbacks.get(exact_name, {}),
+                    known_prices.get(exact_name) or {"prices": {}, "dates": {}, "pending": {}},
                     skinport_catalog.get(exact_name) or {},
                     waxpeer_catalog.get(exact_name),
                     skinport_live,
@@ -1004,22 +1005,19 @@ class APIManager:
     def _unified_skin_price(
         self,
         exact_name: str,
-        fb: dict,
+        known_prices: dict,
         sp_data: dict,
         wax_price: Optional[float],
         skinport_live: bool,
         waxpeer_live: bool,
     ) -> dict:
-        """Precios de una skin en cada mercado. fb contiene los guardados en la cartera."""
-        # Guardados: {mercado: precio}. "csfloat", "steam" y los externos por su nombre
-        stored = {"Skinport": fb.get("last_skinport"), "csfloat": fb.get("last_csfloat"), "steam": fb.get("last_steam")}
-        for name, price in (fb.get("last_external") or {}).items():
-            if not is_excluded_marketplace(name) and not stored.get(name):
-                stored[name] = price
-        stored = {name: round(price, 2) for name, price in stored.items() if price and price > 0}
+        """Precios de una skin en cada mercado. known_prices contiene los guardados en la cartera."""
+        stored = {
+            name: round(price, 2) for name, price in known_prices["prices"].items() if name in ("csfloat", "steam") or not is_excluded_marketplace(name)
+        }
         # Un precio guardado sin fecha cuenta desde ahora
         now = datetime.utcnow()
-        dates = {name: (fb.get("dates") or {}).get(name, now) for name in stored}
+        dates = {name: known_prices["dates"].get(name, now) for name in stored}
 
         # Lecturas de ahora: {mercado: precio}, y cuáles son una respuesta reciente y no un respaldo
         readings: Dict[str, float] = {}
@@ -1056,7 +1054,7 @@ class APIManager:
                     add_reading(name, price, True)
 
         # Cada lectura se contrasta con lo que se sabe de los demás mercados
-        pending = dict(fb.get("pending") or {})
+        pending = dict(known_prices["pending"])
         known = {name: price for name, price in stored.items() if is_recent(name, dates)} | readings
         prices = dict(stored)
         confirmed = set()

@@ -391,50 +391,73 @@ def _load_json_dict(raw: Optional[str]) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _known_skin_prices(lots: list[SkinInvestment]) -> dict:
+    """Lo guardado de una skin entre todas sus compras: de cada mercado, el dato más reciente."""
+    newest: dict[str, tuple] = {}
+    pending: dict[str, dict] = {}
+    for lot in lots:
+        dates = lot.price_dates
+        for market, price in lot.market_prices.items():
+            # Sin fecha es un precio guardado antes de anotarla: vale menos que cualquiera que la tenga
+            age = (market in dates, dates.get(market) or lot.prices_updated_at or datetime.min)
+            if market not in newest or age > newest[market][0]:
+                newest[market] = (age, price)
+        for market, reading in _load_json_dict(lot.pending_prices_json).items():
+            if market not in pending or reading["first_seen"] < pending[market]["first_seen"]:
+                pending[market] = reading
+    return {
+        "prices": {market: price for market, (_, price) in newest.items()},
+        "dates": {market: moment for market, ((has_date, moment), _) in newest.items() if has_date},
+        "pending": pending,
+        "updated_at": max((lot.prices_updated_at for lot in lots if lot.prices_updated_at), default=None),
+    }
+
+
 def _update_skin_prices(force: bool, ids: Optional[list[int]]):
     with SessionLocal() as session:
-        names: dict[int, str] = {}
-        fallbacks: dict[str, dict] = {}
-        rows = _rows_to_refresh(session, "skins", force, ids)
         # Primero las que llevan más tiempo sin precio: un mercado puede cortar las consultas a medias
-        for s in sorted(rows, key=lambda s: s.prices_updated_at or datetime.min):
-            names[s.id] = resolve_exact_market_hash_name(s)
-            fallbacks[names[s.id]] = {
-                "last_csfloat": s.last_csfloat_price,
-                "last_steam": s.last_steam_price,
-                "last_skinport": s.last_skinport_price,
-                "last_external": s.external_prices,
-                "pending": _load_json_dict(s.pending_prices_json),
-                "dates": s.price_dates,
-            }
-    if not names:
+        rows = sorted(
+            _rows_to_refresh(session, "skins", force, ids), key=lambda s: s.prices_updated_at or datetime.min
+        )
+        # El precio es del artículo: se actualiza a la vez en todas sus compras
+        lots: dict[str, list[SkinInvestment]] = {resolve_exact_market_hash_name(s): [] for s in rows}
+        for s in session.query(SkinInvestment).all() if lots else []:
+            if (name := resolve_exact_market_hash_name(s)) in lots:
+                lots[name].append(s)
+        known = {name: _known_skin_prices(same) for name, same in lots.items()}
+    if not known:
         return
 
-    prices = api_client.get_unified_skin_prices(list(fallbacks), db_fallbacks=fallbacks)
+    prices = api_client.get_unified_skin_prices(list(known), known)
 
     now_dt = datetime.utcnow()
-    updated = 0
+    updated = total = 0
     history = []
     with SessionLocal.begin() as session:
-        for row in session.query(SkinInvestment).filter(SkinInvestment.id.in_(names)):
-            data = prices.get(names[row.id])
-            # La posición pudo editarse mientras se consultaban las APIs
-            if not data or resolve_exact_market_hash_name(row) != names[row.id]:
+        for row in session.query(SkinInvestment).all():
+            # La posición pudo editarse mientras se consultaban las APIs: cuenta su nombre actual
+            name = resolve_exact_market_hash_name(row)
+            data = prices.get(name)
+            if not data:
                 continue
+            total += 1
             row.last_csfloat_price = data["precio_csfloat"] or row.last_csfloat_price
             row.last_steam_price = data["precio_steam"] or row.last_steam_price
             row.last_skinport_price = data["precio_skinport"] or row.last_skinport_price
             if data["external_prices"]:
                 row.external_prices_json = json.dumps(data["external_prices"])
             row.pending_prices_json = json.dumps(data["pending"]) if data["pending"] else None
-            row.price_dates_json = json.dumps({market: day.isoformat() for market, day in data["dates"].items()})
+            dates = {market: day.isoformat() for market, day in data["dates"].items()}
+            row.price_dates_json = json.dumps(dates) if dates else None
             # Solo cuenta como actualizado si alguna API confirmó el precio de valoración
             if data["fresh"]:
                 row.prices_updated_at = now_dt
                 history.append(_skin_history_row(row, now_dt.strftime("%Y-%m-%d")))
                 updated += 1
+            else:
+                row.prices_updated_at = known[name]["updated_at"]
         _save_price_history(session, history)
-    log.info("[Skins Refresh] %s de %s skins con precio confirmado.", updated, len(names))
+    log.info("[Skins Refresh] %s de %s skins con precio confirmado.", updated, total)
 
 
 def refresh_skin_prices(force: bool = False, ids: Optional[list[int]] = None):
