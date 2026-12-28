@@ -38,7 +38,7 @@ import {
   pnlColor,
   privacyClass,
 } from '../../utils/formatters';
-import type { AssetRef } from '../../utils/useRoute';
+import type { AssetRef } from '../../utils/navigation';
 
 const SALE_DAY = { day: '2-digit', month: '2-digit', year: 'numeric' } as const;
 

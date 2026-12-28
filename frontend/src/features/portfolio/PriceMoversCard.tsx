@@ -26,7 +26,7 @@ import {
   formatWholePercentage,
   privacyClass,
 } from '../../utils/formatters';
-import type { AssetRef } from '../../utils/useRoute';
+import type { AssetRef } from '../../utils/navigation';
 
 const PERIODS = [
   { id: '1d', label: '24 h', days: 1 },

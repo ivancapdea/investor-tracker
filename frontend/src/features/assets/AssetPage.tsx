@@ -29,7 +29,7 @@ import {
   pnlColor,
   privacyClass,
 } from '../../utils/formatters';
-import type { AssetRef } from '../../utils/useRoute';
+import type { AssetRef } from '../../utils/navigation';
 import { AlertList } from '../alerts/AlertList';
 import type { AssetDetail } from './assetDetail';
 import { PriceHistoryChart } from './PriceHistoryChart';

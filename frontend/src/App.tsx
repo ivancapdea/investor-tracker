@@ -30,7 +30,8 @@ import {
   type LoadMode,
 } from './services/api';
 import { formatSince, oldestPriceDate } from './utils/formatters';
-import { useRoute, type AssetRef } from './utils/useRoute';
+import type { AssetRef } from './utils/navigation';
+import { useRoute } from './utils/useRoute';
 import type {
   CryptoInvestment,
   PortfolioResponse,

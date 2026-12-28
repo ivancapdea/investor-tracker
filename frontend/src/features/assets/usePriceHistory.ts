@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getErrorMessage, getPriceHistory } from '../../services/api';
 import type { PriceHistoryResponse } from '../../types/api';
-import type { AssetRef } from '../../utils/useRoute';
+import type { AssetRef } from '../../utils/navigation';
 
 /** Histórico de precios de un activo; se vuelve a pedir si cambia la fecha de su primera compra. */
 export function usePriceHistory({ type, key }: AssetRef, firstBuyDate: string | null) {

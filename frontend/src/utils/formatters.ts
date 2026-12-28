@@ -234,7 +234,9 @@ export function getFullSkinName(
 }
 
 /** Compras cuyo coste en euros usa un cambio aproximado por no tener fecha (o no poder consultarla). */
-export function lacksBuyDate(c: CryptoInvestment): boolean {
+export function lacksBuyDate(
+  c: Pick<CryptoInvestment, 'buy_date' | 'buy_fx_estimated'>
+): boolean {
   return !c.buy_date || c.buy_fx_estimated;
 }
 
