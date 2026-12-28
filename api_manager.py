@@ -40,7 +40,7 @@ FX_RETRY_SECONDS = 300               # Espera tras un fallo de los proveedores d
 MARKET_CACHE_TTL_SECONDS = 600       # 10 minutos
 COINGECKO_RATE_LIMIT_COOLDOWN = 60   # 60 segundos tras HTTP 429
 STEAMWEBAPI_BLOCK_SECONDS = 86400    # 24 horas tras HTTP 402/429
-ANOMALY_DROP_THRESHOLD = 0.85        # Caídas abruptas > 85% necesitan confirmación
+ANOMALY_RATIO = 1 / 0.15             # Bajar más de un 85 %, o subir en la misma proporción (×6,7)
 ANOMALY_CONFIRM_SECONDS = 1800       # La segunda lectura debe llegar al menos 30 minutos después
 ANOMALY_CONFIRM_TOLERANCE = 0.5      # y parecerse a la primera (±50%)
 
@@ -339,38 +339,54 @@ def parse_price_str(price_str: Optional[str]) -> Optional[float]:
         return None
 
 
+def _is_abrupt(price: float, reference: float) -> bool:
+    return max(price, reference) / min(price, reference) > ANOMALY_RATIO
+
+
 def filter_anomaly(
     new_price: Optional[float],
     last_price: Optional[float],
     item_name: str,
     source: str = "API",
     pending: Optional[dict] = None,
+    others: Iterable[Optional[float]] = (),
     now: Optional[float] = None,
 ) -> tuple[Optional[float], Optional[dict]]:
     """
-    Una caída superior al 85% frente al último precio guardado puede ser un error de la API.
-    Se conserva el precio previo y se anota la lectura; si otra lectura parecida la confirma
-    al menos 30 minutos después, se acepta.
+    Retiene una lectura muy distinta del último precio guardado: puede ser un anuncio absurdo o un
+    error de la API. others son los precios del mismo artículo en los demás mercados.
 
-    Retorna (precio, lectura_pendiente). La lectura pendiente es None si no queda nada por confirmar.
+    - Si los hay, la lectura solo se acepta si se parece a alguno. Que se repita no la confirma: el
+      mismo anuncio seguiría ahí.
+    - Si no los hay, se acepta cuando otra lectura parecida llega al menos 30 minutos después.
+    - La primera lectura de un mercado se compara solo con los demás. Si es uno solo y no coinciden,
+      no se sabe cuál falla: se retiene la más cara, para no inflar la cartera.
+
+    Retorna (precio, lectura_pendiente). Mientras se retiene, el precio es el guardado (None en la
+    primera lectura). La lectura pendiente es None si no queda nada por confirmar.
     """
     if new_price is None or new_price <= 0:
         return new_price, pending
-    if last_price is None or last_price <= 0:
+    has_last = last_price is not None and last_price > 0
+    if has_last and not _is_abrupt(new_price, last_price):
         return new_price, None
-    if (last_price - new_price) / last_price <= ANOMALY_DROP_THRESHOLD:
+
+    others = [p for p in others if p and p > 0]
+    if any(not _is_abrupt(new_price, p) for p in others):
+        return new_price, None
+    if not has_last and (not others or (len(others) == 1 and new_price < others[0])):
         return new_price, None
 
     now = time.time() if now is None else now
     similar = bool(pending) and (
         abs(new_price - pending["price"]) / pending["price"] <= ANOMALY_CONFIRM_TOLERANCE
     )
-    if similar and now - pending["first_seen"] >= ANOMALY_CONFIRM_SECONDS:
-        log.info("[%s] Caída confirmada para '%s'.", source, item_name)
+    if not others and similar and now - pending["first_seen"] >= ANOMALY_CONFIRM_SECONDS:
+        log.info("[%s] Cambio abrupto confirmado para '%s'.", source, item_name)
         return new_price, None
 
-    log.warning("[%s] Caída abrupta para '%s': se conserva el precio previo hasta confirmarla.", source, item_name)
-    return last_price, pending if similar else {"price": new_price, "first_seen": now}
+    log.warning("[%s] Precio dudoso para '%s': no se usa hasta confirmarlo.", source, item_name)
+    return last_price if has_last else None, pending if similar else {"price": new_price, "first_seen": now}
 
 
 def pick_skin_price(
@@ -928,7 +944,7 @@ class APIManager:
         """
         Obtiene precios unificados para la lista de skins aplicando:
         Skinport + Waxpeer en paralelo -> CSFloat -> Steam Market -> respaldo steamwebapi.com
-        -> confirmación de caídas abruptas -> pick_skin_price.
+        -> contraste de cada lectura con los demás mercados -> pick_skin_price.
 
         'fresh' indica si el precio de valoración procede de una respuesta reciente
         (False cuando se conserva el valor guardado).
@@ -976,95 +992,71 @@ class APIManager:
         waxpeer_live: bool,
     ) -> dict:
         """Precios de una skin en cada mercado. fb contiene los guardados en la cartera."""
-        fb_csfloat = fb.get("last_csfloat")
-        fb_steam = fb.get("last_steam")
-        fb_skinport = fb.get("last_skinport")
-        fb_external = fb.get("last_external") or {}
-        pending = dict(fb.get("pending") or {})
-        live_external = False
+        # Guardados: {mercado: precio}. "csfloat", "steam" y los externos por su nombre
+        stored = {"Skinport": fb.get("last_skinport"), "csfloat": fb.get("last_csfloat"), "steam": fb.get("last_steam")}
+        for name, price in (fb.get("last_external") or {}).items():
+            if not is_excluded_marketplace(name) and not stored.get(name):
+                stored[name] = price
+        stored = {name: round(price, 2) for name, price in stored.items() if price and price > 0}
 
-        # 1. CSFloat
-        p_csfloat_raw = self.get_csfloat_price(exact_name)
-        p_csfloat, pending["csfloat"] = filter_anomaly(
-            p_csfloat_raw, fb_csfloat, exact_name, "CSFloat", pending.get("csfloat")
-        )
-        csfloat_fresh = pending["csfloat"] is None and self._is_entry_fresh(self.csfloat_cache, exact_name)
-        if p_csfloat is None or p_csfloat <= 0:
-            p_csfloat = fb_csfloat
+        # Lecturas de ahora: {mercado: precio}, y cuáles son una respuesta reciente y no un respaldo
+        readings: Dict[str, float] = {}
+        live: set[str] = set()
 
-        # 2. Skinport directo
-        p_skinport_direct = sp_data.get("precio_skinport")
-        effective_sp = p_skinport_direct if (p_skinport_direct and p_skinport_direct > 0) else fb_skinport
+        def add_reading(name: str, price: Optional[float], is_live: bool) -> None:
+            if price and price > 0:
+                readings[name] = round(price, 2)
+                if is_live:
+                    live.add(name)
 
-        external_prices: Dict[str, float] = {}
-        if effective_sp and effective_sp > 0:
-            external_prices["Skinport"] = round(effective_sp, 2)
-            live_external = bool(p_skinport_direct) and skinport_live
+        add_reading("csfloat", self.get_csfloat_price(exact_name), self._is_entry_fresh(self.csfloat_cache, exact_name))
+        add_reading("Skinport", sp_data.get("precio_skinport"), skinport_live)
+        add_reading("Waxpeer", wax_price, waxpeer_live)
 
-        # 3. Waxpeer directo
-        if wax_price and wax_price > 0:
-            external_prices["Waxpeer"] = round(wax_price, 2)
-            live_external = live_external or waxpeer_live
-
-        # 4. Steam Community Market oficial (o sugerido Skinport)
-        if not self.steam_rate_limited:
-            p_steam_raw, rate_limited = self.get_steam_price(exact_name)
-            if rate_limited:
-                self.steam_rate_limited = True
-            p_steam_candidate = p_steam_raw or sp_data.get("precio_steam")
+        # Steam Community Market o, si no responde, el precio sugerido por Skinport
+        if self.steam_rate_limited:
+            steam_price = None
         else:
-            p_steam_candidate = sp_data.get("precio_steam") or self.steam_cache.get(exact_name, {}).get("price")
-        steam_live = self._is_entry_fresh(self.steam_cache, exact_name) or bool(
-            sp_data.get("precio_steam") and skinport_live
-        )
+            steam_price, self.steam_rate_limited = self.get_steam_price(exact_name)
+        if steam_price:
+            add_reading("steam", steam_price, self._is_entry_fresh(self.steam_cache, exact_name))
+        elif sp_data.get("precio_steam"):
+            add_reading("steam", sp_data["precio_steam"], skinport_live)
+        else:
+            add_reading("steam", self.steam_cache.get(exact_name, {}).get("price"), False)
 
-        # 5. Respaldo steamwebapi.com únicamente si falta precio Steam y no está bloqueado
-        if (
-            (p_steam_candidate is None or p_steam_candidate <= 0)
-            and (time.time() >= self.steamwebapi_blocked_until)
-            and self.steamwebapi_key
-        ):
+        # steamwebapi.com, únicamente si falta el precio de Steam y no está bloqueado
+        if "steam" not in readings and self.steamwebapi_key and time.time() >= self.steamwebapi_blocked_until:
             sw_data = self.get_steamwebapi_data(exact_name)
-            sw_steam = sw_data.get("steam_price")
-            if sw_steam and sw_steam > 0:
-                p_steam_candidate = sw_steam
-                steam_live = True
-            for m_k, m_v in sw_data.get("external_prices", {}).items():
-                if not is_excluded_marketplace(m_k) and m_k not in external_prices and m_v > 0:
-                    external_prices[m_k] = round(m_v, 2)
-                    live_external = True
+            add_reading("steam", sw_data.get("steam_price"), True)
+            for name, price in sw_data.get("external_prices", {}).items():
+                if not is_excluded_marketplace(name) and name not in readings:
+                    add_reading(name, price, True)
 
-        p_steam, pending["steam"] = filter_anomaly(
-            p_steam_candidate, fb_steam, exact_name, "Steam", pending.get("steam")
-        )
-        steam_fresh = pending["steam"] is None and steam_live
-        if p_steam is None or p_steam <= 0:
-            p_steam = fb_steam
+        # Cada lectura se contrasta con lo que se sabe de los demás mercados
+        pending = dict(fb.get("pending") or {})
+        known = stored | readings
+        prices = dict(stored)
+        confirmed = set()
+        for name, price in readings.items():
+            others = [p for other, p in known.items() if other != name]
+            label = {"csfloat": "CSFloat", "steam": "Steam"}.get(name, name)
+            accepted, pending[name] = filter_anomaly(
+                price, stored.get(name), exact_name, label, pending.get(name), others
+            )
+            if accepted:
+                prices[name] = accepted
+            if pending[name] is None and name in live:
+                confirmed.add(name)
 
-        # 6. Conservar mercados externos previos guardados en SQLite
-        for m_name, m_val in fb_external.items():
-            if not is_excluded_marketplace(m_name) and m_name not in external_prices and m_val and m_val > 0:
-                external_prices[m_name] = round(m_val, 2)
-
-        external_prices = {
-            k: v for k, v in external_prices.items()
-            if not is_excluded_marketplace(k) and v is not None and v > 0
-        }
-
-        # 7. Precio de valoración
-        p_real, source = pick_skin_price(p_csfloat, p_steam, external_prices, effective_sp)
-        fresh = {"csfloat": csfloat_fresh, "steam": steam_fresh, "external": live_external}.get(source, False)
-
+        external = {name: price for name, price in prices.items() if name not in ("csfloat", "steam")}
+        price, source = pick_skin_price(prices.get("csfloat"), prices.get("steam"), external, prices.get("Skinport"))
         return {
-            "precio_csfloat": round(p_csfloat, 2) if p_csfloat is not None else None,
-            "precio_steam": round(p_steam, 2) if p_steam is not None else None,
-            "precio_skinport": (
-                round(external_prices.get("Skinport", effective_sp), 2)
-                if (external_prices.get("Skinport") or effective_sp)
-                else None
-            ),
-            "external_prices": external_prices,
-            "precio_real": round(p_real, 2),
-            "pending": {k: v for k, v in pending.items() if v},
-            "fresh": fresh,
+            "precio_csfloat": prices.get("csfloat"),
+            "precio_steam": prices.get("steam"),
+            "precio_skinport": prices.get("Skinport"),
+            "external_prices": external,
+            "precio_real": round(price, 2),
+            "pending": {name: reading for name, reading in pending.items() if reading},
+            "fresh": bool(confirmed & external.keys()) if source == "external" else source in confirmed,
         }

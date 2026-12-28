@@ -84,7 +84,7 @@ class SkinInvestment(Base):
     last_skinport_price = Column(Float, nullable=True)
     # Precios de marketplaces secundarios en formato JSON (ej: {"Skinport": 4.55, "Buff163": 4.20})
     external_prices_json = Column(Text, nullable=True)
-    # Caídas abruptas a la espera de una segunda lectura que las confirme
+    # Lecturas dudosas que aún no se usan: {mercado: {precio, momento de la primera}}
     pending_prices_json = Column(Text, nullable=True)
     # Fecha y hora de la última actualización exitosa de precios
     prices_updated_at = Column(DateTime, nullable=True)
