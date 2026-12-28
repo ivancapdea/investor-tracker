@@ -3,7 +3,7 @@ Los importes y las cantidades son Decimal, nunca float.
 
 - Se guardan como se escribieron, con 18 decimales como mucho (los de una criptomoneda).
 - Se calculan con 28 cifras significativas y sin redondeos intermedios.
-- Se redondean a céntimos solo al mostrarlos, con el medio céntimo hacia arriba.
+- Se redondean a céntimos solo al mostrarlos o en el CSV, con el medio céntimo hacia arriba.
 
 Las cotizaciones llegan de los mercados como float y son exactas desde que se guardan. Las variaciones en %, el
 desgaste de una skin y las series de los gráficos siguen siendo float: no son dinero ni cantidades.

@@ -19,7 +19,7 @@ class Sold(NamedTuple):
     trade_id: int
     pnl_eur: Decimal
     pnl_percentage: Decimal
-    remaining_amount: Decimal
+    remaining_amount: Decimal | int
     warning: Optional[str]
 
 
@@ -63,7 +63,7 @@ def sell_purchase(kind: str, item_id: int, order: RegistrarVenta) -> Sold:
             buy_date=record.buy_date,
             fees_eur=sale.fees,
             sold_at=_sold_at(order.sold_on),
-            undo_json=undo_data(record, sale.taken_amount, sale.taken_fee),
+            undo_json=undo_data(record, amount, sale.taken_fee),
         )
         session.add(trade)
         if sale.closes:

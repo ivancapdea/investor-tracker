@@ -109,5 +109,54 @@ class StorageTests(AppTestCase):
         self.assertEqual(self.post(tipo="crypto", coin_id="btc", symbol="BTC", amount=1e-18, buy_price=1).status_code, 201)
 
 
+class RoundingTests(AppTestCase):
+    def sell(self, kind, lot, amount, price):
+        return self.client.post(f"/api/inversiones/{kind}/{lot}/vender", json={"amount_sold": amount, "sell_price": price})
+
+    def test_el_beneficio_se_guarda_sin_redondear(self):
+        lot = self.skin(amount=5, buy_price=1, fee_eur=0.00005)
+        for _ in range(4):  # cada venta gana 0,00399: redondeadas al guardar sumarían 0
+            self.assertEqual(self.sell("skin", lot, 1, 1.004).status_code, 200)
+        with SessionLocal() as s:
+            [trade, *_] = s.query(RealizedTrade)
+        self.assertEqual((trade.pnl_eur, trade.fees_eur), (D("0.00399"), D("0.00001")))
+        self.assertEqual(trade.pnl_percentage, exact(D("0.00399") / D("1.00001") * 100))
+        self.assertAlmostEqual(sum(t["pnl_eur"] for t in self.portfolio()["realized_trades"]), 0.01596, 12)
+        self.assertEqual(self.client.get("/api/resumen").json()["total_realized_pnl_eur"], 0.02)
+
+    def test_la_pagina_recibe_las_posiciones_sin_redondear(self):
+        for _ in range(3):
+            self.skin(buy_price=0.004, last_csfloat_price=0.01, fee_eur=0.0004)
+        skins = self.portfolio()["skins"]
+        self.assertAlmostEqual(sum(s["total_invested_eur"] for s in skins), 0.0132, 12)
+        self.assertAlmostEqual(sum(s["pnl_eur"] for s in skins), 0.0168, 12)
+
+    def test_el_csv_va_redondeado(self):
+        self.crypto(amount=D(1) / 3, buy_price=100, buy_fx_rate=1, last_price_usd=200, last_price_eur=D(400) / 3)
+        self.skin(buy_price=0.125, fee_eur=0.0049, last_csfloat_price=0.13)
+        self.add(StablecoinBalance, symbol="USDT", amount=D("0.33"))
+        lines = self.client.get("/api/export/csv").text.splitlines()
+        self.assertIn(",33.33,133.3333333333,44.44,11.11,33.33", lines[1])
+        self.assertIn(",0.33,", lines[2])
+        self.assertIn(",0.3,0.9,0.3,", lines[2])
+        self.assertIn(",0.0049,0.13,0.13,0.13,0.0,0.08", lines[3])
+
+    def test_solo_se_cierra_lo_que_se_vende_entero(self):
+        lot = self.crypto(amount=1)
+        self.assertEqual(self.sell("crypto", lot, 1 + 1e-10, 1).status_code, 400)
+        self.assertEqual(self.sell("crypto", lot, 1 - 1e-9, 1).json()["remaining_amount"], 1e-9)
+        self.assertEqual(self.get(CryptoInvestment, lot).amount, D("1e-9"))
+
+    def test_vender_todo_lo_que_muestra_la_pagina_cierra_la_posicion(self):
+        for held in (LONG, "0.123456789012345678", "0.123456789012345612"):
+            with self.subTest(held):
+                lot = self.crypto(amount=D(held))
+                shown_amount = self.portfolio()["cryptos"][0]["amount"]
+                self.assertEqual(self.sell("crypto", lot, shown_amount, 1).json()["remaining_amount"], 0)
+                self.assertIsNone(self.get(CryptoInvestment, lot))
+                with SessionLocal() as s:
+                    self.assertEqual(s.query(RealizedTrade).order_by(RealizedTrade.id.desc()).first().amount_sold, D(held))
+
+
 if __name__ == "__main__":
     unittest.main()

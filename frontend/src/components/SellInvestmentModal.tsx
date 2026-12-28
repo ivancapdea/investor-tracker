@@ -109,7 +109,7 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
       pnlEur,
       pnlPercentage,
       remainingAmount,
-      isTotalLiquidation: remainingAmount <= (item.tipo === 'crypto' ? 1e-8 : 0),
+      isTotalLiquidation: remainingAmount === 0,
     };
   }, [item, amountSold, sellPrice, feeEur, usdEurRate]);
 
@@ -143,7 +143,7 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
       return;
     }
 
-    if (preview.parsedAmount > (item.amount + 1e-9)) {
+    if (preview.parsedAmount > item.amount) {
       setErrorMessage(`La cantidad a vender supera el saldo disponible (${item.amount}).`);
       return;
     }

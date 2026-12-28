@@ -63,23 +63,18 @@ class ValuationTests(unittest.TestCase):
 class SaleTests(unittest.TestCase):
     def test_parcial_reparte_la_comision_de_compra(self):
         s = sell(held=4, lot_fee=D(8), unit_cost=D(10), amount=1, unit_price=D(20), sell_fee=D(1))
-        self.assertEqual((s.pnl, s.pnl_percentage, s.fees), (7, D("58.33"), 3))
-        self.assertEqual((s.taken_amount, s.taken_fee, s.remaining_amount, s.remaining_fee), (1, 2, 3, 6))
+        self.assertEqual((s.pnl, s.pnl_percentage, s.fees), (7, D(7) / 12 * 100, 3))
+        self.assertEqual((s.taken_fee, s.remaining_amount, s.remaining_fee), (2, 3, 6))
         self.assertFalse(s.closes)
 
     def test_total_se_lleva_la_compra_entera(self):
         s = sell(held=4, lot_fee=D(2), unit_cost=D(10), amount=4, unit_price=D(9), sell_fee=D("0.5"))
-        self.assertEqual((s.pnl, s.pnl_percentage, s.fees), (D("-6.5"), D("-15.48"), D("2.5")))
-        self.assertEqual((s.closes, s.taken_amount, s.taken_fee, s.remaining_amount, s.remaining_fee), (True, 4, 2, 0, 0))
-
-    def test_un_resto_inapreciable_cierra_la_posicion(self):
-        s = sell(held=D(1), lot_fee=D(3), unit_cost=D(1), amount=1 - D("1e-9"), unit_price=D(1), sell_fee=D(0))
-        self.assertEqual((s.closes, s.taken_amount, s.taken_fee, s.remaining_amount), (True, 1, 3, 0))
+        self.assertEqual((s.pnl, s.pnl_percentage, s.fees), (D("-6.5"), D("-6.5") / 42 * 100, D("2.5")))
+        self.assertEqual((s.closes, s.taken_fee, s.remaining_amount, s.remaining_fee), (True, 2, 0, 0))
 
     def test_no_se_vende_mas_de_lo_que_hay(self):
-        self.assertEqual(check_sale("crypto", 1 + D("1e-10"), D(1)), 1)  # error de coma flotante al vender todo
         self.assertEqual(check_sale("skin", D(2), 3), 2)
-        for tipo, amount, held in (("crypto", D("1.1"), D(1)), ("skin", D(2), 1), ("skin", D("0.5"), 1)):
+        for tipo, amount, held in (("crypto", 1 + D("1e-10"), D(1)), ("skin", D(2), 1), ("skin", D("0.5"), 1)):
             with self.subTest(tipo=tipo, amount=amount), self.assertRaises(Invalid):
                 check_sale(tipo, amount, held)
 

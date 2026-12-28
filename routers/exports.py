@@ -209,11 +209,11 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
                     "USD",
                     c["buy_date"] or "",
                     c["fee_eur"],
-                    c["total_invested_eur"],
-                    c["current_price_eur"] or "",  # sin cotización, el valor es el coste
-                    c["total_value_eur"],
-                    c["pnl_eur"],
-                    c["pnl_percentage"],
+                    shown(c["total_invested_eur"]),
+                    shown(c["current_price_eur"], 10) or "",  # sin cotización, el valor es el coste
+                    shown(c["total_value_eur"]),
+                    shown(c["pnl_eur"]),
+                    shown(c["pnl_percentage"]),
                 ])
 
             for b in build_stablecoins(session, fx_rate):
@@ -226,9 +226,9 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
                     "",
                     "",
                     0.0,
-                    b["value_eur"],
+                    shown(b["value_eur"]),
                     b["price_eur"],
-                    b["value_eur"],
+                    shown(b["value_eur"]),
                     0.0,
                     0.0,
                 ])
@@ -250,11 +250,11 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
                     "EUR",
                     s["buy_date"] or "",
                     s["fee_eur"],
-                    s["total_invested_eur"],
+                    shown(s["total_invested_eur"]),
                     s["price_real_eur"] or "",
-                    s["total_value_eur"],
-                    s["pnl_eur"],
-                    s["pnl_percentage"],
+                    shown(s["total_value_eur"]),
+                    shown(s["pnl_eur"]),
+                    shown(s["pnl_percentage"]),
                 ])
 
             filename = f"cartera_activa_{today_str}.csv"
@@ -291,7 +291,7 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
                     shown(t.buy_price_eur, 10),
                     shown(t.sell_price_eur, 10),
                     shown(amount_received(t.sell_price_eur, t.amount_sold)),
-                    t.fees_eur or Decimal(0),
+                    shown(t.fees_eur or 0, 4),
                     t.buy_date or "",
                     shown(t.pnl_eur),
                     shown(t.pnl_percentage),

@@ -5,14 +5,9 @@ from decimal import Decimal
 from typing import NamedTuple, Optional
 
 from dominio.compras import whole_units
-from dominio.decimales import as_text, exact, shown
+from dominio.decimales import as_text, exact, same_when_sent
 from dominio.errores import Invalid
 from dominio.valoracion import percentage
-
-# Al vender el 100 %, el error de coma flotante puede pedir un poco más de lo que hay…
-OVERSELL_TOLERANCE = Decimal("1e-9")
-# …o dejar un resto que no es nada
-EMPTY = Decimal("1e-8")
 
 
 class Sale(NamedTuple):
@@ -21,9 +16,8 @@ class Sale(NamedTuple):
     pnl: Decimal
     pnl_percentage: Decimal
     fees: Decimal  # de compra y de venta, ya descontadas del beneficio
-    taken_amount: Decimal
     taken_fee: Decimal
-    remaining_amount: Decimal
+    remaining_amount: Decimal | int
     remaining_fee: Decimal
 
     @property
@@ -35,11 +29,13 @@ def check_sale(
     kind: str, amount: Decimal, held: Decimal | int, sold_on: Optional[date] = None, bought_on: Optional[str] = None
 ) -> Decimal | int:
     """Unidades que se venden de verdad, o Invalid si la compra no lo permite. bought_on es 'YYYY-MM-DD'."""
-    if amount > held + (OVERSELL_TOLERANCE if kind == "crypto" else 0):
+    if kind == "crypto" and same_when_sent(amount, held):
+        amount = held  # la página puede recibir la cantidad con menos cifras: es la venta entera
+    if amount > held:
         raise Invalid(f"La cantidad a vender ({_units(amount)}) supera la posición disponible ({_units(held)}).")
     if sold_on and bought_on and sold_on.isoformat() < bought_on:
         raise Invalid(f"La fecha de venta no puede ser anterior a la de compra ({bought_on}).")
-    return min(amount, held) if kind == "crypto" else whole_units(amount)
+    return amount if kind == "crypto" else whole_units(amount)
 
 
 def sell(
@@ -50,16 +46,13 @@ def sell(
     buy_fee = exact(lot_fee * amount / held)
     cost = unit_cost * amount + buy_fee
     pnl = unit_price * amount - sell_fee - cost
-    remaining = held - amount
-    closes = remaining <= EMPTY
     return Sale(
-        pnl=shown(pnl),
-        pnl_percentage=shown(percentage(pnl, cost)),
-        fees=shown(buy_fee + sell_fee, 4),
-        taken_amount=held if closes else amount,
-        taken_fee=lot_fee if closes else buy_fee,
-        remaining_amount=0 if closes else remaining,
-        remaining_fee=0 if closes else lot_fee - buy_fee,
+        pnl=pnl,
+        pnl_percentage=percentage(pnl, cost),
+        fees=buy_fee + sell_fee,
+        taken_fee=buy_fee,
+        remaining_amount=held - amount,
+        remaining_fee=lot_fee - buy_fee,
     )
 
 

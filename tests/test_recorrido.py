@@ -49,14 +49,15 @@ class JourneyTests(AppTestCase):
     def test_valoracion_de_cada_posicion(self):
         data = self.portfolio()
         fields = ("buy_price_eur", "paid_price_eur", "buy_fx_rate", "buy_fx_estimated", "fee_eur", "current_price_eur",
-                  "total_invested_eur", "total_value_eur", "pnl_eur", "pnl_percentage")
-        self.assertEqual([tuple(pick(c, *fields).values()) for c in data["cryptos"]], [
+                  "total_invested_eur", "total_value_eur", "pnl_eur")
+        # El porcentaje llega sin redondear
+        self.assertEqual([(*pick(c, *fields).values(), round(c["pnl_percentage"], 2)) for c in data["cryptos"]], [
             (80, None, 0.8, False, 4, 135, 164, 270, 106, 64.63),  # 2 × 100 $ × 0,80 + 4
             (50, 50, 0.9, True, 0, 0, 150, 150, 0, 0),  # sin cotización: vale lo que costó
         ])
         fields = ("asset_name", "buy_price_eur", "fee_eur", "precio_csfloat", "precio_steam", "price_real_eur",
-                  "price_source", "total_invested_eur", "total_value_eur", "pnl_eur", "pnl_percentage")
-        self.assertEqual([tuple(pick(s, *fields).values()) for s in data["skins"]],
+                  "price_source", "total_invested_eur", "total_value_eur", "pnl_eur")
+        self.assertEqual([(*pick(s, *fields).values(), round(s["pnl_percentage"], 2)) for s in data["skins"]],
                          [(AK, 10, 2, 12, 16, 12, "csfloat", 42, 48, 6, 14.29)])
         self.assertEqual([pick(b, "symbol", "price_eur", "value_eur") for b in data["stablecoins"]],
                          [{"symbol": "USDT", "price_eur": 0.9, "value_eur": 90}])
@@ -81,11 +82,13 @@ class JourneyTests(AppTestCase):
 
         # Parcial: 0,5 × 160 $ × 0,90 = 72; menos 1 de comisión, 40 de coste y 1 de la comisión de compra
         part = self.sell("crypto", self.btc["id"], amount_sold=0.5, sell_price=160, fee_eur=1)
+        part["pnl_percentage"] = round(part["pnl_percentage"], 2)
         self.assertEqual(pick(part, "message", "warning", "pnl_eur", "pnl_percentage", "remaining_amount"), {
             "message": "Venta de criptomoneda registrada con éxito.", "warning": None,
             "pnl_eur": 30, "pnl_percentage": 73.17, "remaining_amount": 1.5})
         # Total: 4 × 9 = 36; menos 0,5 de comisión y 42 de coste
         whole = self.sell("skin", self.ak["id"], amount_sold=4, sell_price=9, fee_eur=0.5, sold_on="2024-02-01")
+        whole["pnl_percentage"] = round(whole["pnl_percentage"], 2)
         self.assertEqual(pick(whole, "message", "pnl_eur", "pnl_percentage", "remaining_amount"), {
             "message": "Venta de skin registrada con éxito.", "pnl_eur": -6.5, "pnl_percentage": -15.48,
             "remaining_amount": 0})

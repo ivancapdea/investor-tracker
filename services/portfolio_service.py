@@ -601,26 +601,23 @@ def build_active_positions(session, fx_rate: Decimal, references: SkinReferences
             "symbol": c.symbol,
             "amount": c.amount,
             "buy_price": c.buy_price,
-            "buy_price_eur": shown(pos["buy_eur"], 10),
+            "buy_price_eur": pos["buy_eur"],
             "paid_price_eur": c.paid_price_eur,
             "buy_fx_rate": c.buy_fx_rate,
             "buy_fx_estimated": bool(c.buy_fx_estimated),
             "buy_date": c.buy_date,
             "fee_eur": c.fee_eur or Decimal(0),
-            "current_price_usd": shown(pos["price_usd"], 10),
-            "current_price_eur": shown(pos["price_eur"], 10),
+            "current_price_usd": pos["price_usd"],
+            "current_price_eur": pos["price_eur"],
             "previous_price_eur": previous_price,
             "price_changes": changes,
             "prices_updated_at": iso_utc(c.prices_updated_at),
             "price_stale": _is_price_stale("crypto", pos["price_eur"], c.prices_updated_at),
-            "total_invested_eur": shown(valuation.invested),
-            "total_value_eur": shown(valuation.value),
-            "pnl_eur": shown(valuation.profit),
-            "pnl_percentage": shown(valuation.profit_percentage),
+            "total_invested_eur": valuation.invested,
+            "total_value_eur": valuation.value,
+            "pnl_eur": valuation.profit,
+            "pnl_percentage": valuation.profit_percentage,
         })
-
-    def rounded(value):
-        return shown(value) if value is not None else None
 
     skin_list = []
     for s in session.query(SkinInvestment).all():
@@ -641,24 +638,24 @@ def build_active_positions(session, fx_rate: Decimal, references: SkinReferences
             "wear": s.wear,
             "float_value": s.float_value,
             "amount": s.amount,
-            "buy_price_eur": s.buy_price,  # sin redondear: el formulario de edición lo devuelve
+            "buy_price_eur": s.buy_price,
             "buy_date": s.buy_date,
             "fee_eur": s.fee_eur or Decimal(0),
-            "precio_csfloat": rounded(s.last_csfloat_price),
-            "precio_steam": rounded(s.last_steam_price),
-            "precio_skinport": rounded(s.last_skinport_price),
+            "precio_csfloat": s.last_csfloat_price,
+            "precio_steam": s.last_steam_price,
+            "precio_skinport": s.last_skinport_price,
             "external_prices": pos["external"],
-            "price_steam_eur": rounded(s.last_steam_price) or Decimal(0),
-            "price_real_eur": shown(pos["price"]),
+            "price_steam_eur": s.last_steam_price or Decimal(0),
+            "price_real_eur": pos["price"],
             "price_source": pos["source"],
             "previous_price_eur": previous_price,
             "price_changes": _skin_changes(key, pos, s.last_steam_price, references),
             "prices_updated_at": iso_utc(s.prices_updated_at),
             "price_stale": _is_price_stale("skins", pos["price"], s.prices_updated_at),
-            "total_invested_eur": shown(valuation.invested),
-            "total_value_eur": shown(valuation.value),
-            "pnl_eur": shown(valuation.profit),
-            "pnl_percentage": shown(valuation.profit_percentage),
+            "total_invested_eur": valuation.invested,
+            "total_value_eur": valuation.value,
+            "pnl_eur": valuation.profit,
+            "pnl_percentage": valuation.profit_percentage,
         })
 
     return crypto_list, skin_list
@@ -674,8 +671,8 @@ def build_stablecoins(session, fx_rate: Decimal) -> list[dict]:
             "symbol": b.symbol,
             "amount": b.amount,
             "location": b.location,
-            "price_eur": shown(price_eur, 6),
-            "value_eur": shown(b.amount * price_eur),
+            "price_eur": price_eur,
+            "value_eur": b.amount * price_eur,
         })
     return sorted(balances, key=lambda b: b["value_eur"], reverse=True)
 
@@ -742,14 +739,14 @@ def record_daily_snapshot(db=None):
             fx_rate = get_usd_to_eur_rate(session)
             metrics = compute_portfolio_metrics(session, fx_rate)
 
-            total_value_eur = shown(metrics["total"].value)
+            total_value_eur = metrics["total"].value
             if total_value_eur <= 0 and not _was_emptied(session):
                 return
 
-            total_invested_eur = shown(metrics["total"].invested)
-            crypto_value_eur = shown(metrics["crypto"].value)
-            skins_value_eur = shown(metrics["skins"].value)
-            realized_pnl_eur = shown(metrics["realized_pnl"])
+            total_invested_eur = metrics["total"].invested
+            crypto_value_eur = metrics["crypto"].value
+            skins_value_eur = metrics["skins"].value
+            realized_pnl_eur = metrics["realized_pnl"]
 
             today_str = datetime.utcnow().strftime("%Y-%m-%d")
             existing = (
@@ -761,8 +758,8 @@ def record_daily_snapshot(db=None):
                 current_min = existing.min_value_eur if existing.min_value_eur is not None else existing.total_value_eur
                 current_max = existing.max_value_eur if existing.max_value_eur is not None else existing.total_value_eur
                 existing.total_value_eur = total_value_eur
-                existing.min_value_eur = shown(min(current_min, total_value_eur))
-                existing.max_value_eur = shown(max(current_max, total_value_eur))
+                existing.min_value_eur = min(current_min, total_value_eur)
+                existing.max_value_eur = max(current_max, total_value_eur)
                 existing.total_invested_eur = total_invested_eur
                 existing.crypto_value_eur = crypto_value_eur
                 existing.skins_value_eur = skins_value_eur

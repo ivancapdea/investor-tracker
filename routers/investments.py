@@ -73,10 +73,10 @@ def get_inversiones(force: bool = False, passive: bool = False):
                 "asset_name": t.asset_name,
                 "detail": t.detail,
                 "amount_sold": t.amount_sold,
-                "buy_price_eur": shown(t.buy_price_eur, 10),
-                "sell_price_eur": shown(t.sell_price_eur, 10),
-                "pnl_eur": shown(t.pnl_eur),
-                "pnl_percentage": shown(t.pnl_percentage),
+                "buy_price_eur": t.buy_price_eur,
+                "sell_price_eur": t.sell_price_eur,
+                "pnl_eur": t.pnl_eur,
+                "pnl_percentage": t.pnl_percentage,
                 "buy_date": t.buy_date,
                 "fees_eur": t.fees_eur or 0,
                 "sold_at": iso_utc(t.sold_at),
@@ -98,7 +98,7 @@ def get_inversiones(force: bool = False, passive: bool = False):
             "skins": skin_list,
             "stablecoins": build_stablecoins(session, fx_rate),
             "realized_trades": trades_list,
-            "usd_eur_rate": shown(fx_rate, 6),
+            "usd_eur_rate": fx_rate,
             # Histórico de skins: último día anterior a hoy, con el que se comparan, y primer día guardado
             "previous_day": references.previous_day,
             "history_since": references.since,
@@ -163,7 +163,7 @@ def registrar_venta(tipo: str, item_id: int, payload: RegistrarVenta):
         "trade_id": sold.trade_id,
         "pnl_eur": sold.pnl_eur,
         "pnl_percentage": sold.pnl_percentage,
-        "remaining_amount": shown(sold.remaining_amount, 8),
+        "remaining_amount": sold.remaining_amount,
     }
 
 
