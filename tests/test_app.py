@@ -26,8 +26,8 @@ import api_manager
 import database
 import importar_datos
 import main
+from casos_de_uso import comun
 from database import AlertEvent, AppSetting, CryptoInvestment, PortfolioSnapshot, PriceAlert, PriceHistory, RealizedTrade, SessionLocal, SkinInvestment, StablecoinBalance
-from routers import investments
 from routers.investments import API_VERSION
 from services import alerts, news, notifications, portfolio_service as ps, price_series
 
@@ -1268,7 +1268,7 @@ class UndoTests(AppTestCase):
         before = self.rows(PriceAlert, AlertEvent, PriceHistory)
         self.assertEqual(len(before), 3)
         trade = self.sell("crypto", item, 1)
-        with mock.patch("routers.investments.start_refresh") as refresh:
+        with mock.patch("casos_de_uso.comun.start_refresh") as refresh:
             item = self.undo(trade)["id"]
         refresh.assert_called_once_with("crypto", ids=[item], force=True)
         self.assertEqual(self.rows(PriceAlert, AlertEvent, PriceHistory), before)
@@ -1425,7 +1425,7 @@ class UndoTests(AppTestCase):
     def test_tim04_no_espera_a_una_venta_que_consulta_el_cambio(self):
         item = self.crypto(amount=2)
         trade = self.sell("skin", self.skin(amount=3), 1)
-        self.undo_while_waiting(investments, "get_usd_to_eur_rate", 0.9,
+        self.undo_while_waiting(comun, "get_usd_to_eur_rate", 0.9,
                                 lambda: self.post_sale("crypto", item, 1), trade)
         self.assertEqual((self.amounts(), self.amounts("crypto")), ([(3, 0)], [(1, 0)]))
 
@@ -1435,7 +1435,7 @@ class UndoTests(AppTestCase):
 
         def fetch(ids):
             self.client.delete(f"/api/inversiones/crypto/{other}")
-            with mock.patch("routers.investments.start_refresh"):
+            with mock.patch("casos_de_uso.comun.start_refresh"):
                 self.assertEqual(self.post_undo(trade).json()["id"], other)
             return {"ethereum": {"usd": 5, "eur": 4, "change_24h": 0}}, True
 

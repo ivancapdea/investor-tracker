@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 import uvicorn
 
 from database import DB_PATH, daily_backup, init_db, SessionLocal
+from dominio.errores import Conflict, Invalid, MissingData, NotFound, OperationError
 from registro import log, start_logging, stop_logging
 from security import DEV_ORIGIN_REGEX, TOKEN_HEADER, require_access
 from services import news
@@ -109,6 +110,15 @@ async def invalid_request(request: Request, exc: RequestValidationError):
     """Como la respuesta de FastAPI, pero sin el valor recibido: NaN e infinito no se pueden devolver en JSON."""
     errors = [{k: v for k, v in e.items() if k != "input"} for e in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+
+# Código HTTP con el que se responde a cada motivo de rechazo
+REJECTION_STATUS = {Invalid: 400, NotFound: 404, Conflict: 409, MissingData: 422}
+
+
+@app.exception_handler(OperationError)
+async def rejected_operation(request: Request, exc: OperationError):
+    return JSONResponse(status_code=REJECTION_STATUS[type(exc)], content={"detail": str(exc)})
 
 
 @app.get("/api/health", tags=["Sistema"])

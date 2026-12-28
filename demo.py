@@ -35,11 +35,11 @@ try:
     import database
     import main
     import routers.alerts
+    from casos_de_uso.vender import undo_data
     from database import (
         AlertEvent, AppSetting, CryptoInvestment, PortfolioSnapshot, PriceAlert, PriceHistory, RealizedTrade,
         SessionLocal, SkinInvestment, StablecoinBalance,
     )
-    from routers.investments import undo_data
     from services import alerts, news, news_feeds, portfolio_service, price_series
     from services.news_feeds import Source
 except ImportError as e:

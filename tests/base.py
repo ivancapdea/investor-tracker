@@ -87,7 +87,7 @@ class AppTestCase(unittest.TestCase):
             mock.patch("services.alerts.notify_windows", lambda *text: self.toasts.append(text)),
             mock.patch.object(api_manager.APIManager, "_safe_json_get", lambda c, *a, **k: self.net.get(c, *a, **k)),
             mock.patch.object(api_manager, "fetch_fresh_usd_to_eur_rate", lambda: None),
-            mock.patch("routers.investments.get_usd_to_eur_rates_on", self.fx_rates),
+            mock.patch("casos_de_uso.comun.get_usd_to_eur_rates_on", self.fx_rates),
             mock.patch("services.news_feeds.http_get", side_effect=ConnectionError("sin conexión")),
             mock.patch.object(api_manager.time, "sleep", lambda s: None),
         ]

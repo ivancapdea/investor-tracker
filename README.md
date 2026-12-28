@@ -114,7 +114,9 @@ tailscale serve --bg 8000
 | `registro.py` | Escribe los avisos y errores en `servidor.log`, sin importes, cantidades ni claves. |
 | `importar_datos.py` | Importa la cartera desde un CSV de Google Sheets. |
 | `demo.py` | Arranca la aplicación con una cartera inventada. |
-| `routers/` | Rutas de la API, un archivo por área. |
+| `routers/` | Rutas de la API, un archivo por área: validan, llaman a un caso de uso o a un servicio y responden. |
+| `casos_de_uso/` | Operaciones que cambian la cartera: registrar, editar, vender, deshacer y restaurar. |
+| `dominio/` | Reglas de cálculo sin base de datos, red ni reloj: coste, venta, valoración, precio de las skins y comisiones. |
 | `services/portfolio_service.py` | Actualiza los precios en segundo plano, valora las posiciones y guarda la evolución diaria. |
 | `services/price_series.py` | Descarga el histórico de precios de cada ficha y lo guarda en `cache/`. |
 | `services/alerts.py` | Comprueba los precios objetivo y los movimientos bruscos tras cada actualización. |
@@ -125,6 +127,8 @@ tailscale serve --bg 8000
 | `services/news_terms.py` | Listas de palabras y pesos de esas reglas. |
 | `frontend/src/` | Interfaz, descrita en [su README](frontend/README.md). |
 | `tests/` | Tests del backend y de las reglas de noticias. |
+
+Cada capa solo usa las que tiene debajo: rutas, casos de uso, servicios y dominio. `tests/test_arquitectura.py` lo comprueba.
 
 - **Precios anómalos.** Si el precio de una skin en un mercado baja más de un 85 % o sube en la misma proporción (×6,7), se mantiene el anterior hasta que otro mercado lo confirme. Si no hay otro, basta con una lectura parecida al menos 30 minutos después. La primera lectura también se contrasta.
 - **Precios antiguos de CSFloat.** Si nadie vende una skin allí durante 7 días, se valora con otro mercado que tenga un precio reciente.
