@@ -39,7 +39,7 @@ export function parseNumber(value: string): number {
 /** Como parseNumber, para unidades que no se dividen: con decimales = NaN. */
 export function parseUnits(value: string): number {
   const number = parseNumber(value);
-  return Number.isInteger(number) ? number : NaN;
+  return Number.isSafeInteger(number) ? number : NaN;
 }
 
 /** Por qué no se acepta un número y cómo escribirlo; null si no hay una causa concreta que explicar. */

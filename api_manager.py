@@ -954,10 +954,15 @@ class APIManager:
         # steamwebapi.com, únicamente si falta el precio de Steam y no está bloqueado
         if "steam" not in readings and self.steamwebapi_key and time.time() >= self.steamwebapi_blocked_until:
             sw_data = self.get_steamwebapi_data(exact_name)
-            add_reading("steam", sw_data.get("steam_price"), True)
+            # Si no responde, devuelve lo último que tenga en memoria
+            sw_live = time.time() - self.steamwebapi_cache.get(exact_name, {}).get("timestamp", 0) < self.cache_ttl
+            add_reading("steam", sw_data.get("steam_price"), sw_live)
             for name, price in sw_data.get("external_prices", {}).items():
                 if not is_excluded_marketplace(name) and name not in readings:
-                    add_reading(name, price, True)
+                    add_reading(name, price, sw_live)
+
+        # Un respaldo no aporta nada si ya hay un precio guardado, y no puede confirmar una lectura dudosa
+        readings = {name: price for name, price in readings.items() if name in live or name not in stored}
 
         # Cada lectura se contrasta con lo que se sabe de los demás mercados
         pending = dict(known_prices["pending"])

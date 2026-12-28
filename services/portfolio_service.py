@@ -415,6 +415,27 @@ def _known_skin_prices(lots: list[SkinInvestment]) -> dict:
     }
 
 
+def _keep_newer(prices: dict, saved: dict) -> dict:
+    """
+    Otro refresco de la misma skin pudo guardar sus precios mientras este consultaba: de cada mercado, vale el
+    dato más reciente. prices es lo que devuelve get_unified_skin_prices; saved, _known_skin_prices.
+    """
+    newer = {m for m, day in saved["dates"].items() if day > prices["dates"].get(m, datetime.min)}
+    if not newer:
+        return prices
+    kept = {m: saved["prices"][m] for m in newer}
+    pending = {m: reading for m, reading in prices["pending"].items() if m not in newer}
+    return {
+        **prices,
+        "precio_csfloat": kept.get("csfloat", prices["precio_csfloat"]),
+        "precio_steam": kept.get("steam", prices["precio_steam"]),
+        "precio_skinport": kept.get("Skinport", prices["precio_skinport"]),
+        "external_prices": prices["external_prices"] | {m: p for m, p in kept.items() if m not in ("csfloat", "steam")},
+        "pending": pending | {m: reading for m, reading in saved["pending"].items() if m in newer},
+        "dates": prices["dates"] | {m: saved["dates"][m] for m in newer},
+    }
+
+
 def _update_skin_prices(force: bool, ids: Optional[list[int]]):
     with SessionLocal() as session:
         # Primero las que llevan más tiempo sin precio: un mercado puede cortar las consultas a medias
@@ -436,12 +457,14 @@ def _update_skin_prices(force: bool, ids: Optional[list[int]]):
     updated = total = 0
     history = []
     with SessionLocal.begin() as session:
+        # La posición pudo editarse mientras se consultaban las APIs: cuenta su nombre actual
+        lots = {name: [] for name in prices}
         for row in session.query(SkinInvestment).all():
-            # La posición pudo editarse mientras se consultaban las APIs: cuenta su nombre actual
-            name = resolve_exact_market_hash_name(row)
-            data = prices.get(name)
-            if not data:
-                continue
+            if (name := resolve_exact_market_hash_name(row)) in lots:
+                lots[name].append(row)
+        saved = {name: _known_skin_prices(same) for name, same in lots.items()}
+        for name, row in ((name, row) for name, same in lots.items() for row in same):
+            data = _keep_newer(prices[name], saved[name])
             total += 1
             row.last_csfloat_price = data["precio_csfloat"] or row.last_csfloat_price
             row.last_steam_price = data["precio_steam"] or row.last_steam_price
@@ -457,7 +480,7 @@ def _update_skin_prices(force: bool, ids: Optional[list[int]]):
                 history.append(_skin_history_row(row, now_dt.strftime("%Y-%m-%d")))
                 updated += 1
             else:
-                row.prices_updated_at = known[name]["updated_at"]
+                row.prices_updated_at = saved[name]["updated_at"]
         _save_price_history(session, history)
     log.info("[Skins Refresh] %s de %s skins con precio confirmado.", updated, total)
 

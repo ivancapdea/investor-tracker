@@ -101,6 +101,21 @@ class AbsurdPriceTests(SkinPriceTestCase):
             self.assertEqual(getattr(self.get(SkinInvestment, item), market), before)
 
 
+    def test_una_lectura_guardada_en_memoria_no_se_confirma_a_si_misma(self):
+        item = self.skin(last_csfloat_price=10)
+        self.read(csfloat=1000)
+        ps.api_client.csfloat_cache["Caja"]["timestamp"] -= 1860
+        self.forward(31)
+        self.net.csfloat = None  # CSFloat ya no responde: solo queda la lectura de antes
+        ps.refresh_skin_prices(force=True)
+        self.assertEqual(self.value(item), (10, "csfloat"))
+
+    def test_si_ningun_mercado_coincide_vale_el_mas_barato(self):
+        item = self.skin()
+        self.read(csfloat=1, steam=10, skinport=100)
+        self.assertEqual(self.value(item), (1, "csfloat"))
+
+
 class ExpiredPriceTests(SkinPriceTestCase):
     def dated(self, csfloat_days=None, steam_days=None, **values):
         now = datetime.utcnow()
@@ -123,6 +138,15 @@ class ExpiredPriceTests(SkinPriceTestCase):
     def test_si_no_hay_otro_precio_reciente_se_mantiene(self):
         self.assertEqual(self.value(self.dated(csfloat_days=60, steam_days=30)), (100, "csfloat"))
         self.assertEqual(self.value(self.dated(csfloat_days=60, last_steam_price=None)), (100, "csfloat"))
+
+    def test_una_respuesta_antigua_de_steamwebapi_no_es_un_precio_reciente(self):
+        item = self.dated(csfloat_days=8, steam_days=8)
+        ps.api_client = api_manager.APIManager()
+        ps.api_client.steamwebapi_key = "de-prueba"
+        ps.api_client.steamwebapi_cache["Caja"] = {"data": {"steam_price": 50, "external_prices": {}}, "timestamp": 0}
+        ps.refresh_skin_prices(force=True)
+        self.assertEqual(self.value(item), (100, "csfloat"))
+        self.assertEqual(self.history(), [])
 
     def test_vale_cualquier_otro_mercado_reciente(self):
         item = self.dated(csfloat_days=60, steam_days=30, external_prices_json='{"Waxpeer": 42}')
@@ -216,6 +240,25 @@ class SeveralLotsTests(SkinPriceTestCase):
         new = self.post(tipo="skin", market_hash_name="Caja", amount=1, buy_price=90).json()["id"]
         self.assertEqual(self.value(new), (100, "csfloat"))
         self.assertEqual(self.get(SkinInvestment, new).prices_updated_at, moment)
+
+    def test_un_refresco_lento_no_pisa_otro_mas_reciente(self):
+        item = self.dated(1, last_csfloat_price=10)
+        ps.api_client = client = api_manager.APIManager()
+        query = client.get_unified_skin_prices
+
+        def slow(names, known):
+            prices = query(names, known)  # no responde nadie: conserva los 10 €
+            client.get_unified_skin_prices = query
+            self.net.csfloat = 12 / 0.9 * 100
+            ps.refresh_skin_prices(ids=[item], force=True)  # otro refresco empieza después y acaba antes
+            return prices
+
+        client.get_unified_skin_prices = slow
+        ps.refresh_skin_prices(force=True)
+        self.assertEqual(self.value(item), (12, "csfloat"))
+        s = self.get(SkinInvestment, item)
+        self.assertLess(datetime.utcnow() - s.price_dates["csfloat"], timedelta(minutes=1))
+        self.assertLess(datetime.utcnow() - s.prices_updated_at, timedelta(minutes=1))
 
     def test_todas_las_compras_valen_lo_mismo(self):
         lots = [self.dated(0, last_csfloat_price=10), self.dated(0, last_csfloat_price=10)]

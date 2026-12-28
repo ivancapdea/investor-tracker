@@ -124,6 +124,14 @@ class PriceTests(unittest.TestCase):
         _, pending = filter_anomaly(1, 10, others=[9], now=0)
         self.assertEqual(filter_anomaly(1, 10, pending, others=[9], now=9999)[0], 10)
 
+    def test_primera_lectura(self):
+        def accepted(new, *others):
+            return filter_anomaly(new, None, others=others, now=0)[0]
+
+        self.assertEqual([accepted(1), accepted(1, 10), accepted(10, 1)], [1, 1, None])
+        self.assertEqual([accepted(1, 10, 100), accepted(10, 1, 100), accepted(100, 1, 10)], [1, None, None])
+        self.assertIsNone(accepted(1, 10, 11))  # dos mercados de acuerdo desmienten al barato
+
     def test_orden_de_los_mercados(self):
         self.assertEqual(pick_skin_price(3, 4, {"a": 5}, 6), (3, "csfloat"))
         self.assertEqual(pick_skin_price(None, 4, {"a": 5}, 6), (4, "steam"))

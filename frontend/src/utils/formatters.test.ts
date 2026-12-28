@@ -62,7 +62,7 @@ describe('parseUnits', () => {
     expect(parseUnits(text)).toBe(value);
   });
 
-  test.each(['1.500', '1,5', '2.7', '3 cajas', ''])('rechaza «%s»', (text) => {
+  test.each(['1.500', '1,5', '2.7', '3 cajas', '9007199254740993', ''])('rechaza «%s»', (text) => {
     expect(parseUnits(text)).toBeNaN();
   });
 });

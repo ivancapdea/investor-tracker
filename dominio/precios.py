@@ -1,6 +1,7 @@
 """Qué precio de una skin se da por bueno y cuál se usa para valorarla."""
 
 from datetime import datetime, timedelta
+from itertools import combinations
 from statistics import median
 from typing import Collection, Iterable, Mapping, Optional
 
@@ -29,8 +30,8 @@ def filter_anomaly(
     - Si los hay, la lectura solo se acepta si se parece a alguno. Que se repita no la confirma: el
       mismo anuncio seguiría ahí.
     - Si no los hay, se acepta cuando otra lectura parecida llega al menos 30 minutos después.
-    - La primera lectura de un mercado se compara solo con los demás. Si es uno solo y no coinciden,
-      no se sabe cuál falla: se retiene la más cara, para no inflar la cartera.
+    - La primera lectura de un mercado se compara solo con los demás. Si ninguno coincide con otro, no
+      se sabe cuál falla: se acepta la más barata, para no inflar la cartera.
 
     Retorna (precio, lectura_pendiente). Mientras se retiene, el precio es el guardado (None en la
     primera lectura). La lectura pendiente es None si no queda nada por confirmar.
@@ -42,8 +43,10 @@ def filter_anomaly(
     others = [p for p in others if p and p > 0]
     if any(not is_abrupt(new_price, p) for p in others):
         return new_price, None
-    if not has_last and (not others or (len(others) == 1 and new_price < others[0])):
-        return new_price, None
+    if not has_last:
+        no_agreement = all(is_abrupt(a, b) for a, b in combinations(others, 2))
+        if not others or (no_agreement and new_price < min(others)):
+            return new_price, None
 
     similar = bool(pending) and (
         abs(new_price - pending["price"]) / pending["price"] <= ANOMALY_CONFIRM_TOLERANCE
