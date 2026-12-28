@@ -163,6 +163,15 @@ export function formatAmount(value: Numeric, maximumFractionDigits = 8): string 
   return formatNumber(value, { maximumFractionDigits });
 }
 
+/** Con el precio, que es público, la cantidad daría el importe: también se oculta. */
+export function formatMaskedAmount(
+  value: Numeric,
+  isAnonymized: boolean,
+  maximumFractionDigits?: number
+): string {
+  return isAnonymized ? '••••' : formatAmount(value, maximumFractionDigits);
+}
+
 /** Día 'YYYY-MM-DD' del servidor (UTC) como '22 dic'. */
 export function formatShortDay(day: string): string {
   return new Date(`${day}T00:00:00Z`).toLocaleDateString('es-ES', {

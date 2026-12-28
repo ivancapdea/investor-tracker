@@ -98,7 +98,7 @@ export const NewAlertForm: React.FC<NewAlertFormProps> = ({
             id="alert-target"
             type="text"
             inputMode="decimal"
-            autoFocus={initialAssetKey !== null}
+            data-autofocus={initialAssetKey !== null || undefined}
             value={target}
             onChange={(e) => setTarget(e.target.value)}
             placeholder="0,00"

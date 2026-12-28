@@ -4,7 +4,7 @@ import type { Asset, Figures, Totals } from '../types/api';
 import type { ValuationMode } from '../types/investments';
 import { compareSortableValues, toggleSortState, type SortState } from '../utils/sorting';
 import {
-  formatAmount,
+  formatMaskedAmount,
   formatMaskedCurrency,
   formatMaskedPercentage,
   formatMaskedPnl,
@@ -149,7 +149,9 @@ export function AssetTable<Item extends AssetItem, Label extends AssetLabel<Item
       id: 'amount',
       label: 'Cantidad',
       sortValue: (row) => row.amount,
-      render: (row) => formatAmount(row.amount, 6),
+      render: (row) => (
+        <span className={mask}>{formatMaskedAmount(row.amount, isAnonymized, 6)}</span>
+      ),
     },
     ...priceColumns,
     {

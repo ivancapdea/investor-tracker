@@ -1,13 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
-  X,
   Coins,
   Crosshair,
   Loader2,
-  AlertCircle,
-  CheckCircle2,
   Sparkles,
 } from 'lucide-react';
+import { FormMessage } from './FormMessage';
+import { Modal } from './Modal';
 import { createInversion, getErrorMessage } from '../services/api';
 import { explainNumber, formatPrice, parseNumber, parseOptionalNumber, parseUnits, todayIso } from '../utils/formatters';
 import { useDelayedClose } from '../utils/useDelayedClose';
@@ -107,17 +106,6 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
     if (successMessage !== null) resetForm();
     onClose();
   };
-
-  // Cerrar al pulsar Escape
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen && !isSubmitting) {
-        handleClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  });
 
   // Si no está abierto, no renderizar nada
   if (!isOpen) return null;
@@ -239,329 +227,313 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !isSubmitting) handleClose();
-      }}
+    <Modal
+      title="Nueva inversión"
+      subtitle="Añade una posición a tu cartera"
+      icon={Sparkles}
+      isBusy={isSubmitting}
+      onClose={handleClose}
     >
-      <div className="relative w-full max-w-lg rounded-2xl bg-zinc-900 border border-zinc-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        
-        {/* Cabecera del Modal */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-800 bg-zinc-950/60">
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              <Sparkles className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-zinc-100">Nueva inversión</h2>
-              <p className="text-xs text-zinc-400">
-                Añade una posición a tu cartera
-              </p>
-            </div>
-          </div>
+      {/* Selector de Tipo de Activo */}
+      <div className="px-6 pt-4 pb-2">
+        <span
+          id="add-type"
+          className="text-xs font-semibold text-zinc-400 uppercase tracking-wider block mb-2"
+        >
+          Tipo de activo
+        </span>
+        <div
+          role="group"
+          aria-labelledby="add-type"
+          className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-zinc-950 border border-zinc-800"
+        >
           <button
-            onClick={handleClose}
-            disabled={isSubmitting}
-            aria-label="Cerrar modal"
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50"
+            type="button"
+            aria-pressed={assetType === 'crypto'}
+            onClick={() => {
+              setAssetType('crypto');
+              setErrorMessage(null);
+            }}
+            className={`flex items-center justify-center gap-2 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
+              assetType === 'crypto'
+                ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30 shadow-sm'
+                : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900 border border-transparent'
+            }`}
           >
-            <X className="w-5 h-5" />
+            <Coins className="w-4 h-4 text-amber-400" />
+            <span>Criptomoneda</span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={assetType === 'skin'}
+            onClick={() => {
+              setAssetType('skin');
+              setErrorMessage(null);
+            }}
+            className={`flex items-center justify-center gap-2 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
+              assetType === 'skin'
+                ? 'bg-purple-500/15 text-purple-300 border border-purple-500/30 shadow-sm'
+                : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900 border border-transparent'
+            }`}
+          >
+            <Crosshair className="w-4 h-4 text-purple-400" />
+            <span>CS Skin</span>
           </button>
         </div>
+      </div>
 
-        {/* Selector de Tipo de Activo */}
-        <div className="px-6 pt-4 pb-2">
-          <label className="text-xs font-semibold text-zinc-400 uppercase tracking-wider block mb-2">
-            Tipo de activo
-          </label>
-          <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-zinc-950 border border-zinc-800">
-            <button
-              type="button"
-              onClick={() => {
-                setAssetType('crypto');
-                setErrorMessage(null);
-              }}
-              className={`flex items-center justify-center gap-2 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-                assetType === 'crypto'
-                  ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30 shadow-sm'
-                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900 border border-transparent'
-              }`}
-            >
-              <Coins className="w-4 h-4 text-amber-400" />
-              <span>Criptomoneda</span>
-            </button>
+      {/* Formulario */}
+      <form onSubmit={handleSubmit} className="px-6 py-4 space-y-4 overflow-y-auto">
+        {/* Mensajes de Feedback */}
+        {errorMessage && <FormMessage kind="error">{errorMessage}</FormMessage>}
 
-            <button
-              type="button"
-              onClick={() => {
-                setAssetType('skin');
-                setErrorMessage(null);
-              }}
-              className={`flex items-center justify-center gap-2 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-                assetType === 'skin'
-                  ? 'bg-purple-500/15 text-purple-300 border border-purple-500/30 shadow-sm'
-                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900 border border-transparent'
-              }`}
-            >
-              <Crosshair className="w-4 h-4 text-purple-400" />
-              <span>CS Skin</span>
-            </button>
-          </div>
-        </div>
+        {successMessage && <FormMessage kind="success">{successMessage}</FormMessage>}
 
-        {/* Formulario */}
-        <form onSubmit={handleSubmit} className="px-6 py-4 space-y-4 overflow-y-auto">
-          {/* Mensajes de Feedback */}
-          {errorMessage && (
-            <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-900/60 text-rose-300 text-xs flex items-start gap-2.5">
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-              <div className="flex-1">{errorMessage}</div>
-            </div>
-          )}
-
-          {successMessage && (
-            <div className="p-3 rounded-xl bg-emerald-950/40 border border-emerald-900/60 text-emerald-300 text-xs flex items-start gap-2.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-              <div className="flex-1">{successMessage}</div>
-            </div>
-          )}
-
-          {assetType === 'crypto' ? (
-            /* --- CAMPOS PARA CRIPTOMONEDAS --- */
-            <>
-              {/* Ticker y Atajos */}
-              <div>
-                <label className="field-label">
-                  Símbolo <span className="text-rose-400">*</span>
-                </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    required
-                    placeholder="BTC, ETH, SOL, XRP..."
-                    value={symbol}
-                    onChange={(e) => handleSymbolChange(e.target.value)}
-                    className="field uppercase"
-                  />
-                </div>
-                {/* Atajos comunes */}
-                <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                  <span className="text-2xs text-zinc-500">Sugerencias:</span>
-                  {['BTC', 'ETH', 'SOL', 'LINK', 'XRP', 'DOT'].map((sym) => (
-                    <button
-                      key={sym}
-                      type="button"
-                      onClick={() => handleSelectQuickCrypto(sym)}
-                      className="px-2 py-0.5 rounded text-2xs bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 border border-zinc-700/60 transition-colors cursor-pointer"
-                    >
-                      {sym}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* ID de CoinGecko (opcional/editable) */}
-              <div>
-                <label className="field-label">
-                  ID de CoinGecko
-                </label>
+        {assetType === 'crypto' ? (
+          /* --- CAMPOS PARA CRIPTOMONEDAS --- */
+          <>
+            {/* Ticker y Atajos */}
+            <div>
+              <label htmlFor="add-symbol" className="field-label">
+                Símbolo <span className="text-rose-400">*</span>
+              </label>
+              <div className="relative">
                 <input
-                  type="text"
-                  placeholder="ej. bitcoin, ethereum, solana"
-                  value={coinId}
-                  onChange={(e) => setCoinId(e.target.value.toLowerCase())}
-                  className="field"
-                />
-                <span className="text-2xs text-zinc-500 block mt-1">
-                  Identificador para consultar la cotización automática en CoinGecko.
-                </span>
-              </div>
-
-              {/* Cantidad y Precio */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="field-label">
-                    Cantidad <span className="text-rose-400">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    required
-                    placeholder="0,05"
-                    value={cryptoAmount}
-                    onChange={(e) => setCryptoAmount(e.target.value)}
-                    className="field"
-                  />
-                </div>
-
-                <div>
-                  <label className="field-label">
-                    Precio de compra por unidad (€) <span className="text-rose-400">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    required
-                    placeholder="65000,00"
-                    value={cryptoBuyPriceEur}
-                    onChange={(e) => setCryptoBuyPriceEur(e.target.value)}
-                    className="field"
-                  />
-                  {usdEurRate && parseNumber(cryptoBuyPriceEur) > 0 && (
-                    <span className="text-2xs text-zinc-500 block mt-1">
-                      ≈ {formatPrice(parseNumber(cryptoBuyPriceEur) / usdEurRate, 'USD')} al cambio actual
-                    </span>
-                  )}
-                </div>
-              </div>
-            </>
-          ) : (
-            /* --- CAMPOS PARA CS SKINS --- */
-            <>
-              {/* Nombre exacto del Item */}
-              <div>
-                <label className="field-label">
-                  Nombre de mercado en Steam <span className="text-rose-400">*</span>
-                </label>
-                <input
+                  id="add-symbol"
+                  data-autofocus={!preset || undefined}
                   type="text"
                   required
-                  placeholder="ej. AK-47 | Redline, Weapon Case..."
-                  value={marketHashName}
-                  onChange={(e) => setMarketHashName(e.target.value)}
+                  placeholder="BTC, ETH, SOL, XRP..."
+                  value={symbol}
+                  onChange={(e) => handleSymbolChange(e.target.value)}
+                  className="field uppercase"
+                />
+              </div>
+              {/* Atajos comunes */}
+              <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                <span className="text-2xs text-zinc-500">Sugerencias:</span>
+                {['BTC', 'ETH', 'SOL', 'LINK', 'XRP', 'DOT'].map((sym) => (
+                  <button
+                    key={sym}
+                    type="button"
+                    onClick={() => handleSelectQuickCrypto(sym)}
+                    className="px-2 py-0.5 rounded text-2xs bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 border border-zinc-700/60 transition-colors cursor-pointer"
+                  >
+                    {sym}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* ID de CoinGecko (opcional/editable) */}
+            <div>
+              <label htmlFor="add-coin-id" className="field-label">
+                ID de CoinGecko
+              </label>
+              <input
+                id="add-coin-id"
+                type="text"
+                placeholder="ej. bitcoin, ethereum, solana"
+                value={coinId}
+                onChange={(e) => setCoinId(e.target.value.toLowerCase())}
+                className="field"
+              />
+              <span className="text-2xs text-zinc-500 block mt-1">
+                Identificador para consultar la cotización automática en CoinGecko.
+              </span>
+            </div>
+
+            {/* Cantidad y Precio */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="add-amount" className="field-label">
+                  Cantidad <span className="text-rose-400">*</span>
+                </label>
+                <input
+                  id="add-amount"
+                  data-autofocus={!!preset || undefined}
+                  type="text"
+                  inputMode="decimal"
+                  required
+                  placeholder="0,05"
+                  value={cryptoAmount}
+                  onChange={(e) => setCryptoAmount(e.target.value)}
                   className="field"
                 />
               </div>
 
-              {/* Desgaste y Float */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="field-label">
-                    Desgaste
-                  </label>
-                  <select
-                    value={wear}
-                    onChange={(e) => setWear(e.target.value)}
-                    className="field cursor-pointer"
-                  >
-                    {CS_WEARS.map((w) => (
-                      <option key={w.value} value={w.value}>
-                        {w.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="field-label">
-                    Float <span className="text-zinc-500">(opcional)</span>
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="0,1540"
-                    value={floatValue}
-                    onChange={(e) => setFloatValue(e.target.value)}
-                    className="field"
-                  />
-                </div>
+              <div>
+                <label htmlFor="add-price" className="field-label">
+                  Precio de compra por unidad (€) <span className="text-rose-400">*</span>
+                </label>
+                <input
+                  id="add-price"
+                  type="text"
+                  inputMode="decimal"
+                  required
+                  placeholder="65000,00"
+                  value={cryptoBuyPriceEur}
+                  onChange={(e) => setCryptoBuyPriceEur(e.target.value)}
+                  className="field"
+                />
+                {usdEurRate && parseNumber(cryptoBuyPriceEur) > 0 && (
+                  <span className="text-2xs text-zinc-500 block mt-1">
+                    ≈ {formatPrice(parseNumber(cryptoBuyPriceEur) / usdEurRate, 'USD')} al cambio actual
+                  </span>
+                )}
               </div>
-
-              {/* Cantidad y Precio */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="field-label">
-                    Cantidad <span className="text-rose-400">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    step="1"
-                    min="1"
-                    required
-                    placeholder="1"
-                    value={skinAmount}
-                    onChange={(e) => setSkinAmount(e.target.value)}
-                    className="field"
-                  />
-                </div>
-
-                <div>
-                  <label className="field-label">
-                    Precio de compra por unidad (€) <span className="text-rose-400">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    required
-                    placeholder="12,50"
-                    value={skinBuyPriceEur}
-                    onChange={(e) => setSkinBuyPriceEur(e.target.value)}
-                    className="field"
-                  />
-                </div>
-              </div>
-            </>
-          )}
-
-          {/* Fecha de Adquisición y comisión */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="add-date"
-                className="field-label"
-              >
-                Fecha de compra
-              </label>
-              <input
-                id="add-date"
-                type="date"
-                max={todayIso()}
-                value={investmentDate}
-                onChange={(e) => setInvestmentDate(e.target.value)}
-                className="field cursor-pointer"
-              />
             </div>
+          </>
+        ) : (
+          /* --- CAMPOS PARA CS SKINS --- */
+          <>
+            {/* Nombre exacto del Item */}
             <div>
-              <label htmlFor="add-fee" className="field-label">
-                Comisión total (€) <span className="text-zinc-500">(opcional)</span>
+              <label htmlFor="add-name" className="field-label">
+                Nombre de mercado en Steam <span className="text-rose-400">*</span>
               </label>
               <input
-                id="add-fee"
+                id="add-name"
+                data-autofocus={!preset || undefined}
                 type="text"
-                inputMode="decimal"
-                placeholder="0,00"
-                value={feeEur}
-                onChange={(e) => setFeeEur(e.target.value)}
+                required
+                placeholder="ej. AK-47 | Redline, Weapon Case..."
+                value={marketHashName}
+                onChange={(e) => setMarketHashName(e.target.value)}
                 className="field"
               />
             </div>
-          </div>
 
-          {/* Botones de Acción */}
-          <div className="pt-3 border-t border-zinc-800 flex items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={handleClose}
-              disabled={isSubmitting}
-              className="btn-secondary"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting || successMessage !== null}
-              className="btn-primary"
-            >
-              {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>{isSubmitting ? 'Guardando...' : 'Guardar inversión'}</span>
-            </button>
-          </div>
-        </form>
+            {/* Desgaste y Float */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="add-wear" className="field-label">
+                  Desgaste
+                </label>
+                <select
+                  id="add-wear"
+                  value={wear}
+                  onChange={(e) => setWear(e.target.value)}
+                  className="field cursor-pointer"
+                >
+                  {CS_WEARS.map((w) => (
+                    <option key={w.value} value={w.value}>
+                      {w.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-      </div>
-    </div>
+              <div>
+                <label htmlFor="add-float" className="field-label">
+                  Float <span className="text-zinc-500">(opcional)</span>
+                </label>
+                <input
+                  id="add-float"
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="0,1540"
+                  value={floatValue}
+                  onChange={(e) => setFloatValue(e.target.value)}
+                  className="field"
+                />
+              </div>
+            </div>
+
+            {/* Cantidad y Precio */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="add-units" className="field-label">
+                  Cantidad <span className="text-rose-400">*</span>
+                </label>
+                <input
+                  id="add-units"
+                  data-autofocus={!!preset || undefined}
+                  type="number"
+                  step="1"
+                  min="1"
+                  required
+                  placeholder="1"
+                  value={skinAmount}
+                  onChange={(e) => setSkinAmount(e.target.value)}
+                  className="field"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="add-skin-price" className="field-label">
+                  Precio de compra por unidad (€) <span className="text-rose-400">*</span>
+                </label>
+                <input
+                  id="add-skin-price"
+                  type="text"
+                  inputMode="decimal"
+                  required
+                  placeholder="12,50"
+                  value={skinBuyPriceEur}
+                  onChange={(e) => setSkinBuyPriceEur(e.target.value)}
+                  className="field"
+                />
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Fecha de Adquisición y comisión */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label
+              htmlFor="add-date"
+              className="field-label"
+            >
+              Fecha de compra
+            </label>
+            <input
+              id="add-date"
+              type="date"
+              max={todayIso()}
+              value={investmentDate}
+              onChange={(e) => setInvestmentDate(e.target.value)}
+              className="field cursor-pointer"
+            />
+          </div>
+          <div>
+            <label htmlFor="add-fee" className="field-label">
+              Comisión total (€) <span className="text-zinc-500">(opcional)</span>
+            </label>
+            <input
+              id="add-fee"
+              type="text"
+              inputMode="decimal"
+              placeholder="0,00"
+              value={feeEur}
+              onChange={(e) => setFeeEur(e.target.value)}
+              className="field"
+            />
+          </div>
+        </div>
+
+        {/* Botones de Acción */}
+        <div className="pt-3 border-t border-zinc-800 flex items-center justify-end gap-3">
+          <button
+            type="button"
+            onClick={handleClose}
+            disabled={isSubmitting}
+            className="btn-secondary"
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            disabled={isSubmitting || successMessage !== null}
+            className="btn-primary"
+          >
+            {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+            <span>{isSubmitting ? 'Guardando...' : 'Guardar inversión'}</span>
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 };

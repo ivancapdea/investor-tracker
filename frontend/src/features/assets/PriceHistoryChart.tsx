@@ -11,7 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import {
-  formatAmount,
+  formatMaskedAmount,
   formatDay,
   formatMaskedPercentage,
   formatMaskedPrice,
@@ -184,7 +184,7 @@ const PriceTooltip: React.FC<PriceTooltipProps> = ({
             <div key={p.id} className="flex items-center gap-1.5 text-zinc-300">
               <span className="w-2 h-2 rounded-full bg-zinc-100 shrink-0" />
               <span>
-                {formatShortDay(p.day)}: compra de {formatAmount(p.amount, 6)} a{' '}
+                {formatShortDay(p.day)}: compra de {formatMaskedAmount(p.amount, isAnonymized, 6)} a{' '}
                 {formatMaskedPrice(p.priceEur, isAnonymized)}
               </span>
             </div>

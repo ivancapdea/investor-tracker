@@ -333,10 +333,14 @@ function App() {
   const handleUndoTrade = useCallback(
     (trade: RealizedTrade) =>
       runTradeAction(
-        async () => (await undoRealizedTrade(trade)).message,
+        async () => {
+          const { message } = await undoRealizedTrade(trade);
+          // El mensaje del servidor dice cuántas unidades vuelven
+          return isAnonymized ? `Venta de ${trade.asset_name} deshecha.` : message;
+        },
         'no se pudo deshacer la venta.'
       ),
-    [runTradeAction]
+    [runTradeAction, isAnonymized]
   );
 
   const handleDeleteTrade = useCallback(
@@ -565,6 +569,7 @@ function App() {
           key={`${sellingItem.tipo}-${sellingItem.id}`}
           item={sellingItem}
           usdEurRate={data?.usd_eur_rate}
+          isAnonymized={isAnonymized}
           onClose={() => setSellingItem(null)}
           onReload={() => handleRefresh()}
         />

@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import { AlertCircle, CircleDollarSign, Loader2, Trash2, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { CircleDollarSign, Loader2, Trash2 } from 'lucide-react';
+import { FormMessage } from '../../components/FormMessage';
+import { Modal } from '../../components/Modal';
 import { deleteStablecoin, getErrorMessage, saveStablecoin } from '../../services/api';
 import type { StablecoinBalance, StablecoinSymbol } from '../../types/api';
 import { STABLECOIN_SYMBOLS } from '../../types/investments';
@@ -19,14 +21,6 @@ export const StablecoinModal: React.FC<StablecoinModalProps> = ({ balance, onClo
   const [location, setLocation] = useState(balance?.location ?? '');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isSubmitting) onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isSubmitting, onClose]);
 
   const run = async (action: () => Promise<void>, fallback: string) => {
     setErrorMessage(null);
@@ -62,52 +56,18 @@ export const StablecoinModal: React.FC<StablecoinModalProps> = ({ balance, onClo
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="stablecoin-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !isSubmitting) onClose();
-      }}
+    <Modal
+      title={balance ? 'Editar moneda estable' : 'Añadir moneda estable'}
+      subtitle="Suma al valor total sin afectar a tu PnL"
+      icon={CircleDollarSign}
+      tone="cyan"
+      size="md"
+      isBusy={isSubmitting}
+      onClose={onClose}
     >
-      <form
-        onSubmit={handleSubmit}
-        className="relative w-full max-w-md rounded-2xl bg-zinc-900 border border-zinc-800 shadow-2xl overflow-hidden"
-      >
-        <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-zinc-800 bg-zinc-950/60">
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center justify-center w-8 h-8 shrink-0 rounded-lg bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
-              <CircleDollarSign className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 id="stablecoin-title" className="text-base font-bold text-zinc-100">
-                {balance ? 'Editar moneda estable' : 'Añadir moneda estable'}
-              </h2>
-              <p className="text-xs text-zinc-400">Suma al valor total sin afectar a tu PnL</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isSubmitting}
-            aria-label="Cerrar"
-            className="p-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
+      <form onSubmit={handleSubmit} className="overflow-y-auto">
         <div className="p-6 space-y-4">
-          {errorMessage && (
-            <div
-              role="alert"
-              className="p-3 bg-rose-950/40 border border-rose-900/60 rounded-xl flex items-start gap-2.5 text-xs text-rose-300"
-            >
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
+          {errorMessage && <FormMessage kind="error">{errorMessage}</FormMessage>}
 
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -135,7 +95,7 @@ export const StablecoinModal: React.FC<StablecoinModalProps> = ({ balance, onClo
                 id="stablecoin-amount"
                 type="text"
                 inputMode="decimal"
-                autoFocus
+                data-autofocus
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder="100,00"
@@ -185,6 +145,6 @@ export const StablecoinModal: React.FC<StablecoinModalProps> = ({ balance, onClo
           </div>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 };

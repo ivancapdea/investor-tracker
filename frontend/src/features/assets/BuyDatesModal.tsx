@@ -1,9 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import { AlertCircle, CalendarDays, CheckCircle2, Loader2, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { CalendarDays, Loader2 } from 'lucide-react';
+import { FormMessage } from '../../components/FormMessage';
+import { Modal } from '../../components/Modal';
 import { getErrorMessage, saveBuyDates } from '../../services/api';
 import type { CryptoInvestment } from '../../types/api';
 import {
   formatAmount,
+  formatMaskedAmount,
   formatMaskedPnl,
   formatMaskedPrice,
   formatPrice,
@@ -52,21 +55,12 @@ export const BuyDatesModal: React.FC<BuyDatesModalProps> = ({
 
   // Rellenar la lista lleva un rato: no se pierde por cerrar sin querer
   const requestClose = () => {
-    if (isSubmitting) return;
     const question =
       unsaved === 1
         ? 'Hay 1 fecha sin guardar. ¿Cerrar y descartarla?'
         : `Hay ${unsaved} fechas sin guardar. ¿Cerrar y descartarlas?`;
     if (unsaved === 0 || window.confirm(question)) onClose();
   };
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') requestClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,62 +85,24 @@ export const BuyDatesModal: React.FC<BuyDatesModalProps> = ({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="buy-dates-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) requestClose();
-      }}
+    <Modal
+      title="Fechas de compra"
+      subtitle="Con la fecha, el coste en euros usa el cambio dólar/euro de ese día"
+      icon={CalendarDays}
+      isBusy={isSubmitting}
+      onClose={requestClose}
     >
-      <form
-        onSubmit={handleSubmit}
-        className="relative w-full max-w-lg rounded-2xl bg-zinc-900 border border-zinc-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
-      >
-        <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-zinc-800 bg-zinc-950/60">
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center justify-center w-8 h-8 shrink-0 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              <CalendarDays className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 id="buy-dates-title" className="text-base font-bold text-zinc-100">
-                Fechas de compra
-              </h2>
-              <p className="text-xs text-zinc-400">
-                Con la fecha, el coste en euros usa el cambio dólar/euro de ese día
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={requestClose}
-            disabled={isSubmitting}
-            aria-label="Cerrar"
-            className="p-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {errorMessage && (
-          <div className="mx-6 mt-4 p-3 bg-rose-950/40 border border-rose-900/60 rounded-xl flex items-start gap-2.5 text-xs text-rose-300">
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-            <span>{errorMessage}</span>
-          </div>
-        )}
+      <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col">
+        {errorMessage && <FormMessage kind="error" className="mx-6 mt-4">{errorMessage}</FormMessage>}
 
         {result && (
-          <div className="mx-6 mt-4 p-3 bg-emerald-950/40 border border-emerald-900/60 rounded-xl flex items-start gap-2.5 text-xs text-emerald-300 tabular-nums">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <p>
-                {result.message} Cambio en tu capital invertido:{' '}
-                <span className={mask}>{formatMaskedPnl(result.costChange, isAnonymized)}</span>
-              </p>
-              {result.warning && <p className="text-amber-300">{result.warning}</p>}
-            </div>
-          </div>
+          <FormMessage kind="success" className="mx-6 mt-4 tabular-nums">
+            <p>
+              {result.message} Cambio en tu capital invertido:{' '}
+              <span className={mask}>{formatMaskedPnl(result.costChange, isAnonymized)}</span>
+            </p>
+            {result.warning && <p className="mt-1 text-amber-300">{result.warning}</p>}
+          </FormMessage>
         )}
 
         <div className="flex-1 overflow-y-auto px-6 py-4 space-y-5 tabular-nums">
@@ -162,19 +118,23 @@ export const BuyDatesModal: React.FC<BuyDatesModalProps> = ({
                 {symbol}
               </h3>
               <ul className="divide-y divide-zinc-800/60">
-                {lots.map((c) => (
+                {lots.map((c, index) => (
                   <li key={c.id} className="flex items-center justify-between gap-3 py-2">
                     <div className="min-w-0 text-sm text-zinc-200">
-                      <span className="font-medium">{formatAmount(c.amount, 6)}</span>{' '}
+                      <span className={`font-medium ${mask}`}>
+                        {formatMaskedAmount(c.amount, isAnonymized, 6)}
+                      </span>{' '}
                       <span className={`text-xs text-zinc-400 ${mask}`}>
                         a {formatMaskedPrice(c.buy_price, isAnonymized, 'USD')}
                       </span>
                     </div>
                     <input
                       type="date"
-                      aria-label={`Fecha de compra de ${formatAmount(c.amount, 6)} ${symbol}${
-                        isAnonymized ? '' : ` a ${formatPrice(c.buy_price, 'USD')}`
-                      }`}
+                      aria-label={
+                        isAnonymized
+                          ? `Fecha de la compra ${index + 1} de ${symbol}`
+                          : `Fecha de compra de ${formatAmount(c.amount, 6)} ${symbol} a ${formatPrice(c.buy_price, 'USD')}`
+                      }
                       min="2009-01-01"
                       max={todayIso()}
                       value={dateOf(c)}
@@ -218,6 +178,6 @@ export const BuyDatesModal: React.FC<BuyDatesModalProps> = ({
           </div>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 };

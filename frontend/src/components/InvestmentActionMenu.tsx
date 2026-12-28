@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { MoreVertical, ArrowUpRight, Bell, Edit3, Trash2 } from 'lucide-react';
 
@@ -19,23 +19,16 @@ export const InvestmentActionMenu: React.FC<InvestmentActionMenuProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
 
-  const handleSellClick = () => {
+  const trigger = useRef<HTMLButtonElement>(null);
+
+  // El foco queda en el botón del menú: ahí vuelve al cerrar la ventana que se abra
+  const run = (action: () => void) => {
+    trigger.current?.focus();
     setOpen(false);
-    onSell();
+    action();
   };
 
-  const handleEditClick = () => {
-    setOpen(false);
-    onEdit();
-  };
-
-  const handleAlertClick = () => {
-    setOpen(false);
-    onCreateAlert();
-  };
-
-  const handleDeleteClick = () => {
-    setOpen(false);
+  const confirmDelete = () => {
     if (
       window.confirm(
         `¿Eliminar la compra de "${itemName}"?\n\nDejará de contar en la cartera, como si no se hubiera hecho; no registra una venta. Podrás restaurarla desde la papelera durante 30 días.`
@@ -49,6 +42,7 @@ export const InvestmentActionMenu: React.FC<InvestmentActionMenuProps> = ({
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <button
+          ref={trigger}
           type="button"
           aria-label={`Opciones de ${itemName}`}
           className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
@@ -68,7 +62,7 @@ export const InvestmentActionMenu: React.FC<InvestmentActionMenuProps> = ({
           <div className="space-y-1">
             <button
               type="button"
-              onClick={handleSellClick}
+              onClick={() => run(onSell)}
               className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-emerald-400 hover:text-emerald-300 hover:bg-emerald-950/40 transition-colors"
             >
               <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
@@ -77,7 +71,7 @@ export const InvestmentActionMenu: React.FC<InvestmentActionMenuProps> = ({
 
             <button
               type="button"
-              onClick={handleEditClick}
+              onClick={() => run(onEdit)}
               className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800/70 transition-colors"
             >
               <Edit3 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
@@ -86,7 +80,7 @@ export const InvestmentActionMenu: React.FC<InvestmentActionMenuProps> = ({
 
             <button
               type="button"
-              onClick={handleAlertClick}
+              onClick={() => run(onCreateAlert)}
               className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800/70 transition-colors"
             >
               <Bell className="w-3.5 h-3.5 shrink-0 text-amber-400" />
@@ -97,7 +91,7 @@ export const InvestmentActionMenu: React.FC<InvestmentActionMenuProps> = ({
 
             <button
               type="button"
-              onClick={handleDeleteClick}
+              onClick={() => run(confirmDelete)}
               className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-rose-400 hover:text-rose-300 hover:bg-rose-950/40 transition-colors"
             >
               <Trash2 className="w-3.5 h-3.5 shrink-0" />

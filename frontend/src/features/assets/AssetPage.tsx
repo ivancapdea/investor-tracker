@@ -20,7 +20,7 @@ import type {
 } from '../../types/api';
 import type { ValuationMode } from '../../types/investments';
 import {
-  formatAmount,
+  formatMaskedAmount,
   formatDay,
   formatMaskedCurrency,
   formatMaskedPercentage,
@@ -205,7 +205,9 @@ export function AssetPage<Item extends AssetItem>({
           <div className="min-w-0">
             <h2 className="text-lg sm:text-xl font-extrabold text-zinc-100 break-words">{name}</h2>
             <p className="text-xs text-zinc-400">
-              {detail.subtitle} · {formatAmount(amount, 6)} {amount === 1 ? 'unidad' : 'unidades'}
+              {detail.subtitle} ·{' '}
+              <span className={mask}>{formatMaskedAmount(amount, isAnonymized, 6)}</span>{' '}
+              {!isAnonymized && amount === 1 ? 'unidad' : 'unidades'}
             </p>
           </div>
         </div>
@@ -349,7 +351,9 @@ export function AssetPage<Item extends AssetItem>({
             {lots.map((item, index) => {
               const { value_eur: lotValue, pnl_eur: lotPnl, pnl_percentage: pnlPct } = item[valuationMode];
               const hadCost = item.total_invested_eur > 0;
-              const units = `${formatAmount(item.amount, 6)} u.`;
+              const units = (
+                <span className={mask}>{formatMaskedAmount(item.amount, isAnonymized, 6)} u.</span>
+              );
               const price = (
                 <span className={mask}>{formatMaskedPrice(item.buy_price_eur, isAnonymized)}</span>
               );

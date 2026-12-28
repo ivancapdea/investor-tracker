@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Plus } from 'lucide-react';
 import type { StablecoinBalance } from '../../types/api';
-import { formatAmount, formatMaskedCurrency, privacyClass } from '../../utils/formatters';
+import { formatMaskedAmount, formatMaskedCurrency, privacyClass } from '../../utils/formatters';
 import { StablecoinModal } from './StablecoinModal';
 
 interface StablecoinStripProps {
@@ -48,8 +48,7 @@ export const StablecoinStrip: React.FC<StablecoinStripProps> = ({
             className="inline-flex flex-wrap items-center gap-x-1.5 px-2.5 py-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 text-left text-cyan-200 hover:bg-cyan-500/20 transition-colors cursor-pointer"
           >
             <span className="font-semibold">{coin.symbol}</span>
-            {/* La cantidad equivale al importe: también se oculta en modo privacidad */}
-            <span className={mask}>{isAnonymized ? '••••' : formatAmount(coin.amount, 2)}</span>
+            <span className={mask}>{formatMaskedAmount(coin.amount, isAnonymized, 2)}</span>
             <span className="text-zinc-400">
               ·{' '}
               <span className={mask}>{formatMaskedCurrency(coin.value_eur, isAnonymized)}</span>

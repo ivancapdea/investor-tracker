@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, X } from 'lucide-react';
+import { Bell } from 'lucide-react';
+import { Modal } from '../../components/Modal';
 import { markAlertEventsRead } from '../../services/api';
 import type { AlertEvent, AlertsResponse } from '../../types/api';
 import {
@@ -80,118 +81,83 @@ export const AlertsPanel: React.FC<AlertsPanelProps> = ({
       .catch(() => undefined); // seguirán sin leer
   }, [data.unread, onChanged]);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
-
   const events = showAllEvents ? data.events : data.events.slice(0, COLLAPSED_EVENTS);
   const heading = 'mb-3 text-2xs font-semibold uppercase tracking-wider text-zinc-400';
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="alerts-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <Modal
+      title="Alertas de precio"
+      subtitle="Cripto cada 15 min y skins cada 4 h, con la aplicación iniciada"
+      icon={Bell}
+      tone="amber"
+      size="xl"
+      onClose={onClose}
     >
-      <div className="relative w-full max-w-xl rounded-2xl bg-zinc-900 border border-zinc-800 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-zinc-800 bg-zinc-950/60">
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center justify-center w-8 h-8 shrink-0 rounded-lg bg-amber-500/10 text-amber-400 border border-amber-500/20">
-              <Bell className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 id="alerts-title" className="text-base font-bold text-zinc-100">
-                Alertas de precio
-              </h2>
-              <p className="text-xs text-zinc-400">
-                Cripto cada 15 min y skins cada 4 h, con la aplicación iniciada
-              </p>
-            </div>
+      <div className="flex-1 overflow-y-auto divide-y divide-zinc-800 tabular-nums">
+        <section className="px-6 py-5">
+          <h3 className={heading}>Avisos recientes</h3>
+          {data.events.length === 0 && (
+            <p className="text-sm text-zinc-500">Todavía no hay avisos.</p>
+          )}
+          <ul className="-mx-2.5 space-y-1">
+            {events.map((event) => (
+              <li key={event.id}>
+                <button
+                  type="button"
+                  onClick={() => onOpenAsset({ type: event.asset_type, key: event.asset_key })}
+                  title="Ver su ficha"
+                  className={`w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+                    newEvents.has(event.id)
+                      ? 'bg-amber-500/10 hover:bg-amber-500/15'
+                      : 'hover:bg-zinc-800/60'
+                  }`}
+                >
+                  <DirectionIcon direction={event.direction} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium text-zinc-100">
+                      {event.asset_name}
+                    </span>
+                    <span className="block text-xs text-zinc-400">
+                      <EventText event={event} isAnonymized={isAnonymized} />
+                    </span>
+                  </span>
+                  <span className="text-2xs text-zinc-500 whitespace-nowrap">
+                    {formatMoment(event.created_at)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {data.events.length > COLLAPSED_EVENTS && (
+            <button
+              type="button"
+              onClick={() => setShowAllEvents((prev) => !prev)}
+              className="mt-2 text-xs font-medium text-zinc-400 hover:text-zinc-200 cursor-pointer"
+            >
+              {showAllEvents ? 'Ver menos' : `Ver los ${data.events.length} avisos`}
+            </button>
+          )}
+        </section>
+
+        <section className="px-6 py-5">
+          <h3 className={heading}>Nueva alerta</h3>
+          <NewAlertForm
+            assets={data.assets}
+            initialAssetKey={initialAssetKey}
+            isAnonymized={isAnonymized}
+            onCreated={onChanged}
+          />
+
+          <div className="mt-4">
+            <AlertList alerts={data.alerts} isAnonymized={isAnonymized} onChanged={onChanged} />
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cerrar"
-            className="p-1.5 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+        </section>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-zinc-800 tabular-nums">
-          <section className="px-6 py-5">
-            <h3 className={heading}>Avisos recientes</h3>
-            {data.events.length === 0 && (
-              <p className="text-sm text-zinc-500">Todavía no hay avisos.</p>
-            )}
-            <ul className="-mx-2.5 space-y-1">
-              {events.map((event) => (
-                <li key={event.id}>
-                  <button
-                    type="button"
-                    onClick={() => onOpenAsset({ type: event.asset_type, key: event.asset_key })}
-                    title="Ver su ficha"
-                    className={`w-full flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer ${
-                      newEvents.has(event.id)
-                        ? 'bg-amber-500/10 hover:bg-amber-500/15'
-                        : 'hover:bg-zinc-800/60'
-                    }`}
-                  >
-                    <DirectionIcon direction={event.direction} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-medium text-zinc-100">
-                        {event.asset_name}
-                      </span>
-                      <span className="block text-xs text-zinc-400">
-                        <EventText event={event} isAnonymized={isAnonymized} />
-                      </span>
-                    </span>
-                    <span className="text-2xs text-zinc-500 whitespace-nowrap">
-                      {formatMoment(event.created_at)}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            {data.events.length > COLLAPSED_EVENTS && (
-              <button
-                type="button"
-                onClick={() => setShowAllEvents((prev) => !prev)}
-                className="mt-2 text-xs font-medium text-zinc-400 hover:text-zinc-200 cursor-pointer"
-              >
-                {showAllEvents ? 'Ver menos' : `Ver los ${data.events.length} avisos`}
-              </button>
-            )}
-          </section>
-
-          <section className="px-6 py-5">
-            <h3 className={heading}>Nueva alerta</h3>
-            <NewAlertForm
-              assets={data.assets}
-              initialAssetKey={initialAssetKey}
-              isAnonymized={isAnonymized}
-              onCreated={onChanged}
-            />
-
-            <div className="mt-4">
-              <AlertList alerts={data.alerts} isAnonymized={isAnonymized} onChanged={onChanged} />
-            </div>
-          </section>
-
-          <section className="px-6 py-5">
-            <h3 className={heading}>Avisos automáticos</h3>
-            <AlertSettingsForm settings={data.settings} onSaved={onChanged} />
-          </section>
-        </div>
+        <section className="px-6 py-5">
+          <h3 className={heading}>Avisos automáticos</h3>
+          <AlertSettingsForm settings={data.settings} onSaved={onChanged} />
+        </section>
       </div>
-    </div>
+    </Modal>
   );
 };

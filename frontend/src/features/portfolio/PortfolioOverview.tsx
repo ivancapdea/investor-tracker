@@ -29,7 +29,7 @@ import { PortfolioCharts } from './PortfolioCharts';
 import { PriceMoversCard } from './PriceMoversCard';
 import {
   describeDayChange,
-  formatAmount,
+  formatMaskedAmount,
   formatMaskedCurrency,
   formatMaskedPercentage,
   formatMaskedPnl,
@@ -266,7 +266,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   const handleUndoTrade = (t: RealizedTrade) => {
     if (
       window.confirm(
-        `¿Deshacer la venta de "${t.asset_name}"${saleDay(t)} (${formatAmount(t.amount_sold)} u.)? Las unidades volverán a su compra y la ganancia o pérdida de esta venta dejará de contar. Si ya lo corregiste a mano (añadiste la compra otra vez o aumentaste la cantidad), quita antes esas unidades: si no, contarán dos veces.`
+        `¿Deshacer la venta de "${t.asset_name}"${saleDay(t)} (${formatMaskedAmount(t.amount_sold, isAnonymized)} u.)? Las unidades volverán a su compra y la ganancia o pérdida de esta venta dejará de contar. Si ya lo corregiste a mano (añadiste la compra otra vez o aumentaste la cantidad), quita antes esas unidades: si no, contarán dos veces.`
       )
     ) {
       onUndoTrade(t);
@@ -276,7 +276,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   const handleDeleteTrade = (t: RealizedTrade) => {
     if (
       window.confirm(
-        `¿Borrar del historial la venta de "${t.asset_name}"${saleDay(t)} (${formatAmount(t.amount_sold)} u.)? Las unidades no volverán a la cartera y su ganancia o pérdida dejará de contar. Después no podrás deshacerla.`
+        `¿Borrar del historial la venta de "${t.asset_name}"${saleDay(t)} (${formatMaskedAmount(t.amount_sold, isAnonymized)} u.)? Las unidades no volverán a la cartera y su ganancia o pérdida dejará de contar. Después no podrás deshacerla.`
       )
     ) {
       onDeleteTrade(t);
@@ -518,8 +518,8 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                             {t.asset_type === 'crypto' ? 'Cripto' : 'Skin'}
                           </span>
                         </td>
-                        <td className="py-3 px-4 text-right text-zinc-200">
-                          {formatAmount(t.amount_sold, 6)}
+                        <td className={`py-3 px-4 text-right text-zinc-200 ${maskClass}`}>
+                          {formatMaskedAmount(t.amount_sold, isAnonymized, 6)}
                         </td>
                         <td className={`py-3 px-4 text-right text-zinc-400 ${maskClass}`}>
                           {formatMaskedPrice(t.buy_price_eur, isAnonymized)}

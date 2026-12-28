@@ -5,6 +5,7 @@ import {
   formatAmount,
   formatCurrency,
   formatDay,
+  formatMaskedAmount,
   formatMaskedCurrency,
   formatMaskedPercentage,
   formatMaskedPnl,
@@ -177,8 +178,9 @@ test('el modo privacidad no deja ver ninguna cifra', () => {
     formatMaskedPrice(1234.5, true, 'USD'),
     formatMaskedPnl(1234.5, true),
     formatMaskedPercentage(1234.5, true),
+    formatMaskedAmount(1234.5, true),
   ];
-  expect(hidden).toEqual(['•••• €', '•••• $', '•••• €', '•••• %']);
+  expect(hidden).toEqual(['•••• €', '•••• $', '•••• €', '•••• %', '••••']);
 });
 
 describe('fechas', () => {
