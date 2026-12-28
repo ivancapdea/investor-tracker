@@ -426,7 +426,7 @@ class PriceTests(AppTestCase):
                 with SessionLocal.begin() as s:
                     s.get(SkinInvestment, item).market_hash_name = "B"
                 return {n: dict(precio_csfloat=7, precio_steam=None, precio_skinport=None,
-                                external_prices={}, pending={}, fresh=True) for n in names}
+                                external_prices={}, pending={}, dates={}, fresh=True) for n in names}
             fetch.side_effect = rename
             ps.refresh_skin_prices(force=True)
         self.assertIsNone(self.get(SkinInvestment, item).last_csfloat_price)

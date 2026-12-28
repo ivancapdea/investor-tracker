@@ -21,6 +21,11 @@ from schemas import CopiaSeguridad
 router = APIRouter(prefix="/api/import", tags=["Imports"])
 
 
+def _utc(value: datetime) -> datetime:
+    """SQLite guarda UTC sin zona."""
+    return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+
+
 def _to_columns(row) -> dict:
     """Pasa una fila validada al formato de SQLite: fechas ISO y datetimes UTC sin zona."""
     values = row.model_dump()
@@ -28,9 +33,8 @@ def _to_columns(row) -> dict:
         if values.get(field):
             values[field] = values[field].isoformat()
     for field in ("prices_updated_at", "sold_at", "created_at"):
-        value: datetime | None = values.get(field)
-        if value and value.tzinfo:
-            values[field] = value.astimezone(timezone.utc).replace(tzinfo=None)
+        if values.get(field):
+            values[field] = _utc(values[field])
     return values
 
 
@@ -50,8 +54,12 @@ def restore_backup_json(payload: CopiaSeguridad):
         rows.append(CryptoInvestment(**values))
     for s in payload.skin_investments:
         values = _to_columns(s)
-        external = values.pop("external_prices")
-        rows.append(SkinInvestment(**values, external_prices_json=json.dumps(external) if external else None))
+        external, dates = values.pop("external_prices"), values.pop("price_dates")
+        rows.append(SkinInvestment(
+            **values,
+            external_prices_json=json.dumps(external) if external else None,
+            price_dates_json=json.dumps({market: _utc(day).isoformat() for market, day in dates.items()}) if dates else None,
+        ))
     for t in payload.realized_trades:
         values = _to_columns(t)
         del values["undo"]

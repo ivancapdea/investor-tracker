@@ -43,6 +43,7 @@ STEAMWEBAPI_BLOCK_SECONDS = 86400    # 24 horas tras HTTP 402/429
 ANOMALY_RATIO = 1 / 0.15             # Bajar más de un 85 %, o subir en la misma proporción (×6,7)
 ANOMALY_CONFIRM_SECONDS = 1800       # La segunda lectura debe llegar al menos 30 minutos después
 ANOMALY_CONFIRM_TOLERANCE = 0.5      # y parecerse a la primera (±50%)
+PRICE_MAX_AGE = timedelta(days=7)    # Sin confirmarse en este plazo, un precio de CSFloat cede ante otro reciente
 
 # URLs base de proveedores externos
 FRANKFURTER_API_URL = "https://api.frankfurter.dev/v1/latest?from=USD&to=EUR"
@@ -389,21 +390,39 @@ def filter_anomaly(
     return last_price if has_last else None, pending if similar else {"price": new_price, "first_seen": now}
 
 
+def is_recent(market: str, dates: Dict[str, datetime]) -> bool:
+    """False si ese mercado lleva más de PRICE_MAX_AGE sin confirmar su precio. Sin fecha, aún no se sabe."""
+    return market not in dates or datetime.utcnow() - dates[market] <= PRICE_MAX_AGE
+
+
 def pick_skin_price(
     csfloat: Optional[float],
     steam: Optional[float],
     external_prices: Optional[Dict[str, float]],
     skinport: Optional[float] = None,
+    dates: Optional[Dict[str, datetime]] = None,
 ) -> tuple[float, str]:
     """
     Precio de valoración y su origen: CSFloat > Steam > mediana de mercados externos > Skinport.
-    La mediana evita que un único anuncio caro infle la cartera.
+    La mediana evita que un único anuncio caro infle la cartera. dates indica cuándo respondió cada
+    mercado: un precio antiguo de CSFloat (nadie lo vende allí) solo se usa si no hay otro reciente.
     """
+    dates = dates or {}
+    external_prices = external_prices or {}
     if csfloat and csfloat > 0:
+        if not is_recent("csfloat", dates):
+            price, source = pick_skin_price(
+                None,
+                steam if is_recent("steam", dates) else None,
+                {name: price for name, price in external_prices.items() if is_recent(name, dates)},
+                skinport if is_recent("Skinport", dates) else None,
+            )
+            if price > 0:
+                return price, source
         return csfloat, "csfloat"
     if steam and steam > 0:
         return steam, "steam"
-    external = [v for v in (external_prices or {}).values() if v and v > 0]
+    external = [v for v in external_prices.values() if v and v > 0]
     if external:
         return round(median(external), 2), "external"
     if skinport and skinport > 0:
@@ -998,6 +1017,9 @@ class APIManager:
             if not is_excluded_marketplace(name) and not stored.get(name):
                 stored[name] = price
         stored = {name: round(price, 2) for name, price in stored.items() if price and price > 0}
+        # Un precio guardado sin fecha cuenta desde ahora
+        now = datetime.utcnow()
+        dates = {name: (fb.get("dates") or {}).get(name, now) for name in stored}
 
         # Lecturas de ahora: {mercado: precio}, y cuáles son una respuesta reciente y no un respaldo
         readings: Dict[str, float] = {}
@@ -1035,7 +1057,7 @@ class APIManager:
 
         # Cada lectura se contrasta con lo que se sabe de los demás mercados
         pending = dict(fb.get("pending") or {})
-        known = stored | readings
+        known = {name: price for name, price in stored.items() if is_recent(name, dates)} | readings
         prices = dict(stored)
         confirmed = set()
         for name, price in readings.items():
@@ -1046,11 +1068,15 @@ class APIManager:
             )
             if accepted:
                 prices[name] = accepted
+                dates.setdefault(name, now)
             if pending[name] is None and name in live:
                 confirmed.add(name)
+                dates[name] = now
 
         external = {name: price for name, price in prices.items() if name not in ("csfloat", "steam")}
-        price, source = pick_skin_price(prices.get("csfloat"), prices.get("steam"), external, prices.get("Skinport"))
+        price, source = pick_skin_price(
+            prices.get("csfloat"), prices.get("steam"), external, prices.get("Skinport"), dates
+        )
         return {
             "precio_csfloat": prices.get("csfloat"),
             "precio_steam": prices.get("steam"),
@@ -1058,5 +1084,6 @@ class APIManager:
             "external_prices": external,
             "precio_real": round(price, 2),
             "pending": {name: reading for name, reading in pending.items() if reading},
+            "dates": dates,
             "fresh": bool(confirmed & external.keys()) if source == "external" else source in confirmed,
         }

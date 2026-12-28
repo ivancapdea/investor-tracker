@@ -1,6 +1,6 @@
 """Precio de las skins: lecturas disparatadas, mercados que dejan de responder y varias compras iguales."""
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from tests.base import AppTestCase  # primero: elige la base de datos temporal
 
@@ -99,6 +99,77 @@ class AbsurdPriceTests(SkinPriceTestCase):
             before = getattr(self.get(SkinInvestment, item), market)
             self.read(csfloat=1.1, **reading)
             self.assertEqual(getattr(self.get(SkinInvestment, item), market), before)
+
+
+class ExpiredPriceTests(SkinPriceTestCase):
+    def dated(self, csfloat_days=None, steam_days=None, **values):
+        now = datetime.utcnow()
+        dates = {"csfloat": csfloat_days, "steam": steam_days}
+        dates = {k: (now - timedelta(days=d)).isoformat() for k, d in dates.items() if d is not None}
+        return self.skin(**{"last_csfloat_price": 100, "last_steam_price": 50, "prices_updated_at": now,
+                            "price_dates_json": json.dumps(dates), **values})
+
+    def test_un_precio_antiguo_de_csfloat_deja_paso_a_uno_actual(self):
+        item = self.dated(csfloat_days=60)
+        self.read(steam=50)
+        self.assertEqual(self.value(item), (50, "steam"))
+        self.assertEqual(self.history(), [(50, "steam")])
+        self.assertEqual(self.get(SkinInvestment, item).last_csfloat_price, 100)  # se conserva por si es el único
+
+    def test_el_plazo_es_de_siete_dias(self):
+        self.assertEqual(self.value(self.dated(csfloat_days=6.9, steam_days=0)), (100, "csfloat"))
+        self.assertEqual(self.value(self.dated(csfloat_days=7.1, steam_days=0)), (50, "steam"))
+
+    def test_si_no_hay_otro_precio_reciente_se_mantiene(self):
+        self.assertEqual(self.value(self.dated(csfloat_days=60, steam_days=30)), (100, "csfloat"))
+        self.assertEqual(self.value(self.dated(csfloat_days=60, last_steam_price=None)), (100, "csfloat"))
+
+    def test_vale_cualquier_otro_mercado_reciente(self):
+        item = self.dated(csfloat_days=60, steam_days=30, external_prices_json='{"Waxpeer": 42}')
+        self.assertEqual(self.value(item), (42, "external"))
+
+    def test_vuelve_a_usarse_al_confirmarse(self):
+        item = self.dated(csfloat_days=60)
+        self.read(csfloat=70, steam=50)
+        self.assertEqual(self.value(item), (70, "csfloat"))
+
+    def test_una_lectura_dudosa_no_renueva_la_fecha(self):
+        item = self.dated(csfloat_days=60)
+        self.read(csfloat=9000, steam=50)
+        self.assertEqual(self.value(item), (50, "steam"))
+
+    def test_sin_fecha_el_plazo_empieza_con_el_primer_refresco(self):
+        item = self.skin(last_csfloat_price=100, last_steam_price=50, prices_updated_at=datetime(2020, 1, 1))
+        self.read(steam=50)
+        self.assertEqual(self.value(item), (100, "csfloat"))
+        started = self.get(SkinInvestment, item).price_dates["csfloat"]
+        self.assertLess(datetime.utcnow() - started, timedelta(minutes=1))
+        self.read(steam=50)
+        self.assertEqual(self.get(SkinInvestment, item).price_dates["csfloat"], started)
+
+    def test_un_precio_antiguo_de_otro_mercado_no_desmiente_una_lectura(self):
+        item = self.dated(csfloat_days=0, steam_days=30, last_csfloat_price=10, last_steam_price=11)
+        self.read(csfloat=90)
+        self.assertEqual(self.value(item), (10, "csfloat"))
+        self.read(csfloat=90, minutes=31)
+        self.assertEqual(self.value(item), (90, "csfloat"))
+
+    def test_cambiar_de_articulo_olvida_las_fechas(self):
+        item = self.dated(csfloat_days=60)
+        self.client.put(f"/api/inversiones/skin/{item}", json={"amount": 1, "buy_price": 1, "market_hash_name": "Otra"})
+        self.wait_idle()
+        self.assertEqual(self.get(SkinInvestment, item).price_dates, {})
+
+    def test_la_copia_conserva_las_fechas(self):
+        item = self.dated(csfloat_days=60, steam_days=0)
+        dates = self.get(SkinInvestment, item).price_dates
+        copy = self.client.get("/api/export/json").json()
+        self.assertEqual(self.client.post("/api/import/json", json=copy).status_code, 200)
+        self.assertEqual(self.get(SkinInvestment, item).price_dates, dates)
+        self.assertEqual(self.value(item), (50, "steam"))
+        del copy["skin_investments"][0]["price_dates"]  # copia anterior a las fechas
+        self.assertEqual(self.client.post("/api/import/json", json=copy).status_code, 200)
+        self.assertEqual(self.value(item), (100, "csfloat"))
 
 
 class FilterTests(AppTestCase):

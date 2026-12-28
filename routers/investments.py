@@ -341,6 +341,7 @@ def _update_skin(record: SkinInvestment, payload: EditarInversion) -> bool:
     record.last_skinport_price = None
     record.external_prices_json = None
     record.pending_prices_json = None
+    record.price_dates_json = None
     record.prices_updated_at = None
     return True
 

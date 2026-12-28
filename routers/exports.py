@@ -84,6 +84,7 @@ def export_backup_json():
                     "last_steam_price": s.last_steam_price,
                     "last_skinport_price": s.last_skinport_price,
                     "external_prices": s.external_prices,
+                    "price_dates": {market: day.isoformat() for market, day in s.price_dates.items()},
                     "prices_updated_at": s.prices_updated_at.isoformat() if s.prices_updated_at else None,
                 }
                 for s in skins

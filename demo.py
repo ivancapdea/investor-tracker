@@ -274,7 +274,7 @@ def fake_crypto_prices(ids: list[str]) -> tuple[dict[str, dict], bool]:
 def fake_skin_prices(names: list[str], db_fallbacks: dict) -> dict[str, dict]:
     return {
         key: {"precio_csfloat": PRICES[key][-1], "precio_steam": steam_price(PRICES[key][-1]), "precio_skinport": None,
-              "external_prices": {}, "pending": {}, "fresh": True}
+              "external_prices": {}, "pending": {}, "dates": {}, "fresh": True}
         for key in SKINS if key in names
     }
 

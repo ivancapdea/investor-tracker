@@ -86,6 +86,8 @@ class SkinInvestment(Base):
     external_prices_json = Column(Text, nullable=True)
     # Lecturas dudosas que aún no se usan: {mercado: {precio, momento de la primera}}
     pending_prices_json = Column(Text, nullable=True)
+    # Última vez que respondió cada mercado, en UTC: {"csfloat": "2026-01-31T10:00:00", "Skinport": ...}
+    price_dates_json = Column(Text, nullable=True)
     # Fecha y hora de la última actualización exitosa de precios
     prices_updated_at = Column(DateTime, nullable=True)
 
@@ -107,6 +109,11 @@ class SkinInvestment(Base):
             except Exception:
                 return {}
         return {}
+
+    @property
+    def price_dates(self) -> dict[str, datetime]:
+        """Última vez que respondió cada mercado. Falta en los precios guardados antes de anotarla."""
+        return {market: datetime.fromisoformat(day) for market, day in json.loads(self.price_dates_json or "{}").items()}
 
     @property
     def full_market_hash_name(self) -> str:
@@ -226,6 +233,7 @@ _MIGRATIONS = {
         ("buy_date", "TEXT"),
         ("fee_eur", "FLOAT"),
         ("pending_prices_json", "TEXT"),
+        ("price_dates_json", "TEXT"),
         ("lot_uid", "TEXT"),
     ],
     "crypto_investments": [

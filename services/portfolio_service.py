@@ -405,6 +405,7 @@ def _update_skin_prices(force: bool, ids: Optional[list[int]]):
                 "last_skinport": s.last_skinport_price,
                 "last_external": s.external_prices,
                 "pending": _load_json_dict(s.pending_prices_json),
+                "dates": s.price_dates,
             }
     if not names:
         return
@@ -426,6 +427,7 @@ def _update_skin_prices(force: bool, ids: Optional[list[int]]):
             if data["external_prices"]:
                 row.external_prices_json = json.dumps(data["external_prices"])
             row.pending_prices_json = json.dumps(data["pending"]) if data["pending"] else None
+            row.price_dates_json = json.dumps({market: day.isoformat() for market, day in data["dates"].items()})
             # Solo cuenta como actualizado si alguna API confirmó el precio de valoración
             if data["fresh"]:
                 row.prices_updated_at = now_dt
@@ -500,7 +502,7 @@ def _crypto_position(c: CryptoInvestment, fx_rate: float) -> dict:
 def _skin_position(s: SkinInvestment) -> dict:
     external = s.external_prices
     price, source = pick_skin_price(
-        s.last_csfloat_price, s.last_steam_price, external, s.last_skinport_price
+        s.last_csfloat_price, s.last_steam_price, external, s.last_skinport_price, s.price_dates
     )
     invested = s.buy_price * s.amount + (s.fee_eur or 0.0)
     return {

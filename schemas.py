@@ -159,6 +159,7 @@ class SkinBackup(_SkinPurchase):
     last_steam_price: Optional[float] = None
     last_skinport_price: Optional[float] = None
     external_prices: dict[str, float] = {}
+    price_dates: dict[str, datetime] = {}  # ausente en copias antiguas
     prices_updated_at: Optional[datetime] = None
 
 
