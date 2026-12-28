@@ -12,7 +12,7 @@ set "PYTHONUTF8=1"
 
 :: Usar el entorno virtual si tiene las dependencias; si no, el Python del sistema
 set "PY=python"
-"%APP_DIR%venv\Scripts\python.exe" -c "import fastapi, uvicorn, sqlalchemy, dotenv" >nul 2>&1 && set "PY=%APP_DIR%venv\Scripts\python.exe"
+"%APP_DIR%venv\Scripts\python.exe" -c "import fastapi, uvicorn, sqlalchemy, alembic, dotenv" >nul 2>&1 && set "PY=%APP_DIR%venv\Scripts\python.exe"
 
 :: Solo en este equipo. Otros dispositivos: tailscale serve --bg 8000 y APP_ACCESS_TOKEN en .env
 echo [1/3] Iniciando servidor Backend (puerto 8000)...

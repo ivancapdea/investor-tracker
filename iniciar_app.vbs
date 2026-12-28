@@ -15,7 +15,7 @@ If Not ServerReady() Then
     python = appDir & "\venv\Scripts\python.exe"
     If Not fso.FileExists(python) Then
         python = "python"
-    ElseIf shell.Run("""" & python & """ -c ""import fastapi, uvicorn, sqlalchemy, dotenv""", 0, True) <> 0 Then
+    ElseIf shell.Run("""" & python & """ -c ""import fastapi, uvicorn, sqlalchemy, alembic, dotenv""", 0, True) <> 0 Then
         python = "python"
     End If
 

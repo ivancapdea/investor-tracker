@@ -108,7 +108,8 @@ tailscale serve --bg 8000
 |---|---|
 | `main.py` | Arranca el servidor, sirve la página compilada y actualiza precios y noticias cada cierto tiempo. |
 | `api_manager.py` | Consulta los precios y el cambio USD/EUR en los servicios externos. |
-| `database.py` | Define las tablas, añade las columnas que falten y hace las copias de seguridad. |
+| `database.py` | Define las tablas, las pone al día al arrancar y hace las copias de seguridad. |
+| `migraciones/` | Cambios de la base de datos, uno por archivo y en orden (Alembic). |
 | `schemas.py` | Valida los datos que recibe la API. |
 | `security.py` | Decide qué peticiones se admiten. |
 | `registro.py` | Escribe los avisos y errores en `servidor.log`, sin importes, cantidades ni claves. |
@@ -130,6 +131,7 @@ tailscale serve --bg 8000
 
 Cada capa solo usa las que tiene debajo: rutas, casos de uso, servicios y dominio. `tests/test_arquitectura.py` lo comprueba.
 
+- **Cambios en la base de datos.** Un cambio en `database.py` necesita su archivo en `migraciones/versions/`; `tests/test_migraciones.py` falla si falta. Al arrancar se aplican los pendientes, con una copia previa: o se completan todos o la base queda como estaba.
 - **Precios anómalos.** Si el precio de una skin en un mercado baja más de un 85 % o sube en la misma proporción (×6,7), se mantiene el anterior hasta que otro mercado lo confirme. Si no hay otro, basta con una lectura parecida al menos 30 minutos después. La primera lectura también se contrasta.
 - **Precios antiguos de CSFloat.** Si nadie vende una skin allí durante 7 días, se valora con otro mercado que tenga un precio reciente.
 - **Acceso desde otros dispositivos.** El servidor solo escucha en `127.0.0.1`. Lo que llega a través de Tailscale se reconoce por las cabeceras del proxy y necesita la clave; las peticiones con origen en otra web se rechazan.

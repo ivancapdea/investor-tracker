@@ -1854,57 +1854,5 @@ class ImporterTests(AppTestCase):
             self.assertEqual(importar_datos.parse_price(raw), value)
 
 
-class MigrationTests(unittest.TestCase):
-    def test_base_antigua_se_migra_con_copia_previa(self):
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-            path = Path(folder) / "vieja.db"
-            con = sqlite3.connect(path)
-            con.execute("create table crypto_investments (id integer primary key, coin_id text not null, "
-                        "symbol text not null, amount float not null, buy_price float not null)")
-            con.execute("insert into crypto_investments values (1, 'btc', 'BTC', 1, 100)")
-            con.commit()
-            con.close()
-            engine = database.create_engine(f"sqlite:///{path.as_posix()}")
-            with mock.patch.multiple(database, engine=engine, DB_PATH=path, BACKUP_DIR=Path(folder) / "backups"):
-                database.init_db()
-                database.init_db()
-            with engine.connect() as c:
-                columns = [r[1] for r in c.execute(database.text("pragma table_info(crypto_investments)"))]
-            engine.dispose()
-            self.assertIn("buy_fx_rate", columns)
-            self.assertIn("price_changes_json", columns)
-            self.assertEqual(len(list((Path(folder) / "backups").glob("*.db"))), 1)
-
-    def test_if03_la_version_11_se_migra_sin_perder_datos(self):
-        added = {"crypto_investments": "lot_uid", "skin_investments": "lot_uid", "realized_trades": "undo_json"}
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-            path = Path(folder) / "v11.db"
-            engine = database.create_engine(f"sqlite:///{path.as_posix()}")
-
-            def rows():
-                with engine.connect() as c:
-                    return {t: [dict(r) for r in c.execute(database.text(f"select * from {t}")).mappings()] for t in added}
-
-            with mock.patch.multiple(database, engine=engine, DB_PATH=path, BACKUP_DIR=Path(folder) / "backups"):
-                database.Base.metadata.create_all(engine)
-                with engine.begin() as c:
-                    for table, column in added.items():
-                        c.execute(database.text(f"alter table {table} drop column {column}"))
-                    for sql in (
-                        "crypto_investments (coin_id, symbol, amount, buy_price, buy_fx_rate) values ('btc', 'BTC', 0.1, 100, 0.9)",
-                        "skin_investments (market_hash_name, amount, buy_price, fee_eur) values ('Caja', 3, 9.99, 1.5)",
-                        "realized_trades (asset_type, asset_name, amount_sold, buy_price_eur, sell_price_eur, pnl_eur, pnl_percentage) "
-                        "values ('skin', 'Caja', 1, 1, 2, 1, 100)",
-                    ):
-                        c.execute(database.text(f"insert into {sql}"))
-                before = rows()
-                database.init_db()
-                database.init_db()
-                after = rows()
-            engine.dispose()
-            self.assertEqual(after, {t: [r | {added[t]: None} for r in before[t]] for t in added})
-            self.assertEqual(len(list((Path(folder) / "backups").glob("*pre_migracion.db"))), 1)
-
-
 if __name__ == "__main__":
     unittest.main()

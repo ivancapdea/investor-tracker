@@ -6,6 +6,10 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from alembic import command
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import Boolean, create_engine, Column, Integer, String, Float, Text, DateTime, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
@@ -15,6 +19,7 @@ from registro import log
 # INVESTOR_DB_PATH permite apuntar a otra base (por ejemplo, en los tests).
 DB_PATH = Path(os.getenv("INVESTOR_DB_PATH") or Path(__file__).resolve().parent / "inversiones.db")
 BACKUP_DIR = DB_PATH.parent / "backups"
+MIGRATIONS_DIR = Path(__file__).resolve().parent / "migraciones"
 # Copias diarias que se conservan. Las hechas antes de migrar, importar o restaurar no se borran
 DAILY_BACKUPS_KEPT = 30
 _DAILY_BACKUP_NAME = re.compile(r"inversiones_(\d{8}_\d{6})_\d{6}_diaria\.db")
@@ -230,45 +235,6 @@ class AlertEvent(Base):
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
-# Columnas añadidas después de la primera versión: {tabla: [(columna, tipo)]}
-_MIGRATIONS = {
-    "skin_investments": [
-        ("last_csfloat_price", "FLOAT"),
-        ("last_steam_price", "FLOAT"),
-        ("last_skinport_price", "FLOAT"),
-        ("external_prices_json", "TEXT"),
-        ("prices_updated_at", "DATETIME"),
-        ("buy_date", "TEXT"),
-        ("fee_eur", "FLOAT"),
-        ("pending_prices_json", "TEXT"),
-        ("price_dates_json", "TEXT"),
-        ("lot_uid", "TEXT"),
-    ],
-    "crypto_investments": [
-        ("last_price_usd", "FLOAT"),
-        ("last_price_eur", "FLOAT"),
-        ("prices_updated_at", "DATETIME"),
-        ("coingecko_id", "TEXT"),
-        ("buy_fx_rate", "FLOAT"),
-        ("buy_fx_estimated", "BOOLEAN"),
-        ("buy_date", "TEXT"),
-        ("fee_eur", "FLOAT"),
-        ("price_changes_json", "TEXT"),
-        ("paid_price_eur", "FLOAT"),
-        ("lot_uid", "TEXT"),
-    ],
-    "portfolio_snapshots": [
-        ("min_value_eur", "FLOAT"),
-        ("max_value_eur", "FLOAT"),
-    ],
-    "realized_trades": [
-        ("buy_date", "TEXT"),
-        ("fees_eur", "FLOAT"),
-        ("undo_json", "TEXT"),
-    ],
-}
-
-
 def backup_database(reason: str) -> Path | None:
     """Copia la base a backups/ de forma consistente aunque la app esté en uso."""
     if not DB_PATH.exists():
@@ -319,22 +285,28 @@ def last_daily_backup() -> datetime | None:
     return datetime.strptime(moment, "%Y%m%d_%H%M%S").astimezone(timezone.utc)
 
 
-def init_db():
-    """Crea las tablas que falten y añade las columnas nuevas, con copia de seguridad previa."""
-    Base.metadata.create_all(engine)
+def init_db() -> None:
+    """Crea la base o la pone al día con migraciones/. Antes guarda una copia y, si algo falla, no cambia nada."""
+    config = Config()
+    config.set_main_option("script_location", str(MIGRATIONS_DIR).replace("%", "%%"))
+    script = ScriptDirectory.from_config(config)
     with engine.connect() as conn:
-        missing = []
-        for table, columns in _MIGRATIONS.items():
-            existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table});"))}
-            missing += [(table, name, kind) for name, kind in columns if name not in existing]
-    if not missing:
-        return
-
-    backup_database("pre_migracion")
-    with engine.begin() as conn:
-        for table, name, kind in missing:
-            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {kind};"))
-            log.info("[DB] Columna '%s' añadida a '%s'.", name, table)
+        # Bloquea la base antes de mirar: dos arranques a la vez no la migran dos veces
+        conn.execute(text("BEGIN IMMEDIATE"))
+        current = MigrationContext.configure(conn).get_current_revision()
+        if current == script.get_current_head():
+            return
+        if current and current not in {r.revision for r in script.walk_revisions()}:
+            raise RuntimeError(
+                "La base de datos es de una versión posterior de la aplicación. Actualiza el código o "
+                "restaura una copia anterior de backups/."
+            )
+        if conn.execute(text("SELECT 1 FROM sqlite_master")).first():
+            backup_database("pre_migracion")
+        config.attributes["connection"] = conn
+        command.upgrade(config, "head")
+        conn.commit()
+    log.info("[DB] Base de datos en la versión %s.", script.get_current_head())
 
 
 if __name__ == "__main__":
