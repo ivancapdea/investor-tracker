@@ -2,12 +2,13 @@
 
 import hashlib
 import json
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Literal, NamedTuple, Optional
 
 from casos_de_uso.comun import MODELS, refresh_price
 from database import CryptoInvestment, RealizedTrade, SkinInvestment, write_session
 from dominio.compras import CONDITIONS, same_purchase
+from dominio.decimales import LOSSLESS
 from dominio.errores import Conflict, NotFound
 from services.portfolio_service import resolve_exact_market_hash_name
 
@@ -51,8 +52,9 @@ def undo_sale(trade_id: int, ref: str) -> Undone:
         amount = sold.amount
         if lot:
             result = "merged"
-            lot.amount += amount
-            lot.fee_eur = (lot.fee_eur or 0) + (sold.fee_eur or 0)
+            with localcontext(LOSSLESS):
+                lot.amount += amount
+                lot.fee_eur = (lot.fee_eur or 0) + (sold.fee_eur or 0)
             if kind == "crypto" and not lot.buy_fx_rate:
                 lot.buy_fx_rate, lot.buy_fx_estimated = sold.buy_fx_rate, sold.buy_fx_estimated
         else:

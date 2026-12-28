@@ -2,7 +2,9 @@
 Los importes y las cantidades son Decimal, nunca float.
 
 - Se guardan como se escribieron, con 18 decimales como mucho (los de una criptomoneda).
-- Se calculan con 28 cifras significativas y sin redondeos intermedios.
+  Una cantidad menor o un número mayor que LARGEST se rechazan, también al restaurar una copia.
+- Se calculan con 28 cifras significativas y sin redondeos intermedios. Sumar o restar cantidades guardadas
+  puede necesitar más: se hace dentro de localcontext(LOSSLESS).
 - Se redondean a céntimos solo al mostrarlos o en el CSV, con el medio céntimo hacia arriba.
 
 Las cotizaciones llegan de los mercados como float y son exactas desde que se guardan. Las variaciones en %, el
@@ -15,13 +17,14 @@ Number = Decimal | float | int
 
 LARGEST = Decimal("1e20")
 _SMALLEST = Decimal("1e-18")
-_CONTEXT = Context(prec=100, rounding=ROUND_HALF_EVEN)
+# Suficiente para sumar sin perder cifras los valores que se guardan: 20 enteras y 18 decimales
+LOSSLESS = Context(prec=100, rounding=ROUND_HALF_EVEN)
 
 
 def exact(value: Number | str) -> Decimal:
     """Un número tal como se escribió: 0.1 es 0,1 y no el float más próximo."""
     number = value if isinstance(value, Decimal) else Decimal(str(value))
-    return Decimal(as_text(number.quantize(_SMALLEST, context=_CONTEXT)))
+    return Decimal(as_text(number.quantize(_SMALLEST, context=LOSSLESS)))
 
 
 def as_text(number: Decimal) -> str:
@@ -34,7 +37,7 @@ def as_text(number: Decimal) -> str:
 def shown(number: Number, places: int = 2) -> Decimal:
     """Redondeo para mostrar, con el medio céntimo hacia arriba."""
     number = number if isinstance(number, Decimal) else Decimal(str(number))
-    return number.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP, context=_CONTEXT)
+    return number.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP, context=LOSSLESS)
 
 
 def json_number(number: Decimal) -> float | str:

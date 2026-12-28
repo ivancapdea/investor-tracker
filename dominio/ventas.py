@@ -1,11 +1,11 @@
 """Venta de parte o de toda una compra."""
 
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import NamedTuple, Optional
 
 from dominio.compras import whole_units
-from dominio.decimales import as_text, exact, same_when_sent
+from dominio.decimales import LOSSLESS, as_text, exact, same_when_sent
 from dominio.errores import Invalid
 from dominio.valoracion import percentage
 
@@ -46,13 +46,15 @@ def sell(
     buy_fee = exact(lot_fee * amount / held)
     cost = unit_cost * amount + buy_fee
     pnl = unit_price * amount - sell_fee - cost
+    with localcontext(LOSSLESS):
+        remaining_amount, remaining_fee = held - amount, lot_fee - buy_fee
     return Sale(
         pnl=pnl,
         pnl_percentage=percentage(pnl, cost),
         fees=buy_fee + sell_fee,
         taken_fee=buy_fee,
-        remaining_amount=held - amount,
-        remaining_fee=lot_fee - buy_fee,
+        remaining_amount=remaining_amount,
+        remaining_fee=remaining_fee,
     )
 
 

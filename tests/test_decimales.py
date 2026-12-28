@@ -147,6 +147,14 @@ class RoundingTests(AppTestCase):
         self.assertEqual(self.sell("crypto", lot, 1 - 1e-9, 1).json()["remaining_amount"], 1e-9)
         self.assertEqual(self.get(CryptoInvestment, lot).amount, D("1e-9"))
 
+    def test_vender_y_deshacer_una_parte_minima_de_una_cantidad_enorme(self):
+        lot = self.crypto(amount=10**12)
+        self.assertEqual(self.sell("crypto", lot, 1e-18, 1).status_code, 200)
+        self.assertEqual(self.get(CryptoInvestment, lot).amount, D("999999999999.999999999999999999"))
+        trade = self.portfolio()["realized_trades"][0]
+        self.client.post(f"/api/realized-trades/{trade['id']}/deshacer", json={"sale_ref": trade["sale_ref"]})
+        self.assertEqual(self.get(CryptoInvestment, lot).amount, 10**12)
+
     def test_vender_todo_lo_que_muestra_la_pagina_cierra_la_posicion(self):
         for held in (LONG, "0.123456789012345678", "0.123456789012345612"):
             with self.subTest(held):

@@ -27,7 +27,8 @@ export const BuyDatesModal: React.FC<BuyDatesModalProps> = ({
   onClose,
   onSaved,
 }) => {
-  const [dates, setDates] = useState<Record<number, string>>({});
+  // Por versión y no por id: la lista se recarga sola, y si una compra cambia, su fecha hay que escribirla otra vez
+  const [dates, setDates] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [result, setResult] = useState<{
@@ -43,9 +44,9 @@ export const BuyDatesModal: React.FC<BuyDatesModalProps> = ({
     groups.set(symbol, [...(groups.get(symbol) ?? []), c]);
   }
 
-  const dateOf = (c: CryptoInvestment) => dates[c.id] ?? c.buy_date ?? '';
+  const dateOf = (c: CryptoInvestment) => dates[c.version] ?? c.buy_date ?? '';
   const ready = pending.filter((c) => dateOf(c) !== '');
-  const unsaved = pending.filter((c) => dates[c.id] && dates[c.id] !== c.buy_date).length;
+  const unsaved = pending.filter((c) => dates[c.version] && dates[c.version] !== c.buy_date).length;
   const mask = privacyClass(isAnonymized);
 
   // Rellenar la lista lleva un rato: no se pierde por cerrar sin querer
@@ -77,7 +78,7 @@ export const BuyDatesModal: React.FC<BuyDatesModalProps> = ({
       setResult({ message: res.message, warning: res.warning, costChange: res.cost_change_eur });
     } catch (err: unknown) {
       setErrorMessage(getErrorMessage(err, 'no se pudieron guardar las fechas.'));
-      await onSaved(); // puede fallar porque la lista es antigua: se conserva lo escrito
+      await onSaved(); // puede fallar porque la lista es antigua: se conservan las fechas de lo que no ha cambiado
     } finally {
       setIsSubmitting(false);
     }
@@ -174,7 +175,7 @@ export const BuyDatesModal: React.FC<BuyDatesModalProps> = ({
                       disabled={isSubmitting}
                       onChange={(e) => {
                         setResult(null);
-                        setDates((prev) => ({ ...prev, [c.id]: e.target.value }));
+                        setDates((prev) => ({ ...prev, [c.version]: e.target.value }));
                       }}
                       className="field w-40 shrink-0"
                     />
