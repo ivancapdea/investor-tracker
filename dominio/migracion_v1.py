@@ -49,10 +49,13 @@ def movements_from_v1(
     for t in trades:
         fees = t["fees_eur"] or Decimal(0)
         pair = None
+        amount = t["amount_sold"]
+        if amount <= 0 or t["asset_type"] == "skin" and amount != int(amount):
+            raise MigrationError("Una venta no tiene unidades o las tiene partidas.")
         if t["undo"]:
             bought = purchase(t["asset_type"], t["undo"], quantity=t["amount_sold"])
             pair = [bought, _sale(t, bought, fees - bought.fee_eur, new_id(), now)]
-        if not pair or not _same_profit(t, pair):
+        if not pair or _without_rate(pair[0]) or not _same_profit(t, pair):
             # Con el coste en euros y las comisiones que mostraba. La parte de compra de esas comisiones no se conoce
             bought = purchase(t["asset_type"], _as_purchase(t), unit_price=t["buy_price_eur"], currency="EUR")
             pair = [bought, _sale(t, bought, fees, new_id(), now)]
@@ -93,6 +96,10 @@ def _sale(t: Mapping, bought: Movement, fee_eur: Decimal, id: str, now: datetime
 def _local_day(utc: datetime) -> str:
     seconds = (utc - datetime(1970, 1, 1)).total_seconds()
     return datetime.fromtimestamp(seconds).date().isoformat()
+
+
+def _without_rate(bought: Movement) -> bool:
+    return bought.currency == "USD" and not bought.fx_rate
 
 
 def _same_profit(t: Mapping, pair: list[Movement]) -> bool:

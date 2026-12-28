@@ -467,11 +467,15 @@ def fix_fx_rate(lot: Lot, rate: Decimal) -> Movement:
                    fx_rate=rate, fx_source="estimated")
 
 
+def _without_fx_rate(session) -> list[Lot]:
+    return [lot for lot in held(load_lots(session)) if lot.asset_type == "crypto" and lot.buy_fx_rate is None]
+
+
 def backfill_buy_fx_rates() -> None:
     """Fija el cambio USD->EUR de las compras sin él. Al indicar la fecha de compra se usa el real."""
     for portfolio_id in portfolio_ids():
         with portfolio_session(portfolio_id) as session:
-            missing = [lot for lot in held(load_lots(session)) if lot.asset_type == "crypto" and lot.buy_fx_rate is None]
+            missing = _without_fx_rate(session)
             setting = session.get(AppSetting, "usd_eur_rate")
         if not missing:
             continue
@@ -481,6 +485,7 @@ def backfill_buy_fx_rates() -> None:
             log.warning("[FX Rate] Sin cambio real disponible: el coste histórico se fijará en el próximo arranque.")
             return
         with write_session(portfolio_id) as session:
+            missing = _without_fx_rate(session)  # pueden haberse editado mientras se consultaba
             for lot in missing:
                 record(session, fix_fx_rate(lot, rate))
         log.info("[FX Rate] Coste en EUR fijado para %s posiciones con un cambio estimado.", len(missing))

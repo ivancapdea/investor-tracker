@@ -215,6 +215,8 @@ def check(lot: Lot) -> None:
     if lot.trashed and lot.sales:
         raise Invalid("Una compra con ventas no puede estar en la papelera.")
     for sale in lot.sales:
+        if any(m.currency == "USD" and not m.fx_rate for m in (lot.data, sale.data)):
+            raise Invalid("Una venta en dólares necesita el cambio de su compra y el suyo: su beneficio no puede variar después.")
         if lot.buy_date and sale.data.operation_on and sale.data.operation_on < lot.buy_date:
             raise Invalid(f"La fecha de compra no puede ser posterior a su venta del {sale.data.operation_on}.")
 

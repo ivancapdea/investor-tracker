@@ -46,6 +46,17 @@ class MigrationV1Tests(unittest.TestCase):
         self.assertEqual([(m.fx_rate, m.fx_source) for m in moves if m.kind == "purchase"],
                          [(D("0.9"), "estimated"), (D("0.8"), "migration"), (D("0.9"), "estimated")])
 
+    def test_una_venta_imposible_detiene_la_migracion(self):
+        skin = {**TRADE, "asset_type": "skin", "asset_name": "Caja", "detail": None}
+        for trade in ({**TRADE, "amount_sold": D(-2)}, {**TRADE, "amount_sold": D(0)}, {**skin, "amount_sold": D("0.5")}):
+            with self.assertRaises(MigrationError):
+                self.convert(trades=[trade])
+
+    def test_una_venta_sin_el_cambio_de_su_compra_conserva_su_beneficio_en_euros(self):
+        tiny = {**TRADE, "buy_price_eur": D(0), "sell_price_eur": D(0), "pnl_eur": D(0), "fees_eur": D(0)}
+        buy, _ = self.convert(trades=[{**tiny, "undo": {**UNDO, "buy_price": D("0.001"), "buy_fx_rate": None, "fee_eur": D(0)}}])
+        self.assertEqual(buy.currency, "EUR")
+
     def test_lo_pagado_en_euros(self):
         [coin] = self.convert([{**COIN, "paid_price_eur": D(80)}])
         self.assertEqual((coin.unit_price, coin.currency), (80, "EUR"))

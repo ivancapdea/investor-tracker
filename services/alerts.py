@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from api_manager import get_usd_to_eur_rate
-from database import AlertEvent, Portfolio, PriceAlert, portfolio_ids, portfolio_of, portfolio_session
+from database import AlertEvent, Portfolio, PriceAlert, portfolio_ids, portfolio_of, portfolio_session, write_session
 from dominio.decimales import Number, exact, shown
 from registro import log
 from services.notifications import notify_windows
@@ -159,18 +159,20 @@ def check_alerts() -> None:
 
 def _check_portfolio(portfolio_id: int) -> None:
     try:
-        with _check_lock, portfolio_session(portfolio_id) as session:
-            assets = load_assets(session)
-            settings = load_settings(session)
-            events = _reached_targets(session, assets) + _sharp_moves(session, assets, settings)
-            now = datetime.utcnow()
-            for event in events:  # misma hora: se listan en su orden, primero los más importantes
-                event.created_at = now
-            session.add_all(events)
-            expired = now - timedelta(days=EVENT_RETENTION_DAYS)
-            session.query(AlertEvent).filter(AlertEvent.created_at < expired).delete()
-            messages = [describe(e) for e in events]
-            session.commit()
+        with _check_lock:
+            with portfolio_session(portfolio_id) as session:
+                assets = load_assets(session)
+            # Bloqueada desde que se leen las alertas: SQLite reutiliza los ID y se borraría una creada entretanto
+            with write_session(portfolio_id) as session:
+                settings = load_settings(session)
+                events = _reached_targets(session, assets) + _sharp_moves(session, assets, settings)
+                now = datetime.utcnow()
+                for event in events:  # misma hora: se listan en su orden, primero los más importantes
+                    event.created_at = now
+                session.add_all(events)
+                expired = now - timedelta(days=EVENT_RETENTION_DAYS)
+                session.query(AlertEvent).filter(AlertEvent.created_at < expired).delete()
+                messages = [describe(e) for e in events]
     except Exception:
         log.exception("[Alertas] Error al comprobar las alertas")
         return

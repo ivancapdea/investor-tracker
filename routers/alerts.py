@@ -67,16 +67,17 @@ def post_alert(portfolio: CurrentPortfolio, payload: NuevaAlerta):
     """Avisará al subir o al bajar hasta el precio, según dónde esté ahora la cotización."""
     with portfolio_session(portfolio) as session:
         asset = load_assets(session).get((payload.asset_type, payload.asset_key))
-        if not asset:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Ese activo no está en tu cartera o aún no tiene cotización.",
-            )
-        if payload.target_eur == asset["price"]:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Ese es el precio actual. Indica uno más alto o más bajo.",
-            )
+    if not asset:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ese activo no está en tu cartera o aún no tiene cotización.",
+        )
+    if payload.target_eur == asset["price"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ese es el precio actual. Indica uno más alto o más bajo.",
+        )
+    with write_session(portfolio) as session:
         same = session.query(PriceAlert).filter_by(**payload.model_dump())
         if same.first():
             raise HTTPException(
@@ -88,7 +89,7 @@ def post_alert(portfolio: CurrentPortfolio, payload: NuevaAlerta):
             direction="up" if payload.target_eur > asset["price"] else "down",
         )
         session.add(alert)
-        session.commit()
+        session.flush()
         return {"message": f"Alerta de {alert.asset_name} creada.", "id": alert.id}
 
 

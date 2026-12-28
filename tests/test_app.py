@@ -1194,6 +1194,27 @@ class SaleHistoryTests(AppTestCase):
         self.assertEqual(r.status_code, 200)
         self.assertLess(elapsed, 2)
 
+    def test_fijar_el_cambio_no_deshace_una_edicion_simultanea(self):
+        item = self.crypto(amount=10, buy_fx_rate=None)
+        with SessionLocal.begin() as s:
+            s.query(AppSetting).delete()
+
+        def fetch():  # mientras se consulta el cambio, el usuario corrige las unidades
+            self.correct(item, quantity=D(20))
+            return 0.9
+
+        with mock.patch.object(ps, "fetch_fresh_usd_to_eur_rate", fetch):
+            ps.backfill_buy_fx_rates()
+        self.assertEqual((self.lot(item).amount, self.lot(item).buy_fx_rate), (20, D("0.9")))
+
+    def test_dos_alertas_iguales_a_la_vez(self):
+        self.crypto(**self.PRICED, updated_at=datetime.utcnow())
+        body = {"asset_type": "crypto", "asset_key": "bitcoin", "target_eur": 500}
+        for _ in range(self.REPEATS):
+            with write_session(DEFAULT_PORTFOLIO) as s:
+                s.query(PriceAlert).delete()
+            self.assertEqual(self.at_once(*[lambda: self.client.post("/api/alertas", json=body)] * 2), [201, 400])
+
     def test_tim04_no_espera_a_la_consulta_de_precios(self):
         item = self.crypto(coin_id="bitcoin", amount=4)
         trade = self.sell("crypto", item, 1)

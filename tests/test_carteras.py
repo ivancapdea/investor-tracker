@@ -1,6 +1,7 @@
 """Dos carteras en la misma base no se mezclan en ninguna ruta, exportación ni restauración."""
 import json
 import re
+import threading
 import unittest
 from datetime import datetime, timedelta
 from unittest import mock
@@ -177,6 +178,34 @@ class RouteTests(TwoPortfoliosTestCase):
         ps.record_daily_snapshot()
         with SessionLocal() as s:
             self.assertEqual(s.execute(text("SELECT portfolio_id, count(*) FROM portfolio_snapshots GROUP BY 1")).all(), [(MINE, 1), (OTHER, 1)])
+
+    def test_un_aviso_no_borra_la_alerta_que_reutiliza_su_id(self):
+        self.use(OTHER)
+        with write_session(MINE) as s:
+            s.query(PriceAlert).update({"target_eur": 15, "direction": "up"})  # ya alcanzada
+            s.query(PriceAlert).update({"id": 999})
+        original = alerts._reached_targets
+
+        def meanwhile(session, assets):
+            events = original(session, assets)
+            # Elegida la alerta y antes de borrarla, otra petición intenta quitarla y crear una en la otra cartera
+            if events and thread.ident is None:
+                thread.start()
+                thread.join(0.3)
+            return events
+
+        def replace_alert():
+            with write_session(MINE) as s:
+                s.query(PriceAlert).delete()
+            with write_session(OTHER) as s:
+                s.add(PriceAlert(id=999, asset_type="skin", asset_key="Nueva", asset_name="Nueva", direction="up", target_eur=1000))
+
+        thread = threading.Thread(target=replace_alert)
+        with mock.patch.object(alerts, "_reached_targets", meanwhile):
+            alerts.check_alerts()
+        thread.join()
+        with portfolio_session(OTHER) as s:
+            self.assertIn("Nueva", {a.asset_name for a in s.query(PriceAlert)})
 
     def test_la_papelera_de_cada_una_se_vacia_por_su_lado(self):
         for ids, portfolio_id, days in ((self.mine, MINE, 31), (self.theirs, OTHER, 1)):

@@ -207,9 +207,9 @@ class _TradeBackup(_BackupRow):
     id: int
     asset_name: str
     detail: Optional[str] = None
-    amount_sold: Numero
-    buy_price_eur: Numero
-    sell_price_eur: Numero
+    amount_sold: Cantidad
+    buy_price_eur: Importe
+    sell_price_eur: Importe
     pnl_eur: Numero
     pnl_percentage: Numero
     buy_date: Optional[date] = None
@@ -224,6 +224,7 @@ class CryptoTradeBackup(_TradeBackup):
 
 class SkinTradeBackup(_TradeBackup):
     asset_type: Literal["skin"]
+    amount_sold: int = Field(gt=0)
     undo: Optional[SkinUndo] = None
 
 
@@ -301,6 +302,8 @@ class MovimientoCopia(_BackupRow):
             raise ValueError("Falta la cantidad, el precio o la moneda.")
         if self.asset_type == "skin" and (self.quantity != int(self.quantity) or self.currency != "EUR"):
             raise ValueError("Las skins van en unidades enteras y en euros.")
+        if self.operation_on and self.operation_at and abs((self.operation_at.date() - self.operation_on).days) > 1:
+            raise ValueError("El día y la hora de una operación no coinciden.")  # uno es local y la otra, UTC
         # La compra, o una corrección suya
         if self.lot_id in (self.id, self.target_id):
             named = self.coin_id and self.symbol if self.asset_type == "crypto" else self.market_hash_name

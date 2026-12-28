@@ -126,6 +126,8 @@ class CurrentFormatTests(CopyTestCase):
             (400, edited(lambda moves: moves.append(moves[-1]))),  # repetido
             (400, edited(lambda moves: moves.reverse())),
             (422, {**self.backup(), "format": 3}),
+            (422, broken("sale", operation_on="2026-01-11", operation_at="2026-01-05T10:00:00")),
+            (400, broken("sale", currency="USD", fx_rate=None)),  # su beneficio cambiaría con el dólar de cada día
         ]
         for number, (status, copy) in enumerate(cases):
             with self.subTest(number):
@@ -216,6 +218,10 @@ class OldFormatTests(CopyTestCase):
         for change in ({"amount": 0}, {"amount": inf}, {"buy_price": -1}, {"buy_fx_rate": 0}, {"symbol": None}, {"buy_date": "ayer"}):
             copy = old_copy()
             copy["realized_trades"][1]["undo"] = {**UNDO, **change}
+            bad.append(copy)
+        for change in ({"amount_sold": 0}, {"amount_sold": -2}, {"amount_sold": 0.5}, {"sell_price_eur": -1}):
+            copy = old_copy()
+            copy["realized_trades"][0].update(change)  # una skin, sin los datos de su compra
             bad.append(copy)
         for number, copy in enumerate(bad):
             with self.subTest(number):
