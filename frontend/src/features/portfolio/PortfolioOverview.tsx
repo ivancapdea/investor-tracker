@@ -16,27 +16,25 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type {
-  CryptoInvestment,
+  Figures,
+  PortfolioResponse,
   PortfolioSnapshot,
   RealizedTrade,
-  SkinInvestment,
-  StablecoinBalance,
+  SummaryGroup,
 } from '../../types/api';
-import type { AssetTypeSummary, PortfolioSummary, ValuationMode } from '../../types/investments';
+import type { ValuationMode } from '../../types/investments';
 import { getSnapshots } from '../../services/api';
 import { PnlCell } from '../../components/PnlCell';
 import { PortfolioCharts } from './PortfolioCharts';
 import { PriceMoversCard } from './PriceMoversCard';
 import {
+  describeDayChange,
   formatAmount,
   formatMaskedCurrency,
   formatMaskedPercentage,
   formatMaskedPnl,
   formatMaskedPrice,
   formatShare,
-  getCryptoValuationPrice,
-  getSkinSteamValue,
-  getSkinValuationPrice,
   pnlColor,
   privacyClass,
 } from '../../utils/formatters';
@@ -49,19 +47,13 @@ const saleDay = (t: RealizedTrade) =>
   t.sold_at ? ` del ${new Date(t.sold_at).toLocaleDateString('es-ES', SALE_DAY)}` : '';
 
 interface PortfolioOverviewProps {
-  summary: PortfolioSummary;
-  cryptos: CryptoInvestment[];
-  skins: SkinInvestment[];
-  stablecoins: StablecoinBalance[];
-  realizedTrades?: RealizedTrade[];
-  previousDay: string | null;
-  historySince: string | null;
+  data: PortfolioResponse;
   /** Tarjeta que acompaña a los gráficos. */
   highlights: ReactNode;
   onSelectTab: (tab: 'crypto' | 'skins') => void;
   onOpenAsset: (asset: AssetRef) => void;
   isAnonymized: boolean;
-  valuationMode?: ValuationMode;
+  valuationMode: ValuationMode;
   onUndoTrade: (trade: RealizedTrade) => void;
   onDeleteTrade: (trade: RealizedTrade) => void;
   isTradeBusy: boolean;
@@ -109,7 +101,8 @@ interface CategoryCardProps {
   title: string;
   icon: LucideIcon;
   accent: 'amber' | 'purple';
-  data: AssetTypeSummary;
+  data: SummaryGroup;
+  count: number;
   valueNote?: string;
   onClick: () => void;
   isAnonymized: boolean;
@@ -121,6 +114,7 @@ const CategoryCard: React.FC<CategoryCardProps> = ({
   icon: Icon,
   accent,
   data,
+  count,
   valueNote,
   onClick,
   isAnonymized,
@@ -147,7 +141,7 @@ const CategoryCard: React.FC<CategoryCardProps> = ({
               {title}
             </span>
             <span className="block text-xs text-zinc-400">
-              {data.count} {data.count === 1 ? 'posición' : 'posiciones'}
+              {count} {count === 1 ? 'posición' : 'posiciones'}
             </span>
           </span>
         </span>
@@ -184,12 +178,9 @@ const CategoryCard: React.FC<CategoryCardProps> = ({
   );
 };
 
-interface RankedAsset {
+interface RankedAsset extends Figures {
   name: string;
   type: string;
-  value: number;
-  pnlEur: number;
-  pnlPct: number;
 }
 
 /** Posición con la rentabilidad más alta o más baja. */
@@ -207,33 +198,28 @@ const HighlightCard: React.FC<{ label: string; asset: RankedAsset; isAnonymized:
       <span className="text-xs text-zinc-500 block tabular-nums">
         {asset.type} • Valor:{' '}
         <span className={privacyClass(isAnonymized)}>
-          {formatMaskedCurrency(asset.value, isAnonymized)}
+          {formatMaskedCurrency(asset.value_eur, isAnonymized)}
         </span>
       </span>
     </div>
     <div className="text-right text-sm tabular-nums shrink-0">
-      <PnlCell eur={asset.pnlEur} pct={asset.pnlPct} isAnonymized={isAnonymized} />
+      <PnlCell eur={asset.pnl_eur} pct={asset.pnl_percentage} isAnonymized={isAnonymized} />
     </div>
   </div>
 );
 
 export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
-  summary,
-  cryptos,
-  skins,
-  stablecoins,
-  realizedTrades = [],
-  previousDay,
-  historySince,
+  data,
   highlights,
   onSelectTab,
   onOpenAsset,
   isAnonymized,
-  valuationMode = 'gross',
+  valuationMode,
   onUndoTrade,
   onDeleteTrade,
   isTradeBusy,
 }) => {
+  const overview = data.summary[valuationMode];
   const [isTradesExpanded, setIsTradesExpanded] = useState(true);
   const [snapshots, setSnapshots] = useState<PortfolioSnapshot[]>([]);
   const [isSnapshotsLoading, setIsSnapshotsLoading] = useState<boolean>(false);
@@ -259,51 +245,21 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
     return () => {
       ignore = true;
     };
-  }, [cryptos, skins, summary.total_value_eur]);
+  }, [data]);
 
-  const realizedPnL = summary.total_realized_pnl_eur ?? 0;
-  const dayChange = summary.day_change;
-  const skinsSteamTotalValue = skins.reduce((acc, s) => acc + getSkinSteamValue(s, valuationMode), 0);
-
-  const stableTotalValue = stablecoins.reduce((acc, s) => acc + s.value_eur, 0);
-
-  // Encontrar el mejor y peor activo por rentabilidad según el modo de valoración activo
-  const allAssets: RankedAsset[] = [
-    ...cryptos.map((c) => {
-      const valEurUnit = getCryptoValuationPrice(c.current_price_eur, valuationMode);
-      const valTotal = valEurUnit * c.amount;
-      const pnl = valTotal - c.total_invested_eur;
-      const pct = c.total_invested_eur > 0 ? (pnl / c.total_invested_eur) * 100 : 0;
-      return {
-        name: c.symbol.toUpperCase(),
-        type: 'Cripto',
-        pnlPct: pct,
-        pnlEur: pnl,
-        value: valTotal,
-      };
-    }),
-    ...skins.map((s) => {
-      const valEurUnit = getSkinValuationPrice(s, valuationMode);
-      const effVal = valEurUnit * s.amount;
-      const inv = s.total_invested_eur || s.buy_price_eur * s.amount;
-      const pnl = effVal - inv;
-      const pct = inv > 0 ? (pnl / inv) * 100 : 0;
-      return {
-        name: s.market_hash_name,
-        type: 'CS Skin',
-        pnlPct: pct,
-        pnlEur: pnl,
-        value: effVal,
-      };
-    }),
-  ];
+  const { cryptos, skins, realized_trades: realizedTrades } = data;
+  const realizedPnL = data.summary.realized_pnl_eur;
+  const { total, day_change: dayChange } = overview;
 
   // Sin cotización no hay rentabilidad que comparar
-  const sortedByPnL = allAssets
-    .filter((asset) => asset.value > 0)
-    .sort((a, b) => b.pnlPct - a.pnlPct);
-  const topGainer = sortedByPnL.length > 0 ? sortedByPnL[0] : null;
-  const topLoser = sortedByPnL.length > 0 ? sortedByPnL[sortedByPnL.length - 1] : null;
+  const ranked = [
+    ...cryptos.map((c) => ({ name: c.symbol.toUpperCase(), type: 'Cripto', ...c[valuationMode] })),
+    ...skins.map((s) => ({ name: s.market_hash_name, type: 'CS Skin', ...s[valuationMode] })),
+  ]
+    .filter((asset) => asset.price_eur > 0)
+    .sort((a, b) => b.pnl_percentage - a.pnl_percentage);
+  const topGainer = ranked[0];
+  const topLoser = ranked.at(-1);
 
   const maskClass = privacyClass(isAnonymized);
 
@@ -333,11 +289,8 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
       <PortfolioCharts
         snapshots={snapshots}
         isSnapshotsLoading={isSnapshotsLoading}
-        cryptos={cryptos}
-        skins={skins}
-        stablecoins={stablecoins}
+        overview={overview}
         isAnonymized={isAnonymized}
-        valuationMode={valuationMode}
       >
         {highlights}
       </PortfolioCharts>
@@ -348,7 +301,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
           label={valuationMode === 'net' ? 'Valor actual neto' : 'Valor actual'}
           icon={Wallet}
           iconColor="text-emerald-400"
-          value={formatMaskedCurrency(summary.total_value_eur, isAnonymized)}
+          value={formatMaskedCurrency(total.total_value_eur, isAnonymized)}
           detail="Suma a precio de mercado"
           isAnonymized={isAnonymized}
         />
@@ -364,7 +317,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                 <span className={maskClass}>
                   {formatMaskedPercentage(dayChange.pct, isAnonymized)}
                 </span>{' '}
-                {dayChange.reference}
+                {describeDayChange(dayChange, data.previous_day)}
                 {dayChange.missing > 0 && ` • ${dayChange.missing} sin referencia`}
               </>
             ) : (
@@ -378,20 +331,20 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
           label="Capital invertido"
           icon={PiggyBank}
           iconColor="text-cyan-400"
-          value={formatMaskedCurrency(summary.total_invested_eur, isAnonymized)}
+          value={formatMaskedCurrency(total.total_invested_eur, isAnonymized)}
           detail="Coste de las posiciones abiertas"
           isAnonymized={isAnonymized}
         />
         <KpiCard
           label="PnL latente"
-          icon={summary.total_pnl_eur >= 0 ? TrendingUp : TrendingDown}
-          iconColor={pnlColor(summary.total_pnl_eur)}
-          value={formatMaskedPnl(summary.total_pnl_eur, isAnonymized)}
-          valueColor={pnlColor(summary.total_pnl_eur)}
+          icon={total.pnl_eur >= 0 ? TrendingUp : TrendingDown}
+          iconColor={pnlColor(total.pnl_eur)}
+          value={formatMaskedPnl(total.pnl_eur, isAnonymized)}
+          valueColor={pnlColor(total.pnl_eur)}
           detail={
             <>
               <span className={maskClass}>
-                {formatMaskedPercentage(summary.total_pnl_percentage, isAnonymized)}
+                {formatMaskedPercentage(total.pnl_percentage, isAnonymized)}
               </span>{' '}
               sobre lo invertido
             </>
@@ -420,10 +373,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
       )}
 
       <PriceMoversCard
-        cryptos={cryptos}
-        skins={skins}
-        previousDay={previousDay}
-        historySince={historySince}
+        data={data}
         onOpenAsset={onOpenAsset}
         isAnonymized={isAnonymized}
         valuationMode={valuationMode}
@@ -435,10 +385,11 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
           title="Criptomonedas"
           icon={Coins}
           accent="amber"
-          data={summary.crypto}
+          data={overview.crypto}
+          count={cryptos.length}
           valueNote={
-            stableTotalValue > 0
-              ? `Estables: ${formatMaskedCurrency(stableTotalValue, isAnonymized)}`
+            data.summary.stablecoins_eur > 0
+              ? `Estables: ${formatMaskedCurrency(data.summary.stablecoins_eur, isAnonymized)}`
               : undefined
           }
           onClick={() => onSelectTab('crypto')}
@@ -448,8 +399,9 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
           title="CS Skins"
           icon={Crosshair}
           accent="purple"
-          data={summary.skins}
-          valueNote={`Ref. Steam: ${formatMaskedCurrency(skinsSteamTotalValue, isAnonymized)}`}
+          data={overview.skins}
+          count={skins.length}
+          valueNote={`Ref. Steam: ${formatMaskedCurrency(overview.steam_value_eur, isAnonymized)}`}
           onClick={() => onSelectTab('skins')}
           isAnonymized={isAnonymized}
         />
@@ -539,7 +491,6 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                           minute: '2-digit',
                         })
                       : '—';
-                    const totalReceived = t.sell_price_eur * t.amount_sold;
 
                     return (
                       <tr key={t.id} className="hover:bg-surface-hover transition-colors">
@@ -577,7 +528,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
                           {formatMaskedPrice(t.sell_price_eur, isAnonymized)}
                         </td>
                         <td className={`py-3 px-4 text-right font-semibold text-zinc-100 ${maskClass}`}>
-                          {formatMaskedCurrency(totalReceived, isAnonymized)}
+                          {formatMaskedCurrency(t.received_eur, isAnonymized)}
                         </td>
                         <td className="py-3 px-4 text-right">
                           <PnlCell

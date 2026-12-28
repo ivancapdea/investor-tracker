@@ -35,7 +35,7 @@ class SkinPriceTestCase(AppTestCase):
 
     def value(self, item):
         skin = next(s for s in self.portfolio()["skins"] if s["id"] == item)
-        return skin["price_real_eur"], skin["price_source"]
+        return skin["gross"]["price_eur"], skin["price_source"]
 
     def history(self):
         with SessionLocal() as s:

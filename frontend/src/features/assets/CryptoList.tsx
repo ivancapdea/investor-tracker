@@ -1,22 +1,26 @@
 import React, { useState } from 'react';
 import { CalendarDays, Coins } from 'lucide-react';
-import type { CryptoInvestment, StablecoinBalance, TrashedPurchase } from '../../types/api';
+import type {
+  Asset,
+  CryptoInvestment,
+  StablecoinBalance,
+  Totals,
+  TrashedPurchase,
+} from '../../types/api';
 import type { ValuationMode } from '../../types/investments';
-import { AssetTable, type AssetRow } from '../../components/AssetTable';
-import {
-  formatMaskedPrice,
-  getCryptoValuationPrice,
-  getCryptoValue,
-  lacksBuyDate,
-  privacyClass,
-} from '../../utils/formatters';
+import { AssetTable, type AssetLabel } from '../../components/AssetTable';
+import { formatMaskedPrice, lacksBuyDate, privacyClass } from '../../utils/formatters';
 import { TrashButton } from '../trash/TrashButton';
 import { BuyDatesModal } from './BuyDatesModal';
 import { StablecoinStrip } from './StablecoinStrip';
 
 interface CryptoListProps {
   cryptos: CryptoInvestment[];
+  assets: Asset[];
+  /** Sin las monedas estables. */
+  totals: Totals;
   stablecoins: StablecoinBalance[];
+  stablecoinsEur: number;
   trash: TrashedPurchase[];
   isAnonymized: boolean;
   valuationMode: ValuationMode;
@@ -28,7 +32,8 @@ interface CryptoListProps {
   onRefresh: () => Promise<void>;
 }
 
-interface CryptoRow extends AssetRow<CryptoInvestment> {
+interface CryptoLabel extends AssetLabel<CryptoInvestment> {
+  buyPriceEur: number;
   buyPriceUsd: number;
   priceUsd: number;
   priceEur: number;
@@ -37,6 +42,7 @@ interface CryptoRow extends AssetRow<CryptoInvestment> {
 export const CryptoList: React.FC<CryptoListProps> = ({
   cryptos,
   stablecoins,
+  stablecoinsEur,
   trash,
   isAnonymized,
   valuationMode,
@@ -46,26 +52,20 @@ export const CryptoList: React.FC<CryptoListProps> = ({
   const [isDatesOpen, setIsDatesOpen] = useState(false);
   const withoutDate = cryptos.filter(lacksBuyDate).length;
 
-  const buildRow = (items: CryptoInvestment[]): CryptoRow => {
-    const sum = (pick: (c: CryptoInvestment) => number) =>
-      items.reduce((total, c) => total + pick(c), 0);
-    const quoted = items.find((c) => c.current_price_eur > 0) ?? items[0];
-    const amount = sum((c) => c.amount);
-    const priceEur = getCryptoValuationPrice(quoted.current_price_eur, valuationMode);
-
+  const describe = (items: CryptoInvestment[], asset: Asset | null): CryptoLabel => {
+    const [first] = items;
+    const name = first.symbol.trim().toUpperCase();
+    const figures = (asset ?? first)[valuationMode];
     return {
-      name: quoted.symbol.trim().toUpperCase(),
-      subtitle: items.length > 1 ? 'Precio medio ponderado' : quoted.coin_id,
-      avatar: quoted.symbol.trim().toUpperCase().slice(0, 3),
+      name,
+      subtitle: items.length > 1 ? 'Precio medio ponderado' : first.coin_id,
+      avatar: name.slice(0, 3),
       items,
-      amount,
-      buyPriceUsd: sum((c) => c.amount * c.buy_price) / amount,
-      buyPriceEur: sum((c) => c.amount * c.buy_price_eur) / amount,
-      priceUsd: getCryptoValuationPrice(quoted.current_price_usd, valuationMode),
-      priceEur,
-      investedEur: sum((c) => c.total_invested_eur),
-      // Un lote aún sin cotización suma su coste, igual que en los totales
-      valueEur: priceEur > 0 ? sum((c) => getCryptoValue(c, valuationMode)) : 0,
+      asset,
+      buyPriceUsd: asset?.buy_price_usd ?? first.buy_price,
+      buyPriceEur: (asset ?? first).buy_price_eur,
+      priceUsd: figures.price_usd ?? 0,
+      priceEur: figures.price_eur,
     };
   };
 
@@ -86,8 +86,7 @@ export const CryptoList: React.FC<CryptoListProps> = ({
         icon={Coins}
         title="Cartera Cripto"
         items={cryptos}
-        buildRow={buildRow}
-        groupKey={(c) => c.symbol.trim().toUpperCase()}
+        describe={describe}
         matches={(c, term) =>
           c.symbol.toLowerCase().includes(term) || c.coin_id.toLowerCase().includes(term)
         }
@@ -113,6 +112,7 @@ export const CryptoList: React.FC<CryptoListProps> = ({
         banner={
           <StablecoinStrip
             stablecoins={stablecoins}
+            totalEur={stablecoinsEur}
             isAnonymized={isAnonymized}
             onRefresh={onRefresh}
           />

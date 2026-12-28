@@ -1,0 +1,20 @@
+[
+  {
+    "caso": "parte de una criptomoneda, con comisiones de compra y de venta",
+    "tipo": "crypto", "amount": 2, "buy_price_eur": 80, "fee_eur": 4,
+    "sold": 0.5, "price": 160, "sell_fee_eur": 1, "usd_eur_rate": 0.9,
+    "received_eur": 72, "pnl_eur": 30, "pnl_percentage": 73.170731707, "remaining": 1.5
+  },
+  {
+    "caso": "todas las skins, con pérdidas",
+    "tipo": "skin", "amount": 4, "buy_price_eur": 10, "fee_eur": 2,
+    "sold": 4, "price": 9, "sell_fee_eur": 0.5, "usd_eur_rate": 0.9,
+    "received_eur": 36, "pnl_eur": -6.5, "pnl_percentage": -15.476190476, "remaining": 0
+  },
+  {
+    "caso": "lo que no costó nada no tiene rentabilidad",
+    "tipo": "skin", "amount": 1, "buy_price_eur": 0, "fee_eur": 0,
+    "sold": 1, "price": 5, "sell_fee_eur": 0, "usd_eur_rate": 0.9,
+    "received_eur": 5, "pnl_eur": 5, "pnl_percentage": 0, "remaining": 0
+  }
+]

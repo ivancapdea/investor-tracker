@@ -12,21 +12,13 @@ import {
   Cell,
 } from 'recharts';
 import { LineChart, PieChart as PieChartIcon, Info } from 'lucide-react';
-import type {
-  CryptoInvestment,
-  PortfolioSnapshot,
-  SkinInvestment,
-  StablecoinBalance,
-} from '../../types/api';
-import type { ValuationMode } from '../../types/investments';
+import type { AllocationSlice, Overview, PortfolioSnapshot } from '../../types/api';
 import {
   formatAmount,
   formatMaskedCurrency,
   formatMaskedPercentage,
   formatMaskedPnl,
   formatShare,
-  getCryptoValue,
-  getSkinValue,
   pnlColor,
   privacyClass,
 } from '../../utils/formatters';
@@ -34,11 +26,9 @@ import {
 interface PortfolioChartsProps {
   snapshots: PortfolioSnapshot[];
   isSnapshotsLoading?: boolean;
-  cryptos: CryptoInvestment[];
-  skins: SkinInvestment[];
-  stablecoins: StablecoinBalance[];
+  /** Cifras según el modo de valoración. */
+  overview: Overview;
   isAnonymized: boolean;
-  valuationMode: ValuationMode;
   /** Tarjeta que completa la fila de los gráficos. */
   children: ReactNode;
 }
@@ -51,17 +41,15 @@ interface EvolutionPoint {
   shortDate: string;
   fullDate: string;
   value: number;
-  minValueEur: number | null;
-  maxValueEur: number | null;
+  minValueEur: number;
+  maxValueEur: number;
   invested: number;
   pnlEur: number;
   pnlPct: number;
 }
 
-interface AllocationSlice {
+interface Slice extends AllocationSlice {
   name: string;
-  value: number;
-  percentage: number;
   color: string;
 }
 
@@ -149,15 +137,13 @@ const EvolutionTooltip: React.FC<
             </span>
           </div>
 
-          {(point.minValueEur !== null || point.maxValueEur !== null) && (
-            <div className="flex items-center justify-between gap-4 text-2xs">
-              <span className="text-zinc-500">Mín / Máx día</span>
-              <span className="tabular-nums text-zinc-300">
-                {formatMaskedCurrency(point.minValueEur ?? point.value, isAnonymized)} /{' '}
-                {formatMaskedCurrency(point.maxValueEur ?? point.value, isAnonymized)}
-              </span>
-            </div>
-          )}
+          <div className="flex items-center justify-between gap-4 text-2xs">
+            <span className="text-zinc-500">Mín / Máx día</span>
+            <span className="tabular-nums text-zinc-300">
+              {formatMaskedCurrency(point.minValueEur, isAnonymized)} /{' '}
+              {formatMaskedCurrency(point.maxValueEur, isAnonymized)}
+            </span>
+          </div>
 
           <div className="flex items-center justify-between gap-4 pt-1 border-t border-zinc-800">
             <span className="text-zinc-400">PnL latente</span>
@@ -173,7 +159,7 @@ const EvolutionTooltip: React.FC<
 };
 
 const AllocationTooltip: React.FC<
-  CustomTooltipProps<AllocationSlice> & { isAnonymized: boolean }
+  CustomTooltipProps<Slice> & { isAnonymized: boolean }
 > = ({ active, payload, isAnonymized }) => {
   if (!active || !payload || payload.length === 0 || !payload[0]?.payload) {
     return null;
@@ -191,7 +177,7 @@ const AllocationTooltip: React.FC<
         <span className="max-w-[180px] truncate">{slice.name}</span>
       </div>
       <div className="flex items-center justify-between gap-4 text-zinc-300 tabular-nums">
-        <span>{formatMaskedCurrency(slice.value, isAnonymized)}</span>
+        <span>{formatMaskedCurrency(slice.value_eur, isAnonymized)}</span>
         <span className="font-semibold">
           {formatShare(slice.percentage)}
         </span>
@@ -203,11 +189,8 @@ const AllocationTooltip: React.FC<
 export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
   snapshots,
   isSnapshotsLoading = false,
-  cryptos,
-  skins,
-  stablecoins,
+  overview,
   isAnonymized,
-  valuationMode,
   children,
 }) => {
   const [timeRange, setTimeRange] = useState<TimeRange>('30D');
@@ -239,79 +222,26 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
           : metricMode === 'crypto'
           ? s.crypto_value_eur
           : s.skins_value_eur;
-      const invested = s.total_invested_eur;
-      const pnlEur = value - invested;
-      const pnlPct = invested > 0 ? (pnlEur / invested) * 100 : 0;
 
       return {
         date: s.date,
         shortDate: formatIsoDate(s.date, 'short'),
         fullDate: formatIsoDate(s.date, 'full'),
         value,
-        minValueEur: s.min_value_eur ?? null,
-        maxValueEur: s.max_value_eur ?? null,
-        invested,
-        pnlEur,
-        pnlPct,
+        minValueEur: s.min_value_eur,
+        maxValueEur: s.max_value_eur,
+        invested: s.total_invested_eur,
+        pnlEur: s.pnl_eur,
+        pnlPct: s.pnl_percentage,
       };
     });
   }, [snapshots, timeRange, metricMode]);
 
-  // Cálculo de distribución por activo (Top 6 + "Otros"), respetando Bruto / Neto
-  const { slices, totalPortfolioEur } = useMemo(() => {
-    const grouped = new Map<string, number>();
-
-    for (const c of cryptos) {
-      const val = getCryptoValue(c, valuationMode);
-      if (val > 0) {
-        const label = c.symbol.trim().toUpperCase();
-        grouped.set(label, (grouped.get(label) || 0) + val);
-      }
-    }
-
-    for (const s of skins) {
-      const val = getSkinValue(s, valuationMode);
-      if (val > 0) {
-        const label = s.wear ? `${s.market_hash_name} (${s.wear})` : s.market_hash_name;
-        grouped.set(label, (grouped.get(label) || 0) + val);
-      }
-    }
-
-    for (const { symbol, value_eur } of stablecoins) {
-      grouped.set(symbol, (grouped.get(symbol) || 0) + value_eur);
-    }
-
-    const sorted = Array.from(grouped.entries())
-      .map(([name, value]) => ({ name, value }))
-      .sort((a, b) => b.value - a.value);
-
-    const total = sorted.reduce((acc, item) => acc + item.value, 0);
-    if (total <= 0) {
-      return { slices: [] as AllocationSlice[], totalPortfolioEur: 0 };
-    }
-
-    const top6 = sorted.slice(0, 6).map((item, idx) => ({
-      name: item.name,
-      value: item.value,
-      percentage: (item.value / total) * 100,
-      color: DONUT_COLORS[idx % DONUT_COLORS.length],
-    }));
-
-    const rest = sorted.slice(6);
-    if (rest.length > 0) {
-      const othersValue = rest.reduce((acc, item) => acc + item.value, 0);
-      if (othersValue > 0) {
-        top6.push({
-          name: 'Otros',
-          value: othersValue,
-          percentage: (othersValue / total) * 100,
-          color: OTHERS_COLOR,
-        });
-      }
-    }
-
-    return { slices: top6, totalPortfolioEur: total };
-  }, [cryptos, skins, stablecoins, valuationMode]);
+  const slices: Slice[] = overview.allocation.map((slice, index) => ({
+    ...slice,
+    name: slice.name ?? 'Otros',
+    color: slice.name === null ? OTHERS_COLOR : DONUT_COLORS[index % DONUT_COLORS.length],
+  }));
 
   const isSingleSnapshot = evolutionData.length === 1;
   const maskClass = privacyClass(isAnonymized);
@@ -542,7 +472,7 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
                 <PieChart>
                   <Pie
                     data={slices}
-                    dataKey="value"
+                    dataKey="value_eur"
                     nameKey="name"
                     cx="50%"
                     cy="50%"
@@ -565,7 +495,7 @@ export const PortfolioCharts: React.FC<PortfolioChartsProps> = ({
                   Total
                 </span>
                 <span className={`text-xs tabular-nums font-bold text-zinc-200 ${maskClass}`}>
-                  {formatMaskedCurrency(totalPortfolioEur, isAnonymized)}
+                  {formatMaskedCurrency(overview.total.total_value_eur, isAnonymized)}
                 </span>
               </div>
             </div>

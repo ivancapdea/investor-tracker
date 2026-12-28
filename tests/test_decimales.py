@@ -129,7 +129,7 @@ class RoundingTests(AppTestCase):
             self.skin(buy_price=0.004, csfloat_price=0.01, fee_eur=0.0004)
         skins = self.portfolio()["skins"]
         self.assertAlmostEqual(sum(s["total_invested_eur"] for s in skins), 0.0132, 12)
-        self.assertAlmostEqual(sum(s["pnl_eur"] for s in skins), 0.0168, 12)
+        self.assertAlmostEqual(sum(s["gross"]["pnl_eur"] for s in skins), 0.0168, 12)
 
     def test_el_csv_va_redondeado(self):
         self.crypto(amount=D(1) / 3, buy_price=100, buy_fx_rate=1, price_usd=200, price_eur=D(400) / 3)

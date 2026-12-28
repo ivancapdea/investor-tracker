@@ -29,14 +29,7 @@ import {
   saveAccessToken,
   type LoadMode,
 } from './services/api';
-import {
-  getEffectiveSkinPrice,
-  formatSince,
-  getCryptoValue,
-  getDayChange,
-  getSkinValue,
-  oldestPriceDate,
-} from './utils/formatters';
+import { formatSince, oldestPriceDate } from './utils/formatters';
 import { useRoute, type AssetRef } from './utils/useRoute';
 import type {
   CryptoInvestment,
@@ -44,7 +37,7 @@ import type {
   RealizedTrade,
   SkinInvestment,
 } from './types/api';
-import type { PortfolioSummary, ServerStatus, TabId, ValuationMode } from './types/investments';
+import type { ServerStatus, TabId, ValuationMode } from './types/investments';
 
 // Frecuencia de consulta mientras el servidor actualiza cotizaciones en segundo plano
 const REFRESH_POLL_MS = 3000;
@@ -152,6 +145,7 @@ function App() {
       skins: asset?.type === 'skin' ? (data?.skins ?? []).filter(isOpen) : [],
     };
   }, [asset, data]);
+  const shownAsset = data?.assets.find((a) => a.asset_type === asset?.type && a.asset_key === asset.key);
   const isAssetShown = assetLots.cryptos.length + assetLots.skins.length > 0;
 
   // Vendido, eliminado o de una dirección antigua: se vuelve a la lista
@@ -225,63 +219,6 @@ function App() {
     [data]
   );
 
-  // Cálculo memoizado del resumen financiero del portafolio (responde a valuationMode)
-  const summary: PortfolioSummary = useMemo(() => {
-    const cryptos = data?.cryptos || [];
-    const skins = data?.skins || [];
-    // Las monedas estables suman lo mismo al valor y a lo invertido: no generan PnL
-    const stableValue = (data?.stablecoins || []).reduce((acc, s) => acc + s.value_eur, 0);
-
-    const cryptoInvested = cryptos.reduce((acc, c) => acc + c.total_invested_eur, stableValue);
-    const cryptoValue = cryptos.reduce((acc, c) => acc + getCryptoValue(c, valuationMode), stableValue);
-    const cryptoPnL = cryptoValue - cryptoInvested;
-    const cryptoPnLPct = cryptoInvested > 0 ? (cryptoPnL / cryptoInvested) * 100 : 0;
-
-    const skinsInvested = skins.reduce((acc, s) => acc + (s.total_invested_eur || s.buy_price_eur * s.amount), 0);
-    const skinsValue = skins.reduce((acc, s) => acc + getSkinValue(s, valuationMode), 0);
-    const skinsPnL = skinsValue - skinsInvested;
-    const skinsPnLPct = skinsInvested > 0 ? (skinsPnL / skinsInvested) * 100 : 0;
-
-    const totalInvested = cryptoInvested + skinsInvested;
-    const totalValue = cryptoValue + skinsValue;
-    const totalPnL = totalValue - totalInvested;
-    const totalPnLPct = totalInvested > 0 ? (totalPnL / totalInvested) * 100 : 0;
-
-    const totalRealizedPnL = (data?.realized_trades || []).reduce(
-      (acc, t) => acc + (t.pnl_eur || 0),
-      0
-    );
-
-    const cryptoAlloc = totalValue > 0 ? (cryptoValue / totalValue) * 100 : 0;
-    const skinsAlloc = totalValue > 0 ? (skinsValue / totalValue) * 100 : 0;
-
-    return {
-      total_value_eur: totalValue,
-      total_invested_eur: totalInvested,
-      total_pnl_eur: totalPnL,
-      total_pnl_percentage: totalPnLPct,
-      total_realized_pnl_eur: totalRealizedPnL,
-      day_change: getDayChange(cryptos, skins, data?.previous_day ?? null, valuationMode),
-      usd_eur_rate: data?.usd_eur_rate,
-      crypto: {
-        total_value_eur: cryptoValue,
-        total_invested_eur: cryptoInvested,
-        pnl_eur: cryptoPnL,
-        pnl_percentage: cryptoPnLPct,
-        allocation_percentage: cryptoAlloc,
-        count: cryptos.length,
-      },
-      skins: {
-        total_value_eur: skinsValue,
-        total_invested_eur: skinsInvested,
-        pnl_eur: skinsPnL,
-        pnl_percentage: skinsPnLPct,
-        allocation_percentage: skinsAlloc,
-        count: skins.length,
-      },
-    };
-  }, [data, valuationMode]);
-
   // Manejadores de acciones para Crypto
   const handleEditCrypto = useCallback((c: CryptoInvestment) => {
     setEditingItem({
@@ -310,7 +247,7 @@ function App() {
       amount: c.amount,
       buy_price: c.buy_price,
       buy_price_eur: c.buy_price_eur,
-      current_price: c.current_price_usd,
+      current_price: c.gross.price_usd,
       buy_date: c.buy_date,
       fee_eur: c.fee_eur,
     });
@@ -347,7 +284,6 @@ function App() {
   }, []);
 
   const handleSellSkin = useCallback((s: SkinInvestment) => {
-    const effectivePrice = getEffectiveSkinPrice(s);
     setSellingItem({
       id: s.id,
       version: s.version,
@@ -357,7 +293,7 @@ function App() {
       amount: s.amount,
       buy_price: s.buy_price_eur,
       buy_price_eur: s.buy_price_eur,
-      current_price: effectivePrice,
+      current_price: s.gross.price_eur,
       buy_date: s.buy_date,
       fee_eur: s.fee_eur,
     });
@@ -502,10 +438,10 @@ function App() {
         {needsToken && !isLoading && <AccessTokenForm onSubmit={handleSubmitToken} />}
 
         {/* Ficha de un activo */}
-        {data && assetLots.cryptos.length > 0 && (
+        {data && shownAsset && assetLots.cryptos.length > 0 && (
           <AssetPage
             key={assetLots.cryptos[0].asset_key}
-            detail={getCryptoDetail(assetLots.cryptos, valuationMode)}
+            detail={getCryptoDetail(shownAsset, assetLots.cryptos)}
             changeReference="en 24 h"
             onAddPurchase={(c) =>
               setAddPreset({ tipo: 'crypto', symbol: c.symbol, coinId: c.coin_id })
@@ -516,10 +452,10 @@ function App() {
             {...assetPageProps}
           />
         )}
-        {data && assetLots.skins.length > 0 && (
+        {data && shownAsset && assetLots.skins.length > 0 && (
           <AssetPage
             key={assetLots.skins[0].asset_key}
-            detail={getSkinDetail(assetLots.skins, valuationMode)}
+            detail={getSkinDetail(shownAsset, assetLots.skins)}
             changeReference={data.previous_day ? formatSince(data.previous_day) : ''}
             onAddPurchase={(s) =>
               setAddPreset({ tipo: 'skin', marketHashName: s.market_hash_name, wear: s.wear ?? '' })
@@ -542,13 +478,7 @@ function App() {
           <Activity mode={isNews || isAssetShown ? 'hidden' : 'visible'}>
             {listTab === 'overview' && (
               <PortfolioOverview
-                summary={summary}
-                cryptos={data.cryptos}
-                skins={data.skins}
-                stablecoins={data.stablecoins}
-                realizedTrades={data.realized_trades}
-                previousDay={data.previous_day}
-                historySince={data.history_since}
+                data={data}
                 highlights={<HighlightsCard {...news} onSeeAll={openNews} />}
                 onSelectTab={openTab}
                 onOpenAsset={openAsset}
@@ -563,7 +493,10 @@ function App() {
             {listTab === 'crypto' && (
               <CryptoList
                 cryptos={data.cryptos}
+                assets={data.assets.filter((a) => a.asset_type === 'crypto')}
+                totals={data.summary[valuationMode].coins}
                 stablecoins={data.stablecoins}
+                stablecoinsEur={data.summary.stablecoins_eur}
                 trash={data.trash.filter((t) => t.asset_type === 'crypto')}
                 isAnonymized={isAnonymized}
                 valuationMode={valuationMode}
@@ -579,6 +512,9 @@ function App() {
             {listTab === 'skins' && (
               <SkinsList
                 skins={data.skins}
+                assets={data.assets.filter((a) => a.asset_type === 'skin')}
+                totals={data.summary[valuationMode].skins}
+                steamValueEur={data.summary[valuationMode].steam_value_eur}
                 trash={data.trash.filter((t) => t.asset_type === 'skin')}
                 isAnonymized={isAnonymized}
                 valuationMode={valuationMode}

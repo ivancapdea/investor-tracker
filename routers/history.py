@@ -4,6 +4,8 @@ from fastapi import APIRouter, HTTPException, status
 
 import respuestas
 from database import PriceHistory, portfolio_session
+from dominio.comisiones import after_fee
+from dominio.decimales import exact
 from routers.cartera import CurrentPortfolio
 from services import portfolio_service, price_series
 from services.ledger import load_holdings
@@ -14,8 +16,8 @@ router = APIRouter(prefix="/api", tags=["History"])
 @router.get("/historico", response_model=respuestas.PriceHistoryResponse)
 def get_history(portfolio: CurrentPortfolio, asset_type: Literal["crypto", "skin"], asset_key: str):
     """
-    Precio diario en EUR de un activo de la cartera: [[día, precio], ...]. La primera consulta de
-    cada activo tarda unos segundos, mientras se descarga.
+    Precio diario en EUR de un activo de la cartera. La primera consulta de cada activo tarda unos
+    segundos, mientras se descarga.
     """
     with portfolio_session(portfolio) as session:
         positions = [
@@ -42,4 +44,8 @@ def get_history(portfolio: CurrentPortfolio, asset_type: Literal["crypto", "skin
         prices = price_series.without_unusual_sales(prices)
     if not prices:
         prices, sources = own_prices, ["app"] if own_prices else []
-    return {"points": sorted(prices.items()), "sources": sources}
+    market = "crypto" if asset_type == "crypto" else "csfloat"
+    return {
+        "points": [(day, price, after_fee(exact(price), market)) for day, price in sorted(prices.items())],
+        "sources": sources,
+    }

@@ -15,12 +15,11 @@ from registro import log
 from services.exchange import usd_to_eur
 from services.notifications import notify_windows
 from services.portfolio_service import build_active_positions, load_skin_references
+from services.portfolio_view import is_small_skin_change
 
 DEFAULT_SETTINGS = {"moves_enabled": True, "crypto_pct": 10.0, "skin_pct": 15.0, "windows_enabled": True}
 # Un porcentaje grande sobre céntimos no merece un aviso: cambio mínimo en el valor de la cartera
 MIN_MOVE_EUR = Decimal(1)
-# Cambio mínimo por unidad en skins, el mismo que en la tarjeta «Movimientos de precio»
-MIN_SKIN_CHANGE_EUR = Decimal("0.1")
 # Un mismo movimiento no se repite en este plazo
 MOVE_REPEAT_HOURS = 24
 EVENT_RETENTION_DAYS = 90
@@ -46,12 +45,10 @@ def load_assets(session) -> dict[tuple[str, str], dict]:
     cryptos, skins = build_active_positions(session, usd_to_eur(session), references)
     assets = {}
     updated = {}
-    for kind, price_field, positions in (
-        ("crypto", "current_price_eur", cryptos),
-        ("skin", "price_real_eur", skins),
-    ):
+    for kind, positions in (("crypto", cryptos), ("skin", skins)):
         for p in positions:
-            if p[price_field] <= 0:
+            price = p["gross"]["price_eur"]
+            if price <= 0:
                 continue
             key = (kind, p["asset_key"])
             asset = assets.setdefault(key, {"amount": 0})
@@ -62,7 +59,7 @@ def load_assets(session) -> dict[tuple[str, str], dict]:
             updated[key] = p["prices_updated_at"] or ""
             asset.update(
                 name=p["asset_name"],
-                price=p[price_field],
+                price=price,
                 change=p["price_changes"].get("1d"),
                 # Las criptomonedas se comparan con hace 24 h; las skins, con el último día guardado
                 since=references.previous_day if kind == "skin" else None,
@@ -109,7 +106,7 @@ def _sharp_moves(session, assets: dict, settings: dict) -> list[AlertEvent]:
         unit_change = abs(asset["price"] - asset["price"] / (1 + exact(pct) / 100))
         if unit_change * asset["amount"] < MIN_MOVE_EUR:
             continue
-        if kind == "skin" and shown(unit_change) < MIN_SKIN_CHANGE_EUR:
+        if kind == "skin" and is_small_skin_change(unit_change):
             continue
         # Si Steam va en sentido contrario, lo probable es que solo haya cambiado la oferta más baja
         if steam_pct is not None and steam_pct * pct < 0:

@@ -193,8 +193,8 @@ class ValuationTests(AppTestCase):
         self.skin(amount=2)
         data = self.portfolio()
         for item, cost in ((data["cryptos"][0], 95), (data["skins"][0], 20)):
-            self.assertEqual((item["total_value_eur"], item["pnl_eur"], item["pnl_percentage"]), (cost, 0, 0))
-        self.assertEqual((data["cryptos"][0]["current_price_eur"], data["skins"][0]["price_real_eur"]), (0, 0))
+            self.assertEqual(tuple(item["gross"].get(k) for k in ("value_eur", "pnl_eur", "pnl_percentage")), (cost, 0, 0))
+        self.assertEqual((data["cryptos"][0]["gross"]["price_eur"], data["skins"][0]["gross"]["price_eur"]), (0, 0))
 
     def test_una_posicion_sin_cotizacion_no_hunde_la_grafica(self):
         self.crypto(**self.priced)
@@ -318,7 +318,7 @@ class PriceTests(AppTestCase):
         self.net.csfloat = 1000
         for name in ("A", "B"):
             self.post(tipo="skin", market_hash_name=name, amount=1, buy_price=1)
-        self.assertEqual([s["price_real_eur"] for s in self.portfolio()["skins"]], [9.0, 9.0])
+        self.assertEqual([s["gross"]["price_eur"] for s in self.portfolio()["skins"]], [9.0, 9.0])
 
     def test_alta_solo_consulta_la_skin_nueva(self):
         self.skin(market_hash_name="Vieja")
@@ -500,7 +500,7 @@ class PriceHistoryTests(AppTestCase):
         self.net.markets = 429
         ps.refresh_crypto_prices(force=True)
         item = self.portfolio()["cryptos"][0]
-        self.assertEqual((item["current_price_eur"], list(item["price_changes"])), (95, ["1d"]))
+        self.assertEqual((item["gross"]["price_eur"], list(item["price_changes"])), (95, ["1d"]))
 
     def test_variacion_antigua_no_se_muestra_como_de_hoy(self):
         self.crypto(price_eur=90, price_changes_json='{"1d": 5}',
@@ -1016,7 +1016,7 @@ class SaleHistoryTests(AppTestCase):
         old = datetime.utcnow() - timedelta(days=3)
         self.undo(self.sell("crypto", self.crypto(**self.PRICED, updated_at=old, fee_eur=5), 1))
         c = self.portfolio()["cryptos"][0]
-        self.assertEqual([c[field] for field in ("total_value_eur", "current_price_eur", "price_stale")], [180, 180, True])
+        self.assertEqual((c["gross"]["value_eur"], c["gross"]["price_eur"], c["price_stale"]), (180, 180, True))
 
     def test_req13_al_volver_se_consulta_solo_su_precio(self):
         trade = self.sell("crypto", self.crypto(**self.PRICED), 1)
@@ -1043,7 +1043,7 @@ class SaleHistoryTests(AppTestCase):
             ps.refresh_crypto_prices(force=True)  # ya no está en ninguna cartera
             self.undo(trade)
             coin = self.portfolio()["cryptos"][0]
-            self.assertEqual((coin["asset_key"], coin["current_price_eur"]), ("moneda-verificada", 0))
+            self.assertEqual((coin["asset_key"], coin["gross"]["price_eur"]), ("moneda-verificada", 0))
             self.clear()
 
     def test_req15_solo_se_recalcula_el_snapshot_de_hoy(self):
@@ -1393,7 +1393,7 @@ class PriceSeriesTests(AppTestCase):
         self.coin()
         self.binance(BTCUSDT=(3000, 100))
         data = self.series()
-        points = dict(data["points"])
+        points = {day: price for day, price, _ in data["points"]}
         self.assertEqual(points[day_ago(0).isoformat()], 80)
         self.assertEqual(points[day_ago(200).isoformat()], 50)
         self.assertEqual(data["sources"], ["binance"])
@@ -1412,7 +1412,7 @@ class PriceSeriesTests(AppTestCase):
     def test_moneda_que_cambio_de_nombre(self):
         self.coin("SONIC", "sonic-3", 1, buy_date=day_ago(900).isoformat())
         self.binance(SUSDT=(300, 1), FTMUSDT=(2000, 2, 290))
-        points = dict(self.series("sonic-3")["points"])
+        points = {day: price for day, price, _ in self.series("sonic-3")["points"]}
         self.assertEqual(points[day_ago(301).isoformat()], 1)  # 2 USD a 0,5
         self.assertEqual(points[day_ago(295).isoformat()], 0.5)  # manda el nombre actual
         self.assertEqual(min(points), day_ago(930).isoformat())
@@ -1423,7 +1423,7 @@ class PriceSeriesTests(AppTestCase):
         self.net.series["CoinGecko Chart"] = lambda url, params: {
             "prices": [[epoch(day_ago(n)) * 1000, 60] for n in range(365, -1, -1)]}
         data = self.series()
-        self.assertEqual({p for _, p in data["points"]}, {60})
+        self.assertEqual({price for _, price, _ in data["points"]}, {60})
         self.assertEqual(data["sources"], ["coingecko"])
 
     def test_descarta_un_par_que_dejo_de_cotizar(self):
@@ -1437,7 +1437,7 @@ class PriceSeriesTests(AppTestCase):
         self.binance(BTCUSDT=(50, 100))
         self.kucoin(BTC_USDT=(3000, 110))
         data = self.series()
-        points = dict(data["points"])
+        points = {day: price for day, price, _ in data["points"]}
         self.assertEqual(points[day_ago(50).isoformat()], 80)
         self.assertEqual(points[day_ago(51).isoformat()], 88)
         self.assertEqual(len(points), 1831)
@@ -1450,7 +1450,7 @@ class PriceSeriesTests(AppTestCase):
             {"count": 1, "day": f"{day_ago(900)}T00:00:00Z", "avg_price": 100.0},
         ]
         data = self.series("AK-47 | Redline (Field-Tested)", "skin")
-        self.assertEqual(data["points"], [[day_ago(900).isoformat(), 0.5], [day_ago(1).isoformat(), 2.0]])
+        self.assertEqual(data["points"], [[day_ago(900).isoformat(), 0.5, 0.49], [day_ago(1).isoformat(), 2.0, 1.96]])
         self.assertEqual(data["sources"], ["csfloat"])
         self.assertIn("AK-47%20%7C%20Redline%20%28Field-Tested%29", self.net.urls[-1][1])
 
@@ -1460,7 +1460,7 @@ class PriceSeriesTests(AppTestCase):
         cents |= {45: 40000, 44: 9000, 20: 10}  # unidades con pegatinas o float raros, y un error
         self.net.series["CSFloat Ventas"] = lambda url, params: [
             {"count": 1, "day": f"{day_ago(n)}T00:00:00Z", "avg_price": c} for n, c in cents.items()]
-        days = {day for day, _ in self.series("AK-47 | Redline (Field-Tested)", "skin")["points"]}
+        days = {day for day, *_ in self.series("AK-47 | Redline (Field-Tested)", "skin")["points"]}
         self.assertEqual({day_ago(n).isoformat() for n in cents} - days,
                          {day_ago(n).isoformat() for n in (45, 44, 20)})
 
@@ -1507,7 +1507,7 @@ class PriceSeriesTests(AppTestCase):
                 s.add(PriceHistory(asset_type="crypto", asset_key="bitcoin", day=day_ago(days).isoformat(),
                                    price_eur=price, source="coingecko"))
         data = self.series()
-        self.assertEqual(data["points"], [[day_ago(2).isoformat(), 70], [day_ago(1).isoformat(), 75]])
+        self.assertEqual(data["points"], [[day_ago(2).isoformat(), 70, 69.86], [day_ago(1).isoformat(), 75, 74.85]])
         self.assertEqual(data["sources"], ["app"])
 
     def test_solo_consulta_activos_de_la_cartera(self):

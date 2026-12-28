@@ -27,14 +27,17 @@ from database import (
     write_session,
 )
 from dominio.activos import AssetKey, asset_key, skin_name, written_skin_name
+from dominio.comisiones import MODES, valued
 from dominio.decimales import exact, shown
 from dominio.libro import Lot, Movement
 from dominio.precios import expired_markets, pick_skin_price
 from dominio.valoracion import Valuation, percentage, total, value_position
+from dominio.ventas import amount_received
 from proveedores.coingecko import VERIFIED_CG_MAP
 from registro import log
 from services import exchange, skin_prices
 from services.ledger import closed_sales, held, load_holdings, load_lots, load_quotes, record, sold_at, stamp
+from services.portfolio_view import figures
 
 # Antigüedad máxima de un precio antes de refrescarlo
 CACHE_TTL_SECONDS = {"crypto": 900, "skins": 3600}
@@ -492,11 +495,10 @@ def backfill_buy_fx_rates() -> None:
         log.info("[FX Rate] Coste en EUR fijado para %s posiciones con un cambio estimado.", len(missing))
 
 
-def _crypto_valuation(lot: Lot, quote: Quote, fx_rate: Decimal) -> tuple[Decimal, Decimal, Valuation]:
-    """Precio en USD, precio en EUR y valoración de una compra."""
+def _coin_price(quote: Quote, fx_rate: Decimal) -> tuple[Decimal, Decimal]:
+    """Precio en USD y en EUR."""
     price_usd = quote.price_usd or Decimal(0)
-    price_eur = quote.price_eur or price_usd * fx_rate
-    return price_usd, price_eur, value_position(price_eur, lot.cost_eur(fx_rate), lot.amount, lot.fee_eur)
+    return price_usd, quote.price_eur or price_usd * fx_rate
 
 
 def _skin_price(quote: Quote) -> tuple[Decimal, str]:
@@ -507,8 +509,18 @@ def _skin_price(quote: Quote) -> tuple[Decimal, str]:
     )
 
 
-def _skin_valuation(lot: Lot, quote: Quote, fx_rate: Decimal) -> Valuation:
-    return value_position(_skin_price(quote)[0], lot.cost_eur(fx_rate), lot.amount, lot.fee_eur)
+def _valuation(lot: Lot, price: Decimal, fx_rate: Decimal) -> Valuation:
+    return value_position(price, lot.cost_eur(fx_rate), lot.amount, lot.fee_eur)
+
+
+def _valuations(lot: Lot, price: Decimal, market: str, fx_rate: Decimal, price_usd: Optional[Decimal] = None) -> dict:
+    """Coste de una compra y sus cifras en cada valoración."""
+    result = {"total_invested_eur": _valuation(lot, price, fx_rate).invested}
+    for mode in MODES:
+        price_eur = valued(price, market, mode)
+        usd = {} if price_usd is None else {"price_usd": valued(price_usd, market, mode)}
+        result[mode] = {"price_eur": price_eur, **usd, **figures(_valuation(lot, price_eur, fx_rate))}
+    return result
 
 
 def iso_utc(value: Optional[datetime]) -> Optional[str]:
@@ -526,6 +538,7 @@ def _is_price_stale(kind: str, price: Decimal, updated_at: Optional[datetime]) -
 def build_active_positions(session, fx_rate: Decimal, references: SkinReferences = SkinReferences(), lots: Optional[list[Lot]] = None):
     """
     Serializa las posiciones activas. Compartido entre GET /api/inversiones y GET /api/export/csv.
+    - gross y net: precio, valor y resultado sin y con la comisión de venta. Sin cotización, el precio es 0 y el valor, el coste.
     - price_changes: variación del precio de mercado por período.
     - previous_price_eur: precio de referencia para la variación de hoy. En criptomonedas, el de
       hace 24 h; en skins, el de references.previous_day en el mismo mercado. Si la posición se
@@ -540,7 +553,7 @@ def build_active_positions(session, fx_rate: Decimal, references: SkinReferences
         common = {"id": lot.id, "version": lot.version, "amount": lot.amount, "buy_price_eur": buy_eur, "buy_date": lot.buy_date,
                   "fee_eur": lot.fee_eur, "prices_updated_at": iso_utc(quote.updated_at)}
         if lot.asset_type == "crypto":
-            price_usd, price_eur, valuation = _crypto_valuation(lot, quote, fx_rate)
+            price_usd, price_eur = _coin_price(quote, fx_rate)
             changes = _crypto_changes(quote)
             if lot.buy_date and lot.buy_date >= today:
                 previous_price = buy_eur
@@ -557,12 +570,10 @@ def build_active_positions(session, fx_rate: Decimal, references: SkinReferences
                 "paid_price_eur": lot.paid_price_eur,
                 "buy_fx_rate": lot.buy_fx_rate,
                 "buy_fx_estimated": lot.buy_fx_estimated,
-                "current_price_usd": price_usd,
-                "current_price_eur": price_eur,
                 "previous_price_eur": previous_price,
                 "price_changes": changes,
                 "price_stale": _is_price_stale("crypto", price_eur, quote.updated_at),
-                **_figures(valuation),
+                **_valuations(lot, price_eur, "crypto", fx_rate, price_usd),
             })
             continue
 
@@ -585,25 +596,14 @@ def build_active_positions(session, fx_rate: Decimal, references: SkinReferences
             "precio_steam": quote.steam_price,
             "precio_skinport": quote.skinport_price,
             "external_prices": quote.external_prices,
-            "price_steam_eur": quote.steam_price or Decimal(0),
-            "price_real_eur": price,
             "price_source": source,
             "previous_price_eur": previous_price,
             "price_changes": _skin_changes(key, price, source, quote.steam_price, references),
             "price_stale": _is_price_stale("skins", price, quote.updated_at),
-            **_figures(_skin_valuation(lot, quote, fx_rate)),
+            **_valuations(lot, price, source, fx_rate),
         })
 
     return crypto_list, skin_list
-
-
-def _figures(valuation: Valuation) -> dict:
-    return {
-        "total_invested_eur": valuation.invested,
-        "total_value_eur": valuation.value,
-        "pnl_eur": valuation.profit,
-        "pnl_percentage": valuation.profit_percentage,
-    }
 
 
 def build_closed_sales(session, fx_rate: Decimal, lots: Optional[list[Lot]] = None) -> list[dict]:
@@ -619,6 +619,7 @@ def build_closed_sales(session, fx_rate: Decimal, lots: Optional[list[Lot]] = No
             "amount_sold": sale.amount,
             "buy_price_eur": result.unit_cost,
             "sell_price_eur": result.unit_price,
+            "received_eur": amount_received(result.unit_price, sale.amount),
             "pnl_eur": result.pnl,
             "pnl_percentage": result.pnl_percentage,
             "buy_date": lot.buy_date,
@@ -662,9 +663,9 @@ def compute_portfolio_metrics(session, fx_rate: Decimal) -> dict:
     stable_value = sum((b["value_eur"] for b in build_stablecoins(session, fx_rate)), Decimal(0))
     lots = load_lots(session)
     holdings = load_holdings(session, lots)
-    cryptos = total(_crypto_valuation(lot, quote, fx_rate)[2] for lot, quote in holdings if lot.asset_type == "crypto")
+    cryptos = total(_valuation(lot, _coin_price(quote, fx_rate)[1], fx_rate) for lot, quote in holdings if lot.asset_type == "crypto")
     crypto = total([cryptos, Valuation(stable_value, stable_value)])
-    skins = total(_skin_valuation(lot, quote, fx_rate) for lot, quote in holdings if lot.asset_type == "skin")
+    skins = total(_valuation(lot, _skin_price(quote)[0], fx_rate) for lot, quote in holdings if lot.asset_type == "skin")
     return {
         "crypto": crypto,
         "skins": skins,
@@ -696,6 +697,29 @@ def build_summary(session, fx_rate: Decimal) -> dict:
         "usd_eur_rate": shown(fx_rate, 6),
         "breakdown": {"crypto": figures(metrics["crypto"]), "skins": figures(metrics["skins"])},
     }
+
+
+def build_snapshots(session, limit: int) -> list[dict]:
+    """Los últimos valores diarios guardados, del más antiguo al más reciente."""
+    rows = session.query(PortfolioSnapshot).order_by(PortfolioSnapshot.date.desc()).limit(limit).all()
+    snapshots = []
+    for row in reversed(rows):
+        whole = Valuation(shown(row.total_invested_eur), shown(row.total_value_eur))
+        lowest, highest = row.min_value_eur, row.max_value_eur
+        snapshots.append({
+            "id": row.id,
+            "date": row.date,
+            "total_value_eur": whole.value,
+            "min_value_eur": whole.value if lowest is None else shown(lowest),
+            "max_value_eur": whole.value if highest is None else shown(highest),
+            "total_invested_eur": whole.invested,
+            "pnl_eur": whole.profit,
+            "pnl_percentage": whole.profit_percentage,
+            "crypto_value_eur": shown(row.crypto_value_eur),
+            "skins_value_eur": shown(row.skins_value_eur),
+            "realized_pnl_eur": shown(row.realized_pnl_eur),
+        })
+    return snapshots
 
 
 def _was_emptied(session) -> bool:

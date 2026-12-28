@@ -26,11 +26,12 @@ from services.portfolio_service import (
     load_skin_references,
     record_daily_snapshot,
 )
+from services.portfolio_view import MIN_SKIN_CHANGE_EUR, build_assets, build_movers, build_overview
 
 router = APIRouter(prefix="/api", tags=["Investments"])
 
 # El frontend comprueba esta versión para avisar si el servidor en marcha es antiguo
-API_VERSION = 15
+API_VERSION = 16
 
 # Las correcciones que cambian el beneficio de ventas ya registradas se rechazan hasta que se confirman
 CONFIRM = {status.HTTP_409_CONFLICT: {"model": respuestas.SalesChange}}
@@ -71,6 +72,8 @@ def get_inversiones(portfolio: CurrentPortfolio, force: bool = False, passive: b
         references = load_skin_references(session)
         lots = load_lots(session)
         crypto_list, skin_list = build_active_positions(session, fx_rate, references, lots)
+        stablecoins = build_stablecoins(session, fx_rate)
+        trades = build_closed_sales(session, fx_rate, lots)
 
         # Durante un refresco hay precios a medias: el snapshot se guarda al terminar
         if not refreshing:
@@ -82,8 +85,12 @@ def get_inversiones(portfolio: CurrentPortfolio, force: bool = False, passive: b
             "refreshing": refreshing,
             "cryptos": crypto_list,
             "skins": skin_list,
-            "stablecoins": build_stablecoins(session, fx_rate),
-            "realized_trades": [{**t, "sold_at": iso_utc(t["sold_at"])} for t in build_closed_sales(session, fx_rate, lots)],
+            "stablecoins": stablecoins,
+            "assets": build_assets(crypto_list, skin_list),
+            "summary": build_overview(crypto_list, skin_list, stablecoins, trades),
+            "price_movers": build_movers(crypto_list, skin_list),
+            "min_skin_change_eur": MIN_SKIN_CHANGE_EUR,
+            "realized_trades": [{**t, "sold_at": iso_utc(t["sold_at"])} for t in trades],
             "trash": [
                 {
                     "id": lot.id,

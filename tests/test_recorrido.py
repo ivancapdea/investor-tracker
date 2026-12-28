@@ -46,16 +46,16 @@ class JourneyTests(AppTestCase):
 
     def test_valoracion_de_cada_posicion(self):
         data = self.portfolio()
-        fields = ("buy_price_eur", "paid_price_eur", "buy_fx_rate", "buy_fx_estimated", "fee_eur", "current_price_eur",
-                  "total_invested_eur", "total_value_eur", "pnl_eur")
+        fields = ("buy_price_eur", "paid_price_eur", "buy_fx_rate", "buy_fx_estimated", "fee_eur", "price_eur",
+                  "total_invested_eur", "value_eur", "pnl_eur")
         # El porcentaje llega sin redondear
-        self.assertEqual([(*pick(c, *fields).values(), round(c["pnl_percentage"], 2)) for c in data["cryptos"]], [
+        self.assertEqual([(*pick({**c, **c["gross"]}, *fields).values(), round(c["gross"]["pnl_percentage"], 2)) for c in data["cryptos"]], [
             (80, None, 0.8, False, 4, 135, 164, 270, 106, 64.63),  # 2 × 100 $ × 0,80 + 4
             (50, 50, 0.9, True, 0, 0, 150, 150, 0, 0),  # sin cotización: vale lo que costó
         ])
-        fields = ("asset_name", "buy_price_eur", "fee_eur", "precio_csfloat", "precio_steam", "price_real_eur",
-                  "price_source", "total_invested_eur", "total_value_eur", "pnl_eur")
-        self.assertEqual([(*pick(s, *fields).values(), round(s["pnl_percentage"], 2)) for s in data["skins"]],
+        fields = ("asset_name", "buy_price_eur", "fee_eur", "precio_csfloat", "precio_steam", "price_eur",
+                  "price_source", "total_invested_eur", "value_eur", "pnl_eur")
+        self.assertEqual([(*pick({**s, **s["gross"]}, *fields).values(), round(s["gross"]["pnl_percentage"], 2)) for s in data["skins"]],
                          [(AK, 10, 2, 12, 16, 12, "csfloat", 42, 48, 6, 14.29)])
         self.assertEqual([pick(b, "symbol", "price_eur", "value_eur") for b in data["stablecoins"]],
                          [{"symbol": "USDT", "price_eur": 0.9, "value_eur": 90}])
@@ -93,8 +93,9 @@ class JourneyTests(AppTestCase):
 
         data = self.portfolio()
         self.assertEqual(data["skins"], [])
-        self.assertEqual(pick(data["cryptos"][0], "amount", "fee_eur", "total_invested_eur", "total_value_eur"),
-                         {"amount": 1.5, "fee_eur": 3, "total_invested_eur": 123, "total_value_eur": 202.5})
+        self.assertEqual(pick(data["cryptos"][0], "amount", "fee_eur", "total_invested_eur"),
+                         {"amount": 1.5, "fee_eur": 3, "total_invested_eur": 123})
+        self.assertEqual(data["cryptos"][0]["gross"]["value_eur"], 202.5)
         fields = ("asset_type", "asset_name", "detail", "amount_sold", "buy_price_eur", "sell_price_eur", "pnl_eur",
                   "buy_date", "fees_eur")
         self.assertEqual([tuple(pick(t, *fields).values()) for t in data["realized_trades"]], [
@@ -126,8 +127,8 @@ class JourneyTests(AppTestCase):
         r = self.client.put(f"/api/inversiones/crypto/{self.btc['id']}", json={"amount": 3, "buy_price": 110, "fee_eur": 5})
         self.assertEqual(r.json(), {"message": "Inversión crypto actualizada correctamente.", "warning": None,
                                     "id": self.btc["id"], "tipo": "crypto"})
-        self.assertEqual(pick(self.portfolio()["cryptos"][0], "total_invested_eur", "total_value_eur"),
-                         {"total_invested_eur": 269, "total_value_eur": 405})  # 3 × 110 $ × 0,80 + 5
+        btc = self.portfolio()["cryptos"][0]
+        self.assertEqual((btc["total_invested_eur"], btc["gross"]["value_eur"]), (269, 405))  # 3 × 110 $ × 0,80 + 5
 
     def test_poner_fechas(self):
         r = self.client.put("/api/inversiones/fechas-compra",

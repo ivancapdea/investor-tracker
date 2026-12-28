@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ArrowUpDown,
   ChartBar,
@@ -8,7 +8,13 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { DivergingBar } from '../../components/DivergingBar';
-import type { ChangePeriod, CryptoInvestment, SkinInvestment } from '../../types/api';
+import type {
+  ChangePeriod,
+  PeriodMovers,
+  PortfolioResponse,
+  PriceMover,
+  PriceMovers,
+} from '../../types/api';
 import type { ValuationMode } from '../../types/investments';
 import {
   formatMaskedPercentage,
@@ -20,14 +26,6 @@ import {
   formatWholePercentage,
   privacyClass,
 } from '../../utils/formatters';
-import {
-  getCryptoMovers,
-  getSkinMovers,
-  MIN_SKIN_CHANGE_EUR,
-  type AssetKind,
-  type PriceMover,
-  type PriceMovers,
-} from '../../utils/priceMovers';
 import type { AssetRef } from '../../utils/useRoute';
 
 const PERIODS = [
@@ -36,6 +34,7 @@ const PERIODS = [
   { id: '30d', label: '30D', days: 30 },
 ] as const satisfies readonly { id: ChangePeriod; label: string; days: number }[];
 
+type AssetKind = keyof PeriodMovers;
 type MoversView = 'list' | 'bars';
 const VIEW_STORAGE_KEY = 'investor_app_movers_view';
 
@@ -52,8 +51,9 @@ interface MoversGroup {
 
 interface ViewProps {
   groups: MoversGroup[];
-  onSelect: (mover: PriceMover) => void;
+  onSelect: (kind: AssetKind, mover: PriceMover) => void;
   isAnonymized: boolean;
+  valuationMode: ValuationMode;
 }
 
 const Dot: React.FC<{ kind: AssetKind }> = ({ kind }) => (
@@ -61,11 +61,12 @@ const Dot: React.FC<{ kind: AssetKind }> = ({ kind }) => (
 );
 
 /** Lo que no cabe en la fila: precio y rentabilidad desde la compra. */
-function moverTitle(mover: PriceMover, isAnonymized: boolean): string {
+function moverTitle(mover: PriceMover, mode: ValuationMode, isAnonymized: boolean): string {
+  const figures = mover[mode];
   return [
-    mover.name,
-    `Precio: ${formatMaskedPrice(mover.price, isAnonymized)}`,
-    `Tu PnL desde la compra: ${formatMaskedPnl(mover.pnlEur, isAnonymized)} (${formatMaskedPercentage(mover.pnlPct, isAnonymized)})`,
+    mover.asset_name,
+    `Precio: ${formatMaskedPrice(figures.price_eur, isAnonymized)}`,
+    `Tu PnL desde la compra: ${formatMaskedPnl(figures.pnl_eur, isAnonymized)} (${formatMaskedPercentage(figures.pnl_percentage, isAnonymized)})`,
     'Pulsa para ver su ficha',
   ].join('\n');
 }
@@ -77,22 +78,24 @@ const UNCONFIRMED_HELP =
 const LIST_ROW = 'grid grid-cols-[0.5rem_minmax(0,1fr)_auto_4.75rem] items-center gap-2.5';
 
 /** Dos listas, una línea por activo: a la izquierda lo que sube y a la derecha lo que baja. */
-const MoversList: React.FC<ViewProps> = ({ groups, onSelect, isAnonymized }) => {
+const MoversList: React.FC<ViewProps> = ({ groups, onSelect, isAnonymized, valuationMode }) => {
   const mask = privacyClass(isAnonymized);
+  const rowsOf = (side: 'up' | 'down') =>
+    groups.flatMap(({ kind, movers }) => movers[side].map((mover) => ({ ...mover, kind })));
   const columns = [
     {
       label: 'Suben',
       icon: TrendingUp,
       color: 'text-emerald-400',
       empty: 'Ninguna subida',
-      rows: groups.flatMap((g) => g.movers.up).sort((a, b) => b.pct - a.pct),
+      rows: rowsOf('up').sort((a, b) => b.pct - a.pct),
     },
     {
       label: 'Bajan',
       icon: TrendingDown,
       color: 'text-rose-400',
       empty: 'Ninguna bajada',
-      rows: groups.flatMap((g) => g.movers.down).sort((a, b) => a.pct - b.pct),
+      rows: rowsOf('down').sort((a, b) => a.pct - b.pct),
     },
   ];
 
@@ -112,24 +115,24 @@ const MoversList: React.FC<ViewProps> = ({ groups, onSelect, isAnonymized }) => 
             <ul className="divide-y divide-zinc-800/60 border-t border-zinc-800/60">
               {rows.length === 0 && <li className="py-3 text-xs text-zinc-500">{empty}</li>}
               {rows.map((mover) => (
-                <li key={`${mover.kind}-${mover.name}`}>
+                <li key={`${mover.kind}-${mover.asset_key}`}>
                   <button
                     type="button"
-                    onClick={() => onSelect(mover)}
-                    title={moverTitle(mover, isAnonymized)}
+                    onClick={() => onSelect(mover.kind, mover)}
+                    title={moverTitle(mover, valuationMode, isAnonymized)}
                     className={`${LIST_ROW} w-full py-2 text-left hover:bg-surface-hover transition-colors cursor-pointer`}
                   >
                     <Dot kind={mover.kind} />
                     <span className="min-w-0">
-                      <span className="block font-medium text-zinc-100 line-clamp-2">{mover.name}</span>
-                      {mover.opposingSteamPct !== null && (
+                      <span className="block font-medium text-zinc-100 line-clamp-2">{mover.asset_name}</span>
+                      {mover.opposing_steam_pct !== null && (
                         <span className="block text-2xs text-amber-400" title={UNCONFIRMED_HELP}>
-                          {unconfirmedText(mover.opposingSteamPct)}
+                          {unconfirmedText(mover.opposing_steam_pct)}
                         </span>
                       )}
                     </span>
                     <span className={`text-xs text-zinc-400 whitespace-nowrap ${mask}`}>
-                      {formatMaskedPnl(mover.changeEur, isAnonymized)}
+                      {formatMaskedPnl(mover[valuationMode].change_eur, isAnonymized)}
                     </span>
                     <span className={`text-right font-semibold whitespace-nowrap ${color} ${mask}`}>
                       {formatMaskedPercentage(mover.pct, isAnonymized)}
@@ -155,7 +158,7 @@ const MoversList: React.FC<ViewProps> = ({ groups, onSelect, isAnonymized }) => 
 };
 
 /** Barras a ambos lados del cero, con la misma escala en cripto y skins para poder compararlas. */
-const MoversBars: React.FC<ViewProps> = ({ groups, onSelect, isAnonymized }) => {
+const MoversBars: React.FC<ViewProps> = ({ groups, onSelect, isAnonymized, valuationMode }) => {
   const all = groups.flatMap((g) => [...g.movers.up, ...g.movers.down]);
   const highest = Math.max(0, ...all.map((m) => m.pct));
   const lowest = Math.max(0, ...all.map((m) => -m.pct));
@@ -171,24 +174,24 @@ const MoversBars: React.FC<ViewProps> = ({ groups, onSelect, isAnonymized }) => 
               <h4 className="text-xs font-semibold text-zinc-200">{title}</h4>
               <span className="text-2xs text-zinc-400">{note}</span>
             </div>
-            {rows.length === 0 && movers.hasData && (
+            {rows.length === 0 && movers.has_data && (
               <p className="py-3 text-xs text-zinc-500">Ningún cambio</p>
             )}
             {rows.map((mover) => (
               <button
-                key={mover.name}
+                key={mover.asset_key}
                 type="button"
-                onClick={() => onSelect(mover)}
-                title={moverTitle(mover, isAnonymized)}
+                onClick={() => onSelect(kind, mover)}
+                title={moverTitle(mover, valuationMode, isAnonymized)}
                 className="w-full h-8 grid grid-cols-[6.5rem_minmax(0,1fr)] sm:grid-cols-[11rem_minmax(0,1fr)] items-center gap-3 text-left hover:bg-surface-hover transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-1.5 min-w-0">
-                  <span className="truncate font-medium text-zinc-100">{mover.name}</span>
-                  {mover.opposingSteamPct !== null && (
+                  <span className="truncate font-medium text-zinc-100">{mover.asset_name}</span>
+                  {mover.opposing_steam_pct !== null && (
                     <span
                       role="img"
-                      aria-label={unconfirmedText(mover.opposingSteamPct)}
-                      title={`${unconfirmedText(mover.opposingSteamPct)}. ${UNCONFIRMED_HELP}`}
+                      aria-label={unconfirmedText(mover.opposing_steam_pct)}
+                      title={`${unconfirmedText(mover.opposing_steam_pct)}. ${UNCONFIRMED_HELP}`}
                       className="shrink-0 text-amber-400"
                     >
                       <TriangleAlert className="w-3.5 h-3.5" />
@@ -230,12 +233,7 @@ function readSavedView(): MoversView {
 }
 
 interface PriceMoversCardProps {
-  cryptos: CryptoInvestment[];
-  skins: SkinInvestment[];
-  /** Día con el que se comparan las skins en la vista de 24 h. */
-  previousDay: string | null;
-  /** Primer día con precios de skins guardados. */
-  historySince: string | null;
+  data: PortfolioResponse;
   onOpenAsset: (asset: AssetRef) => void;
   isAnonymized: boolean;
   valuationMode: ValuationMode;
@@ -243,10 +241,7 @@ interface PriceMoversCardProps {
 
 /** Activos de la cartera cuyo precio más ha subido y bajado, en lista o en barras. */
 export const PriceMoversCard: React.FC<PriceMoversCardProps> = ({
-  cryptos,
-  skins,
-  previousDay,
-  historySince,
+  data,
   onOpenAsset,
   isAnonymized,
   valuationMode,
@@ -255,32 +250,30 @@ export const PriceMoversCard: React.FC<PriceMoversCardProps> = ({
   const [view, setView] = useState<MoversView>(readSavedView);
   const { days } = PERIODS.find((p) => p.id === period)!;
 
-  const groups = useMemo(() => {
-    const cryptoMovers = getCryptoMovers(cryptos, period, valuationMode);
-    const skinMovers = getSkinMovers(skins, period, valuationMode);
-    const skinsReference = days > 1 || !previousDay ? `en ${days} días` : formatSince(previousDay);
-    const all: MoversGroup[] = [
-      {
-        kind: 'crypto',
-        title: 'Cripto',
-        movers: cryptoMovers,
-        note: !cryptoMovers.hasData
-          ? 'sin datos de CoinGecko por ahora'
-          : days === 1
-          ? 'en las últimas 24 h'
-          : `en ${days} días`,
-      },
-      {
-        kind: 'skins',
-        title: 'CS Skins',
-        movers: skinMovers,
-        note: skinMovers.hasData
-          ? `${skinsReference}, cambios de ${formatPrice(MIN_SKIN_CHANGE_EUR)} o más`
-          : skinsWithoutData(historySince, days),
-      },
-    ];
-    return all.filter((g) => (g.kind === 'crypto' ? cryptos : skins).length > 0);
-  }, [cryptos, skins, period, days, previousDay, historySince, valuationMode]);
+  const { crypto, skins } = data.price_movers[period]!; // el servidor manda todos los períodos
+  const skinsReference =
+    days > 1 || !data.previous_day ? `en ${days} días` : formatSince(data.previous_day);
+  const all: MoversGroup[] = [
+    {
+      kind: 'crypto',
+      title: 'Cripto',
+      movers: crypto,
+      note: !crypto.has_data
+        ? 'sin datos de CoinGecko por ahora'
+        : days === 1
+        ? 'en las últimas 24 h'
+        : `en ${days} días`,
+    },
+    {
+      kind: 'skins',
+      title: 'CS Skins',
+      movers: skins,
+      note: skins.has_data
+        ? `${skinsReference}, cambios de ${formatPrice(data.min_skin_change_eur)} o más`
+        : skinsWithoutData(data.history_since, days),
+    },
+  ];
+  const groups = all.filter(({ kind }) => (kind === 'crypto' ? data.cryptos : data.skins).length > 0);
 
   const nextView: MoversView = view === 'list' ? 'bars' : 'list';
   const NextIcon = nextView === 'bars' ? ChartBar : List;
@@ -297,9 +290,10 @@ export const PriceMoversCard: React.FC<PriceMoversCardProps> = ({
 
   const viewProps: ViewProps = {
     groups,
-    onSelect: ({ kind, assetKey }) =>
-      onOpenAsset({ type: kind === 'crypto' ? 'crypto' : 'skin', key: assetKey }),
+    onSelect: (kind, mover) =>
+      onOpenAsset({ type: kind === 'crypto' ? 'crypto' : 'skin', key: mover.asset_key }),
     isAnonymized,
+    valuationMode,
   };
 
   if (groups.length === 0) return null;

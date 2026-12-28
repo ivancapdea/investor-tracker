@@ -29,8 +29,9 @@ import {
   pnlColor,
   privacyClass,
 } from '../../utils/formatters';
+import type { AssetRef } from '../../utils/useRoute';
 import { AlertList } from '../alerts/AlertList';
-import type { AssetDetail, AssetLot } from './assetDetail';
+import type { AssetDetail } from './assetDetail';
 import { PriceHistoryChart } from './PriceHistoryChart';
 import { usePriceHistory } from './usePriceHistory';
 
@@ -116,51 +117,56 @@ export function AssetPage<Item extends AssetItem>({
   onDelete,
   onAlertsChanged,
 }: AssetPageProps<Item>) {
-  const { ref, name, lots, amount, investedEur, valueEur, priceEur, historyFactor, change } = detail;
+  const { asset, name, lots } = detail;
+  const { amount, total_invested_eur: investedEur, average_cost_eur: averageCost } = asset;
+  const {
+    price_eur: priceEur,
+    value_eur: valueEur,
+    pnl_eur: pnlEur,
+    pnl_percentage: totalPnlPct,
+    break_even_percentage: breakEvenPct,
+  } = asset[valuationMode];
+  const change = (lots.find((lot) => lot.gross.price_eur > 0) ?? lots[0]).price_changes['1d'];
+  const ref: AssetRef = { type: asset.asset_type, key: asset.asset_key };
   const isCrypto = ref.type === 'crypto';
   const isNet = valuationMode === 'net';
   const mask = privacyClass(isAnonymized);
   const hasPrice = priceEur > 0;
-  const averageCost = investedEur / amount;
-  const pnlEur = valueEur - investedEur;
-  const newest = lots[0].item;
-  const isStale = lots.some(({ item }) => item.price_stale);
+  const newest = lots[0];
+  const isStale = lots.some((lot) => lot.price_stale);
 
-  const buyDates = lots.flatMap(({ item }) => (item.buy_date ? [item.buy_date] : []));
+  const buyDates = lots.flatMap((lot) => (lot.buy_date ? [lot.buy_date] : []));
   const { history, errorMessage, retry } = usePriceHistory(ref, buyDates.at(-1) ?? null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
-  const livePrice = isCrypto && hasPrice && !isStale ? detail.marketPriceEur : null;
+  const livePrice = isCrypto && hasPrice && !isStale ? priceEur : null;
   // Precio bruto o neto, igual que los importes
   const points = useMemo(() => {
-    const prices = new Map(history?.points);
+    const prices = new Map(history?.points.map(([day, gross, net]) => [day, isNet ? net : gross]));
     // El último punto es el precio actual. En skins no: es una oferta, y el histórico son ventas
     if (prices.size > 0 && livePrice !== null) {
       prices.set(new Date().toISOString().slice(0, 10), livePrice);
     }
-    return [...prices].map(([day, price]): [string, number] => [day, price * historyFactor]);
-  }, [history, livePrice, historyFactor]);
+    return [...prices];
+  }, [history, livePrice, isNet]);
 
   const purchases = useMemo(
     () =>
-      lots.flatMap(({ item, buyPriceEur }) =>
-        item.buy_date
-          ? [{ id: item.id, day: item.buy_date, amount: item.amount, priceEur: buyPriceEur }]
-          : []
+      lots.flatMap(({ id, buy_date: day, amount, buy_price_eur: priceEur }) =>
+        day ? [{ id, day, amount, priceEur }] : []
       ),
     [lots]
   );
 
-  const pcts = hasPrice ? lots.flatMap((lot) => (lot.pnlPct === null ? [] : [lot.pnlPct])) : [];
+  const pcts = hasPrice ? lots.map((lot) => lot[valuationMode].pnl_percentage) : [];
   const highest = Math.max(0, ...pcts);
   const lowest = Math.max(0, ...pcts.map((pct) => -pct));
 
   let Icon: LucideIcon | null = null;
   if (!isCrypto) Icon = detail.isContainer ? Box : Crosshair;
-  const breakEvenPct = hasPrice && investedEur > 0 ? (investedEur / valueEur - 1) * 100 : null;
   const isLosing = breakEvenPct !== null && breakEvenPct > 0;
 
-  const purchaseDate = ({ item }: AssetLot<Item>) =>
+  const purchaseDate = (item: Item) =>
     item.buy_date ? (
       <span className="font-medium text-zinc-100 whitespace-nowrap">{formatDay(item.buy_date)}</span>
     ) : (
@@ -210,7 +216,7 @@ export function AssetPage<Item extends AssetItem>({
               <span className={mask}>
                 {hasPrice ? formatMaskedPrice(priceEur, isAnonymized) : 'Sin cotización'}
               </span>
-              <StalePriceMark items={lots.map(({ item }) => item)} />
+              <StalePriceMark items={lots} />
             </div>
             <div className="text-xs text-zinc-400">
               {change && (
@@ -301,7 +307,7 @@ export function AssetPage<Item extends AssetItem>({
           valueColor={hasPrice ? pnlColor(pnlEur) : undefined}
           detail={
             hasPrice && investedEur > 0
-              ? `${formatMaskedPercentage((pnlEur / investedEur) * 100, isAnonymized)} sobre lo invertido`
+              ? `${formatMaskedPercentage(totalPnlPct, isAnonymized)} sobre lo invertido`
               : 'sin vender'
           }
           isAnonymized={isAnonymized}
@@ -340,16 +346,16 @@ export function AssetPage<Item extends AssetItem>({
             <span className="pl-3">Rentabilidad</span>
           </div>
           <ul className="divide-y divide-zinc-800/60">
-            {lots.map((lot, index) => {
-              const { item, buyPriceEur, pnlPct } = lot;
-              const lotPnl = lot.valueEur - item.total_invested_eur;
+            {lots.map((item, index) => {
+              const { value_eur: lotValue, pnl_eur: lotPnl, pnl_percentage: pnlPct } = item[valuationMode];
+              const hadCost = item.total_invested_eur > 0;
               const units = `${formatAmount(item.amount, 6)} u.`;
               const price = (
-                <span className={mask}>{formatMaskedPrice(buyPriceEur, isAnonymized)}</span>
+                <span className={mask}>{formatMaskedPrice(item.buy_price_eur, isAnonymized)}</span>
               );
               const value = (
                 <span className={`font-semibold text-zinc-100 ${mask}`}>
-                  {hasPrice ? formatMaskedCurrency(lot.valueEur, isAnonymized) : '—'}
+                  {hasPrice ? formatMaskedCurrency(lotValue, isAnonymized) : '—'}
                 </span>
               );
               const pnl = hasPrice && (
@@ -367,7 +373,7 @@ export function AssetPage<Item extends AssetItem>({
                   className={`${LOT_ROW} gap-y-2 -mx-2 px-2 py-2.5 lg:py-0 lg:h-11 rounded-lg text-xs sm:text-sm text-zinc-300 hover:bg-surface-hover transition-colors`}
                 >
                   <div className="min-w-0">
-                    {purchaseDate(lot)}
+                    {purchaseDate(item)}
                     <div className="text-xs text-zinc-400 lg:hidden">
                       {units} a {price}
                     </div>
@@ -380,7 +386,7 @@ export function AssetPage<Item extends AssetItem>({
                   </div>
                   <span className="hidden lg:block text-right">{pnl}</span>
                   <div className="order-last lg:order-none col-span-3 lg:col-span-1 lg:pl-3">
-                    {hasPrice && pnlPct !== null && (
+                    {hasPrice && hadCost && (
                       <DivergingBar
                         pct={pnlPct}
                         lowest={lowest}
@@ -389,7 +395,7 @@ export function AssetPage<Item extends AssetItem>({
                         isAnonymized={isAnonymized}
                       />
                     )}
-                    {pnlPct === null && <span className="text-xs text-zinc-500">Sin coste</span>}
+                    {!hadCost && <span className="text-xs text-zinc-500">Sin coste</span>}
                   </div>
                   <div className="text-right">
                     <InvestmentActionMenu

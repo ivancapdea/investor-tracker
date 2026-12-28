@@ -1,46 +1,16 @@
-import type { CryptoInvestment, SkinInvestment } from '../../types/api';
-import type { ValuationMode } from '../../types/investments';
-import {
-  applySkinFee,
-  formatAmount,
-  getCryptoValuationPrice,
-  getCryptoValue,
-  getEffectiveSkinPrice,
-  getSkinValuationPrice,
-  getSkinValue,
-} from '../../utils/formatters';
-import type { AssetRef } from '../../utils/useRoute';
-
-/** Una compra, con su valor según el modo de valoración. */
-export interface AssetLot<Item> {
-  item: Item;
-  buyPriceEur: number;
-  valueEur: number;
-  /** null si no costó nada. */
-  pnlPct: number | null;
-}
+import type { Asset, CryptoInvestment, SkinInvestment } from '../../types/api';
+import { formatAmount } from '../../utils/formatters';
 
 /** Lo que muestra la ficha, igual para criptomonedas y skins. */
 export interface AssetDetail<Item> {
-  ref: AssetRef;
+  asset: Asset;
   name: string;
   subtitle: string;
   /** Caja, cápsula o paquete: usa otro icono. */
   isContainer: boolean;
   /** De la compra más reciente a la más antigua; al final, las que no tienen fecha. */
-  lots: AssetLot<Item>[];
-  amount: number;
-  investedEur: number;
-  valueEur: number;
-  /** Precio de mercado y precio según el modo de valoración; 0 si no hay cotización. */
-  marketPriceEur: number;
-  priceEur: number;
-  /** Lo que queda de cada euro del histórico de precios según el modo de valoración. */
-  historyFactor: number;
-  change: CryptoInvestment['price_changes']['1d'];
+  lots: Item[];
 }
-
-type Item = CryptoInvestment | SkinInvestment;
 
 /** Tipo de artículo cuando no es un arma con desgaste. */
 export function containerKind(name: string): string | null {
@@ -60,60 +30,26 @@ export function describeSkins(skins: SkinInvestment[]): string {
   return `${kind} · ${floats.length > 1 ? 'Float medio' : 'Float'} ${formatAmount(average, 4)}`;
 }
 
-function summarize<T extends Item>(items: T[], valueOf: (item: T) => number) {
-  const sum = (pick: (item: T) => number) => items.reduce((total, item) => total + pick(item), 0);
-  return {
-    lots: items
-      .map((item) => {
-        const valueEur = valueOf(item);
-        return {
-          item,
-          buyPriceEur: item.buy_price_eur,
-          valueEur,
-          pnlPct:
-            item.total_invested_eur > 0 ? (valueEur / item.total_invested_eur - 1) * 100 : null,
-        };
-      })
-      .sort((a, b) => (b.item.buy_date ?? '').localeCompare(a.item.buy_date ?? '')),
-    amount: sum((item) => item.amount),
-    investedEur: sum((item) => item.total_invested_eur),
-    valueEur: sum(valueOf),
-  };
-}
+const newestFirst = <Item extends { buy_date: string | null }>(lots: Item[]) =>
+  lots.toSorted((a, b) => (b.buy_date ?? '').localeCompare(a.buy_date ?? ''));
 
-export function getCryptoDetail(
-  cryptos: CryptoInvestment[],
-  mode: ValuationMode
-): AssetDetail<CryptoInvestment> {
-  const quoted = cryptos.find((c) => c.current_price_eur > 0) ?? cryptos[0];
+export function getCryptoDetail(asset: Asset, cryptos: CryptoInvestment[]): AssetDetail<CryptoInvestment> {
   return {
-    ...summarize(cryptos, (c) => getCryptoValue(c, mode)),
-    ref: { type: 'crypto', key: quoted.asset_key },
-    name: quoted.symbol.trim().toUpperCase(),
-    subtitle: quoted.asset_key,
+    asset,
+    name: asset.asset_name,
+    subtitle: asset.asset_key,
     isContainer: false,
-    marketPriceEur: quoted.current_price_eur,
-    priceEur: getCryptoValuationPrice(quoted.current_price_eur, mode),
-    historyFactor: getCryptoValuationPrice(1, mode),
-    change: quoted.price_changes['1d'],
+    lots: newestFirst(cryptos),
   };
 }
 
-export function getSkinDetail(
-  skins: SkinInvestment[],
-  mode: ValuationMode
-): AssetDetail<SkinInvestment> {
-  const quoted = skins.find((s) => getEffectiveSkinPrice(s) > 0) ?? skins[0];
+export function getSkinDetail(asset: Asset, skins: SkinInvestment[]): AssetDetail<SkinInvestment> {
+  const { market_hash_name: name, wear } = skins[0];
   return {
-    ...summarize(skins, (s) => getSkinValue(s, mode)),
-    ref: { type: 'skin', key: quoted.asset_key },
-    name: quoted.market_hash_name,
+    asset,
+    name,
     subtitle: describeSkins(skins),
-    isContainer: !quoted.wear && containerKind(quoted.market_hash_name) !== null,
-    marketPriceEur: getEffectiveSkinPrice(quoted),
-    priceEur: getSkinValuationPrice(quoted, mode),
-    // Son ventas de CSFloat, aunque el precio actual venga de otro mercado
-    historyFactor: mode === 'net' ? applySkinFee(1, 'csfloat') : 1,
-    change: quoted.price_changes['1d'],
+    isContainer: !wear && containerKind(name) !== null,
+    lots: newestFirst(skins),
   };
 }

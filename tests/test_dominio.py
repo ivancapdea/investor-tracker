@@ -1,9 +1,7 @@
 """Reglas de cálculo sin base de datos, red ni reloj: cada una se comprueba con números."""
-import json
 import unittest
 from datetime import date, datetime, timedelta
 from decimal import Decimal as D
-from pathlib import Path
 
 from dominio.comisiones import after_fee
 from dominio.compras import unit_cost_eur, usd_price, whole_units
@@ -67,10 +65,9 @@ class SaleTests(unittest.TestCase):
 
 class FeeTests(unittest.TestCase):
     def test_comision_de_cada_mercado(self):
-        """Los mismos casos que frontend/src/utils/comisiones.test.ts: el servidor y la página deben coincidir."""
-        for case in json.loads(Path(__file__).with_name("comisiones.json").read_text(encoding="utf-8")):
-            with self.subTest(case["market"]):
-                self.assertAlmostEqual(after_fee(exact(case["price"]), case["market"]), exact(case["net"]), 10)
+        for market, price, net in (("crypto", 100, "99.8"), ("csfloat", 100, "98"), ("steam", 115, "100"), ("external", 100, "95"), ("none", 100, "100")):
+            with self.subTest(market):
+                self.assertAlmostEqual(after_fee(exact(price), market), exact(net), 10)
 
 
 class PriceTests(unittest.TestCase):

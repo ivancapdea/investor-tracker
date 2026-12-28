@@ -26,6 +26,7 @@ import {
   todayIso,
   toInputValue,
 } from '../utils/formatters';
+import { estimateSale } from '../utils/saleEstimate';
 import { useDelayedClose } from '../utils/useDelayedClose';
 import type { RegistrarVenta } from '../types/api';
 
@@ -90,28 +91,12 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
       return null;
     }
 
-    // Crypto se vende en USD; las skins, en EUR
-    const totalRevenueNative = parsedPrice * parsedAmount;
-    const totalRevenueEur =
-      item.tipo === 'crypto' ? totalRevenueNative * usdEurRate : totalRevenueNative;
-
-    // Mismo cálculo que el backend: la comisión de compra se reparte por unidades vendidas
-    const costEur = item.buy_price_eur * parsedAmount + (item.fee_eur * parsedAmount) / item.amount;
-    const pnlEur = totalRevenueEur - sellFee - costEur;
-    const pnlPercentage = costEur > 0 ? (pnlEur / costEur) * 100 : 0;
-    const remainingAmount = Math.max(0, item.amount - parsedAmount);
-
-    return {
-      parsedAmount,
-      parsedPrice,
-      sellFee,
-      totalRevenueNative,
-      totalRevenueEur,
-      pnlEur,
-      pnlPercentage,
-      remainingAmount,
-      isTotalLiquidation: remainingAmount === 0,
-    };
+    const estimate = estimateSale(
+      item,
+      { amount: parsedAmount, price: parsedPrice, feeEur: sellFee },
+      usdEurRate
+    );
+    return { parsedAmount, parsedPrice, sellFee, ...estimate };
   }, [item, amountSold, sellPrice, feeEur, usdEurRate]);
 
   // Botón rápido de porcentaje
@@ -353,10 +338,10 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
               <div className="flex items-center justify-between text-xs border-b border-zinc-800 pb-2">
                 <span className="text-zinc-400">Total a percibir (bruto):</span>
                 <span className="tabular-nums font-bold text-zinc-100">
-                  {formatCurrency(preview.totalRevenueEur)}
+                  {formatCurrency(preview.receivedEur)}
                   {item.tipo === 'crypto' && (
                     <span className="text-zinc-500 font-normal ml-1">
-                      ({formatCurrency(preview.totalRevenueNative, 'USD')})
+                      ({formatCurrency(preview.received, 'USD')})
                     </span>
                   )}
                 </span>
@@ -394,10 +379,10 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
               <div className="flex items-center justify-between text-2xs pt-1 text-zinc-400">
                 <span>Posición restante:</span>
                 <span className="tabular-nums text-zinc-300">
-                  {preview.isTotalLiquidation ? (
+                  {preview.remaining === 0 ? (
                     <span className="text-amber-400 font-semibold">Liquidación total (0 u.)</span>
                   ) : (
-                    `${formatAmount(preview.remainingAmount)} u.`
+                    `${formatAmount(preview.remaining)} u.`
                   )}
                 </span>
               </div>

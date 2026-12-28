@@ -1,9 +1,9 @@
-"""
-Comisión que se queda cada mercado al vender. La página hace la misma cuenta en frontend/src/utils/formatters.ts:
-los dos lados se comprueban con los casos de tests/comisiones.json.
-"""
+"""Comisión que se queda cada mercado al vender."""
 
 from decimal import Decimal
+
+# Valoración bruta y neta, la que descuenta la comisión de venta
+MODES = ("gross", "net")
 
 # Parte del precio que recibe quien vende
 _NET = {
@@ -17,3 +17,8 @@ _NET = {
 def after_fee(price: Decimal, market: str) -> Decimal:
     """Lo que se recibe al vender a ese precio. Sin comisión conocida, el precio completo."""
     return price * _NET.get(market, 1)
+
+
+def valued(price: Decimal, market: str, mode: str) -> Decimal:
+    """El precio según la valoración, una de MODES."""
+    return after_fee(price, market) if mode == "net" else price

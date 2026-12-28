@@ -12,7 +12,6 @@ from sqlalchemy import text
 from database import PortfolioSnapshot, PriceAlert, PriceHistory, StablecoinBalance, portfolio_session
 from dominio.activos import asset_key
 from dominio.decimales import json_number, shown
-from dominio.ventas import amount_received
 from routers.cartera import CurrentPortfolio
 from services.exchange import usd_to_eur
 from services.ledger import load_lots, load_movements, load_quotes
@@ -169,10 +168,10 @@ def export_csv(portfolio: CurrentPortfolio, scope: Literal["active", "trades"] =
                     c["buy_date"] or "",
                     c["fee_eur"],
                     shown(c["total_invested_eur"]),
-                    shown(c["current_price_eur"], 10) or "",  # sin cotización, el valor es el coste
-                    shown(c["total_value_eur"]),
-                    shown(c["pnl_eur"]),
-                    shown(c["pnl_percentage"]),
+                    shown(c["gross"]["price_eur"], 10) or "",  # sin cotización, el valor es el coste
+                    shown(c["gross"]["value_eur"]),
+                    shown(c["gross"]["pnl_eur"]),
+                    shown(c["gross"]["pnl_percentage"]),
                 ])
 
             for b in build_stablecoins(session, fx_rate):
@@ -210,10 +209,10 @@ def export_csv(portfolio: CurrentPortfolio, scope: Literal["active", "trades"] =
                     s["buy_date"] or "",
                     s["fee_eur"],
                     shown(s["total_invested_eur"]),
-                    s["price_real_eur"] or "",
-                    shown(s["total_value_eur"]),
-                    shown(s["pnl_eur"]),
-                    shown(s["pnl_percentage"]),
+                    s["gross"]["price_eur"] or "",
+                    shown(s["gross"]["value_eur"]),
+                    shown(s["gross"]["pnl_eur"]),
+                    shown(s["gross"]["pnl_percentage"]),
                 ])
 
             filename = f"cartera_activa_{today_str}.csv"
@@ -245,7 +244,7 @@ def export_csv(portfolio: CurrentPortfolio, scope: Literal["active", "trades"] =
                     t["amount_sold"],
                     shown(t["buy_price_eur"], 10),
                     shown(t["sell_price_eur"], 10),
-                    shown(amount_received(t["sell_price_eur"], t["amount_sold"])),
+                    shown(t["received_eur"]),
                     shown(t["fees_eur"], 4),
                     t["buy_date"] or "",
                     shown(t["pnl_eur"]),

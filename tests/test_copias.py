@@ -164,9 +164,9 @@ class OldFormatTests(CopyTestCase):
         self.assertEqual([r.json()[k] for k in ("cryptos", "skins", "realized_trades", "portfolio_snapshots", "warning")], [1, 1, 2, 1, None])
         data = self.client.get("/api/inversiones?passive=true").json()
         [coin], [skin] = data["cryptos"], data["skins"]
-        self.assertEqual((str(coin["amount"]), coin["buy_price_eur"], coin["buy_fx_estimated"], coin["current_price_eur"]),
+        self.assertEqual((str(coin["amount"]), coin["buy_price_eur"], coin["buy_fx_estimated"], coin["gross"]["price_eur"]),
                          ("0.12345678901234568", 90, True, 135))
-        self.assertEqual((skin["amount"], skin["total_invested_eur"], skin["buy_date"], skin["price_real_eur"], skin["external_prices"]),
+        self.assertEqual((skin["amount"], skin["total_invested_eur"], skin["buy_date"], skin["gross"]["price_eur"], skin["external_prices"]),
                          (3, 31.5, "2024-01-02", 12, {"DMarket": 11}))
         self.assertEqual([(t["asset_name"], t["pnl_eur"], t["fees_eur"], t["sold_at"]) for t in data["realized_trades"]],
                          [("Otra", 1, 0, "2024-03-01T12:00:00Z"), ("BTC", 3, 2, "2024-03-01T12:00:00Z")])

@@ -1,5 +1,6 @@
 import { Fragment, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Layers, Scale, Search, ShieldAlert, type LucideIcon } from 'lucide-react';
+import type { Asset, Figures, Totals } from '../types/api';
 import type { ValuationMode } from '../types/investments';
 import { compareSortableValues, toggleSortState, type SortState } from '../utils/sorting';
 import {
@@ -9,7 +10,6 @@ import {
   formatMaskedPnl,
   pnlColor,
   privacyClass,
-  valueOrCost,
 } from '../utils/formatters';
 import { InvestmentActionMenu } from './InvestmentActionMenu';
 import { PnlCell } from './PnlCell';
@@ -19,22 +19,32 @@ import { StalePriceMark } from './StalePriceMark';
 /** Lo que la tabla necesita saber de cada posición guardada. */
 interface AssetItem {
   id: string;
+  asset_key: string;
+  amount: number;
+  total_invested_eur: number;
+  gross: Figures;
+  net: Figures;
   buy_date: string | null;
   price_stale: boolean;
   prices_updated_at: string | null;
 }
 
-/** Una fila: una posición o, en la vista DCA, varios lotes del mismo activo. */
-export interface AssetRow<Item> {
+/** Cómo se presenta una fila: una posición o, en la vista DCA, todas las compras de un activo. */
+export interface AssetLabel<Item> {
   name: string;
   subtitle: ReactNode;
   avatar: ReactNode;
   items: Item[];
-  amount: number;
-  buyPriceEur: number;
-  investedEur: number;
-  valueEur: number;
+  /** El activo completo; null si la fila es una sola posición. */
+  asset: Asset | null;
 }
+
+type AssetRow<Label> = Label & {
+  amount: number;
+  investedEur: number;
+  figures: Figures;
+  hasPrice: boolean;
+};
 
 export interface AssetColumn<Row> {
   id: string;
@@ -43,19 +53,19 @@ export interface AssetColumn<Row> {
   render: (row: Row) => ReactNode;
 }
 
-interface AssetTableProps<Item extends AssetItem, Row extends AssetRow<Item>> {
+interface AssetTableProps<Item extends AssetItem, Label extends AssetLabel<Item>> {
   accent: 'amber' | 'purple';
   icon: LucideIcon;
   title: string;
   items: Item[];
-  /** Construye la fila de una posición o la media ponderada de varios lotes. */
-  buildRow: (items: Item[]) => Row;
-  /** Las posiciones con la misma clave se agrupan en la vista DCA. */
-  groupKey: (item: Item) => string;
+  /** Los mismos activos con todas sus compras juntas, para la vista DCA. */
+  assets: Asset[];
+  totals: Totals;
+  describe: (items: Item[], asset: Asset | null) => Label;
   matches: (item: Item, term: string) => boolean;
   searchPlaceholder: string;
   /** Precio de compra y cotizaciones, lo único que cambia entre tipos de activo. */
-  priceColumns: AssetColumn<Row>[];
+  priceColumns: AssetColumn<Label>[];
   extraSummary?: ReactNode;
   /** Botones propios del tipo de activo, junto a la vista DCA. */
   actions?: ReactNode;
@@ -94,11 +104,7 @@ const CELL = 'px-2 xl:px-3 first:pl-4';
 // Fija a la derecha: su fondo opaco debe coincidir siempre con el de la fila
 const ACTION_CELL = 'w-12 px-1.5 text-center sticky right-0 z-10 transition-colors';
 
-const pnlOf = (row: AssetRow<unknown>) => row.valueEur - row.investedEur;
-const pnlPctOf = (row: AssetRow<unknown>) =>
-  row.investedEur > 0 ? (pnlOf(row) / row.investedEur) * 100 : 0;
-
-/** Un valor 0 significa que ningún mercado da precio: no se muestra como una pérdida del 100 %. */
+/** Ningún mercado da precio: su valor es el coste y no se muestra. */
 const NO_PRICE = (
   <span className="text-zinc-500" title="Sin cotización">
     —
@@ -106,13 +112,14 @@ const NO_PRICE = (
 );
 
 /** Tabla común de posiciones: resumen, búsqueda, vista DCA, ordenación y menú de acciones. */
-export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
+export function AssetTable<Item extends AssetItem, Label extends AssetLabel<Item>>({
   accent,
   icon: Icon,
   title,
   items,
-  buildRow,
-  groupKey,
+  assets,
+  totals,
+  describe,
   matches,
   searchPlaceholder,
   priceColumns,
@@ -126,7 +133,8 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
   onSell,
   onCreateAlert,
   onDelete,
-}: AssetTableProps<Item, Row>) {
+}: AssetTableProps<Item, Label>) {
+  type Row = AssetRow<Label>;
   const [searchTerm, setSearchTerm] = useState('');
   const [isGrouped, setIsGrouped] = useState(false);
   const [sortState, setSortState] = useState<SortState<string> | null>(null);
@@ -155,11 +163,11 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
     {
       id: 'value',
       label: isNet ? 'Valor neto' : 'Valor',
-      sortValue: (row) => row.valueEur,
+      sortValue: (row) => (row.hasPrice ? row.figures.value_eur : 0),
       render: (row) =>
-        row.valueEur > 0 ? (
+        row.hasPrice ? (
           <span className={`font-semibold text-zinc-100 ${mask}`}>
-            {formatMaskedCurrency(row.valueEur, isAnonymized)}
+            {formatMaskedCurrency(row.figures.value_eur, isAnonymized)}
           </span>
         ) : (
           NO_PRICE
@@ -168,10 +176,14 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
     {
       id: 'pnl',
       label: 'PnL',
-      sortValue: (row) => (row.valueEur > 0 ? pnlOf(row) : null),
+      sortValue: (row) => (row.hasPrice ? row.figures.pnl_eur : null),
       render: (row) =>
-        row.valueEur > 0 ? (
-          <PnlCell eur={pnlOf(row)} pct={pnlPctOf(row)} isAnonymized={isAnonymized} />
+        row.hasPrice ? (
+          <PnlCell
+            eur={row.figures.pnl_eur}
+            pct={row.figures.pnl_percentage}
+            isAnonymized={isAnonymized}
+          />
         ) : (
           NO_PRICE
         ),
@@ -181,12 +193,21 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
   const term = searchTerm.trim().toLowerCase();
   const visible = term ? items.filter((item) => matches(item, term)) : items;
 
-  const groups = new Map<string, Item[]>();
-  for (const item of visible) {
-    const key = isGrouped ? groupKey(item) : item.id;
-    groups.set(key, [...(groups.get(key) ?? []), item]);
-  }
-  const rows = [...groups].map(([key, lots]) => ({ key, row: buildRow(lots) }));
+  const buildRow = (lots: Item[], asset: Asset | null): Row => {
+    const { amount, total_invested_eur: investedEur, ...source } = asset ?? lots[0];
+    const figures = source[valuationMode];
+    return { ...describe(lots, asset), amount, investedEur, figures, hasPrice: figures.price_eur > 0 };
+  };
+
+  const visibleKeys = new Set(visible.map((item) => item.asset_key));
+  const rows = isGrouped
+    ? assets
+        .filter((asset) => visibleKeys.has(asset.asset_key))
+        .map((asset) => {
+          const lots = items.filter((item) => item.asset_key === asset.asset_key);
+          return { key: asset.asset_key, row: buildRow(lots, asset) };
+        })
+    : visible.map((item) => ({ key: item.id, row: buildRow([item], null) }));
 
   if (sortState) {
     const sortValue =
@@ -200,12 +221,7 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
     }
   }
 
-  const all = items.map((item) => buildRow([item]));
-  const totalInvested = all.reduce((sum, row) => sum + row.investedEur, 0);
-  const totalValue = all.reduce((sum, row) => sum + valueOrCost(row.valueEur, row.investedEur), 0);
-  const withoutPrice = all.filter((row) => row.valueEur <= 0).length;
-  const totalPnl = totalValue - totalInvested;
-  const totalPnlPct = totalInvested > 0 ? (totalPnl / totalInvested) * 100 : 0;
+  const withoutPrice = items.filter((item) => item[valuationMode].price_eur <= 0).length;
 
   const handleSort = (key: string) => setSortState((prev) => toggleSortState(prev, key));
   const toggleExpanded = (key: string) =>
@@ -251,16 +267,16 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
               {items.length} {items.length === 1 ? 'posición' : 'posiciones'}
               {isGrouped && ` (${rows.length} activos)`} • Inversión:{' '}
               <span className={`font-semibold text-zinc-200 ${mask}`}>
-                {formatMaskedCurrency(totalInvested, isAnonymized)}
+                {formatMaskedCurrency(totals.total_invested_eur, isAnonymized)}
               </span>{' '}
               • {isNet ? 'Valor neto' : 'Valor'}:{' '}
               <span className={`font-semibold text-zinc-200 ${mask}`}>
-                {formatMaskedCurrency(totalValue, isAnonymized)}
+                {formatMaskedCurrency(totals.total_value_eur, isAnonymized)}
               </span>{' '}
               {extraSummary}• PnL:{' '}
-              <span className={`font-semibold ${pnlColor(totalPnl)} ${mask}`}>
-                {formatMaskedPercentage(totalPnlPct, isAnonymized)} (
-                {formatMaskedPnl(totalPnl, isAnonymized)})
+              <span className={`font-semibold ${pnlColor(totals.pnl_eur)} ${mask}`}>
+                {formatMaskedPercentage(totals.pnl_percentage, isAnonymized)} (
+                {formatMaskedPnl(totals.pnl_eur, isAnonymized)})
               </span>
             </p>
           </div>
@@ -429,7 +445,7 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
                   {/* Lotes de un activo agrupado */}
                   {isExpanded &&
                     row.items.map((item, index) => {
-                      const lot = buildRow([item]);
+                      const lot = buildRow([item], null);
                       return (
                         <tr
                           key={item.id}

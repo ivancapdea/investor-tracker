@@ -1,5 +1,4 @@
-import type { CryptoInvestment, SkinInvestment } from '../types/api';
-import type { DayChange, ValuationMode } from '../types/investments';
+import type { CryptoInvestment, DayChange, SkinInvestment } from '../types/api';
 
 /** Fecha local de hoy en formato YYYY-MM-DD, como la espera <input type="date">. */
 export function todayIso(): string {
@@ -234,138 +233,17 @@ export function getFullSkinName(
   return name;
 }
 
-/**
- * Precio real de mercado, calculado por el backend:
- * CSFloat > Steam > mediana de mercados externos > Skinport.
- */
-export function getEffectiveSkinPrice(item: SkinInvestment): number {
-  return item.price_real_eur > 0 ? item.price_real_eur : 0;
-}
-
-/**
- * Descuenta de un precio de skin la comisión de venta de su mercado:
- * CSFloat 2 %, Steam 13,04 % (precio / 1,15) y otros mercados 5 %.
- */
-export function applySkinFee(price: number, source: SkinInvestment['price_source']): number {
-  if (source === 'csfloat') return price * 0.98;
-  if (source === 'steam') return price / 1.15;
-  if (source === 'external') return price * 0.95;
-  return price;
-}
-
-/**
- * Retorna el precio unitario según el modo de valoración ('gross' | 'net').
- */
-export function getSkinValuationPrice(item: SkinInvestment, mode: ValuationMode): number {
-  const price = getEffectiveSkinPrice(item);
-  return mode === 'net' ? applySkinFee(price, item.price_source) : price;
-}
-
-/** Valor de mercado o, mientras no haya cotización, el coste: así no aparece como una pérdida total. */
-export function valueOrCost(value: number, investedEur: number): number {
-  return value > 0 ? value : investedEur;
-}
-
-/** Valor total de una posición de skins. */
-export function getSkinValue(item: SkinInvestment, mode: ValuationMode): number {
-  return valueOrCost(getSkinValuationPrice(item, mode) * item.amount, item.total_invested_eur);
-}
-
-/** Valor total de una compra de criptomonedas. */
-export function getCryptoValue(c: CryptoInvestment, mode: ValuationMode): number {
-  return valueOrCost(getCryptoValuationPrice(c.current_price_eur, mode) * c.amount, c.total_invested_eur);
-}
-
-/**
- * Valor total de una posición con el precio de Steam Market (o el efectivo si no tiene Steam),
- * respetando el modo de valoración Bruto o Neto (precio / 1.15 en Steam Neto).
- */
-export function getSkinSteamValue(item: SkinInvestment, mode: ValuationMode): number {
-  const pSteam =
-    item.precio_steam !== undefined && item.precio_steam !== null && item.precio_steam > 0
-      ? item.precio_steam
-      : item.price_steam_eur > 0
-      ? item.price_steam_eur
-      : 0;
-
-  if (pSteam > 0) {
-    return (mode === 'net' ? pSteam / 1.15 : pSteam) * item.amount;
-  }
-  return getSkinValue(item, mode);
-}
-
 /** Compras cuyo coste en euros usa un cambio aproximado por no tener fecha (o no poder consultarla). */
 export function lacksBuyDate(c: CryptoInvestment): boolean {
   return !c.buy_date || c.buy_fx_estimated;
 }
 
-/** Precio de una criptomoneda; en modo neto descuenta una comisión estimada del 0,2 %. */
-export function getCryptoValuationPrice(price: number, mode: ValuationMode): number {
-  if (price <= 0) return 0;
-  return mode === 'net' ? price * 0.998 : price;
-}
-
-/** Referencia común de las criptomonedas (hace 24 h) y las skins (último día con precios). */
-function dayReference(cryptos: number, skins: number, previousDay: string | null): string {
+/** Con qué se compara la variación de hoy: las criptomonedas, con hace 24 h; las skins, con el último día con precios. */
+export function describeDayChange(
+  { cryptos, skins }: Pick<DayChange, 'cryptos' | 'skins'>,
+  previousDay: string | null
+): string {
   if (skins === 0 || !previousDay) return 'en 24 h';
   const since = formatSince(previousDay);
   return cryptos === 0 || since === 'desde ayer' ? since : `cripto en 24 h, skins ${since}`;
-}
-
-/**
- * Variación de las posiciones actuales: las criptomonedas en 24 h y las skins desde el último día
- * anterior con precios. Las compradas después cuentan desde su precio de compra.
- * Retorna null si aún no hay referencia.
- */
-export function getDayChange(
-  cryptos: CryptoInvestment[],
-  skins: SkinInvestment[],
-  previousDay: string | null,
-  mode: ValuationMode
-): DayChange | null {
-  const positions = [
-    ...cryptos.map((c) => ({
-      type: 'crypto' as const,
-      amount: c.amount,
-      now: getCryptoValuationPrice(c.current_price_eur, mode),
-      before:
-        c.previous_price_eur === null
-          ? null
-          : getCryptoValuationPrice(c.previous_price_eur, mode),
-    })),
-    ...skins.map((s) => ({
-      type: 'skin' as const,
-      amount: s.amount,
-      now: getSkinValuationPrice(s, mode),
-      before:
-        s.previous_price_eur === null
-          ? null
-          : mode === 'net'
-          ? applySkinFee(s.previous_price_eur, s.price_source)
-          : s.previous_price_eur,
-    })),
-  ];
-
-  let valueNow = 0;
-  let valueBefore = 0;
-  let missing = 0;
-  const counted = { crypto: 0, skin: 0 };
-  for (const { type, amount, now, before } of positions) {
-    if (before === null || now <= 0) {
-      missing += 1;
-      continue;
-    }
-    valueNow += now * amount;
-    valueBefore += before * amount;
-    counted[type] += 1;
-  }
-  if (valueBefore <= 0) return null;
-
-  const eur = valueNow - valueBefore;
-  return {
-    eur,
-    pct: (eur / valueBefore) * 100,
-    reference: dayReference(counted.crypto, counted.skin, previousDay),
-    missing,
-  };
 }

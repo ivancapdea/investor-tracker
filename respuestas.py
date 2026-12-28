@@ -101,6 +101,22 @@ class PriceChange(Response):
     steam_pct: Optional[float] = Field(description="La de Steam, para contrastar la de otro mercado de skins")
 
 
+class Result(Response):
+    """Lo que vale algo y lo que se gana con ello."""
+
+    value_eur: Number = Field(description="Sin cotización, el coste")
+    pnl_eur: Number
+    pnl_percentage: Number
+
+
+class Figures(Result):
+    price_eur: Number = Field(description="Precio unitario; 0 sin cotización")
+
+
+class CryptoFigures(Figures):
+    price_usd: Number
+
+
 class _Purchase(Response):
     """Lo común a una compra de cualquier tipo."""
 
@@ -118,9 +134,6 @@ class _Purchase(Response):
     )
     price_changes: dict[ChangePeriod, PriceChange]
     total_invested_eur: Number = Field(description="Coste, con comisiones")
-    total_value_eur: Number
-    pnl_eur: Number
-    pnl_percentage: Number
 
 
 class CryptoInvestment(_Purchase):
@@ -132,8 +145,8 @@ class CryptoInvestment(_Purchase):
     paid_price_eur: Optional[Number] = Field(description="Precio unitario si se registró en euros; null si fue en dólares")
     buy_fx_rate: Optional[Number]
     buy_fx_estimated: bool = Field(description="El cambio USD/EUR de la compra no corresponde a una fecha conocida")
-    current_price_usd: Number
-    current_price_eur: Number
+    gross: CryptoFigures
+    net: CryptoFigures
 
 
 class SkinInvestment(_Purchase):
@@ -145,9 +158,9 @@ class SkinInvestment(_Purchase):
     precio_steam: Optional[Number]
     precio_skinport: Optional[Number]
     external_prices: dict[str, Number]
-    price_steam_eur: Number
-    price_real_eur: Number = Field(description="El que valora la skin; 0 si ningún mercado lo da")
-    price_source: SkinPriceSource
+    price_source: SkinPriceSource = Field(description="De dónde sale el precio que la valora")
+    gross: Figures
+    net: Figures
 
 
 class StablecoinBalance(Response):
@@ -168,6 +181,7 @@ class RealizedTrade(Response):
     amount_sold: Number
     buy_price_eur: Number
     sell_price_eur: Number
+    received_eur: Number = Field(description="Precio por unidades, sin descontar comisiones")
     pnl_eur: Number
     pnl_percentage: Number
     buy_date: Optional[str]
@@ -188,12 +202,111 @@ class TrashedPurchase(Response):
     purge_at: str = Field(description="Cuándo se eliminará sola definitivamente")
 
 
+class AssetFigures(Figures):
+    price_usd: Optional[Number] = Field(None, description="Solo en criptomonedas")
+    break_even_percentage: Optional[Number] = Field(
+        description="Cuánto tiene que variar el precio para recuperar el coste; null sin cotización"
+    )
+
+
+class Asset(Response):
+    """Un activo con todas sus compras."""
+
+    asset_type: AssetType
+    asset_key: str
+    asset_name: str
+    amount: Number
+    buy_price_eur: Number = Field(description="Precio medio de compra, sin comisiones")
+    buy_price_usd: Optional[Number] = Field(description="El mismo en USD; null en skins")
+    average_cost_eur: Number = Field(description="Coste medio de una unidad, con comisiones")
+    total_invested_eur: Number
+    gross: AssetFigures
+    net: AssetFigures
+
+
+class Totals(Response):
+    total_value_eur: Number
+    total_invested_eur: Number
+    pnl_eur: Number
+    pnl_percentage: Number
+
+
+class SummaryGroup(Totals):
+    allocation_percentage: Number = Field(description="Parte del valor de la cartera")
+
+
+class DayChange(Response):
+    """Cuánto ha cambiado el valor de las compras actuales: en 24 h las criptomonedas y desde previous_day las skins."""
+
+    eur: Number
+    pct: Number
+    cryptos: int = Field(description="Compras de criptomonedas incluidas")
+    skins: int = Field(description="Compras de skins incluidas")
+    missing: int = Field(description="Compras sin precio con el que comparar, no incluidas")
+
+
+class AllocationSlice(Response):
+    name: Optional[str] = Field(description="null: los activos menores, juntos")
+    value_eur: Number
+    percentage: Number
+
+
+class Overview(Response):
+    total: Totals
+    crypto: SummaryGroup = Field(description="Con las monedas estables")
+    skins: SummaryGroup
+    coins: Totals = Field(description="Criptomonedas sin las monedas estables")
+    steam_value_eur: Number = Field(description="Valor de las skins a precio de Steam")
+    day_change: Optional[DayChange] = Field(description="null si no hay con qué comparar")
+    allocation: list[AllocationSlice]
+
+
+class Summary(Response):
+    gross: Overview
+    net: Overview
+    realized_pnl_eur: Number
+    stablecoins_eur: Number
+
+
+class MoverFigures(Response):
+    price_eur: Number
+    change_eur: Number = Field(description="Lo que ha cambiado en el período el valor de las unidades actuales")
+    pnl_eur: Number
+    pnl_percentage: Number
+
+
+class PriceMover(Response):
+    asset_key: str
+    asset_name: str
+    pct: float
+    opposing_steam_pct: Optional[float] = Field(
+        description="Variación en Steam cuando va en sentido contrario: puede que solo haya cambiado la oferta más baja"
+    )
+    gross: MoverFigures
+    net: MoverFigures
+
+
+class PriceMovers(Response):
+    up: list[PriceMover]
+    down: list[PriceMover]
+    has_data: bool = Field(description="false: aún no hay histórico del período; true sin movimientos: no ha cambiado nada")
+
+
+class PeriodMovers(Response):
+    crypto: PriceMovers
+    skins: PriceMovers
+
+
 class PortfolioResponse(Response):
     api_version: int
     refreshing: bool = Field(description="El servidor está consultando cotizaciones en segundo plano")
     cryptos: list[CryptoInvestment]
     skins: list[SkinInvestment]
     stablecoins: list[StablecoinBalance]
+    assets: list[Asset]
+    summary: Summary
+    price_movers: dict[ChangePeriod, PeriodMovers]
+    min_skin_change_eur: Number = Field(description="Variación de precio a partir de la que una skin cuenta como movimiento")
     realized_trades: list[RealizedTrade]
     trash: list[TrashedPurchase]
     usd_eur_rate: Number
@@ -201,14 +314,6 @@ class PortfolioResponse(Response):
     previous_day: Optional[str] = Field(description="Día (UTC) con el que se comparan hoy las skins; null sin histórico")
     history_since: Optional[str] = Field(description="Primer día (UTC) con precios de skins guardados")
     last_backup_at: Optional[str]
-
-
-class SummaryGroup(Response):
-    total_value_eur: Number
-    total_invested_eur: Number
-    pnl_eur: Number
-    pnl_percentage: Number
-    allocation_percentage: Number
 
 
 class SummaryBreakdown(Response):
@@ -235,13 +340,17 @@ class PortfolioSnapshot(Response):
     min_value_eur: Number
     max_value_eur: Number
     total_invested_eur: Number
+    pnl_eur: Number
+    pnl_percentage: Number
     crypto_value_eur: Number
     skins_value_eur: Number
     realized_pnl_eur: Number
 
 
 class PriceHistoryResponse(Response):
-    points: list[tuple[str, float]] = Field(description="Precio en euros de cada día (UTC), del más antiguo al más reciente")
+    points: list[tuple[str, Number, Number]] = Field(
+        description="Día (UTC), precio en euros y precio sin la comisión de venta; del más antiguo al más reciente"
+    )
     sources: list[PriceHistorySource] = Field(description="'app' son los guardados por la aplicación")
 
 

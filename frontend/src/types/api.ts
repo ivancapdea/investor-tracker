@@ -49,6 +49,43 @@ export interface AlertsResponse {
   assets: AlertAsset[];
 }
 
+export interface AllocationSlice {
+  /** null: los activos menores, juntos */
+  name: string | null;
+  value_eur: number;
+  percentage: number;
+}
+
+/** Un activo con todas sus compras. */
+export interface Asset {
+  asset_type: AssetType;
+  asset_key: string;
+  asset_name: string;
+  amount: number;
+  /** Precio medio de compra, sin comisiones */
+  buy_price_eur: number;
+  /** El mismo en USD; null en skins */
+  buy_price_usd: number | null;
+  /** Coste medio de una unidad, con comisiones */
+  average_cost_eur: number;
+  total_invested_eur: number;
+  gross: AssetFigures;
+  net: AssetFigures;
+}
+
+export interface AssetFigures {
+  /** Sin cotización, el coste */
+  value_eur: number;
+  pnl_eur: number;
+  pnl_percentage: number;
+  /** Precio unitario; 0 sin cotización */
+  price_eur: number;
+  /** Solo en criptomonedas */
+  price_usd?: number | null;
+  /** Cuánto tiene que variar el precio para recuperar el coste; null sin cotización */
+  break_even_percentage: number | null;
+}
+
 export type AssetType = 'crypto' | 'skin';
 
 export interface BackupRestored {
@@ -76,6 +113,16 @@ export interface CreatedRecord {
   id: number;
 }
 
+export interface CryptoFigures {
+  /** Sin cotización, el coste */
+  value_eur: number;
+  pnl_eur: number;
+  pnl_percentage: number;
+  /** Precio unitario; 0 sin cotización */
+  price_eur: number;
+  price_usd: number;
+}
+
 export interface CryptoInvestment {
   id: string;
   /** Se devuelve al modificarla: si ya no es la actual, el servidor lo rechaza (409) */
@@ -95,9 +142,6 @@ export interface CryptoInvestment {
   price_changes: Partial<Record<ChangePeriod, PriceChange>>;
   /** Coste, con comisiones */
   total_invested_eur: number;
-  total_value_eur: number;
-  pnl_eur: number;
-  pnl_percentage: number;
   coin_id: string;
   coingecko_id: string | null;
   symbol: string;
@@ -109,8 +153,20 @@ export interface CryptoInvestment {
   buy_fx_rate: number | null;
   /** El cambio USD/EUR de la compra no corresponde a una fecha conocida */
   buy_fx_estimated: boolean;
-  current_price_usd: number;
-  current_price_eur: number;
+  gross: CryptoFigures;
+  net: CryptoFigures;
+}
+
+/** Cuánto ha cambiado el valor de las compras actuales: en 24 h las criptomonedas y desde previous_day las skins. */
+export interface DayChange {
+  eur: number;
+  pct: number;
+  /** Compras de criptomonedas incluidas */
+  cryptos: number;
+  /** Compras de skins incluidas */
+  skins: number;
+  /** Compras sin precio con el que comparar, no incluidas */
+  missing: number;
 }
 
 /**
@@ -175,12 +231,29 @@ export interface FechasCompra {
   confirm_sales_change?: boolean;
 }
 
+export interface Figures {
+  /** Sin cotización, el coste */
+  value_eur: number;
+  pnl_eur: number;
+  pnl_percentage: number;
+  /** Precio unitario; 0 sin cotización */
+  price_eur: number;
+}
+
 export interface Health {
   status: 'ok';
 }
 
 export interface Message {
   message: string;
+}
+
+export interface MoverFigures {
+  price_eur: number;
+  /** Lo que ha cambiado en el período el valor de las unidades actuales */
+  change_eur: number;
+  pnl_eur: number;
+  pnl_percentage: number;
 }
 
 export type NewsCategory = 'cripto' | 'economia' | 'bolsa' | 'cs2';
@@ -252,6 +325,25 @@ export interface NuevaInversion {
   fee_eur?: number;
 }
 
+export interface Overview {
+  total: Totals;
+  /** Con las monedas estables */
+  crypto: SummaryGroup;
+  skins: SummaryGroup;
+  /** Criptomonedas sin las monedas estables */
+  coins: Totals;
+  /** Valor de las skins a precio de Steam */
+  steam_value_eur: number;
+  /** null si no hay con qué comparar */
+  day_change: DayChange | null;
+  allocation: AllocationSlice[];
+}
+
+export interface PeriodMovers {
+  crypto: PriceMovers;
+  skins: PriceMovers;
+}
+
 export interface PortfolioResponse {
   api_version: number;
   /** El servidor está consultando cotizaciones en segundo plano */
@@ -259,6 +351,11 @@ export interface PortfolioResponse {
   cryptos: CryptoInvestment[];
   skins: SkinInvestment[];
   stablecoins: StablecoinBalance[];
+  assets: Asset[];
+  summary: Summary;
+  price_movers: Partial<Record<ChangePeriod, PeriodMovers>>;
+  /** Variación de precio a partir de la que una skin cuenta como movimiento */
+  min_skin_change_eur: number;
   realized_trades: RealizedTrade[];
   trash: TrashedPurchase[];
   usd_eur_rate: number;
@@ -279,6 +376,8 @@ export interface PortfolioSnapshot {
   min_value_eur: number;
   max_value_eur: number;
   total_invested_eur: number;
+  pnl_eur: number;
+  pnl_percentage: number;
   crypto_value_eur: number;
   skins_value_eur: number;
   realized_pnl_eur: number;
@@ -304,13 +403,30 @@ export interface PriceChange {
 }
 
 export interface PriceHistoryResponse {
-  /** Precio en euros de cada día (UTC), del más antiguo al más reciente */
-  points: [string, number][];
+  /** Día (UTC), precio en euros y precio sin la comisión de venta; del más antiguo al más reciente */
+  points: [string, number, number][];
   /** 'app' son los guardados por la aplicación */
   sources: PriceHistorySource[];
 }
 
 export type PriceHistorySource = 'binance' | 'kucoin' | 'coingecko' | 'csfloat' | 'app';
+
+export interface PriceMover {
+  asset_key: string;
+  asset_name: string;
+  pct: number;
+  /** Variación en Steam cuando va en sentido contrario: puede que solo haya cambiado la oferta más baja */
+  opposing_steam_pct: number | null;
+  gross: MoverFigures;
+  net: MoverFigures;
+}
+
+export interface PriceMovers {
+  up: PriceMover[];
+  down: PriceMover[];
+  /** false: aún no hay histórico del período; true sin movimientos: no ha cambiado nada */
+  has_data: boolean;
+}
 
 export interface PurchaseChanged {
   message: string;
@@ -334,6 +450,8 @@ export interface RealizedTrade {
   amount_sold: number;
   buy_price_eur: number;
   sell_price_eur: number;
+  /** Precio por unidades, sin descontar comisiones */
+  received_eur: number;
   pnl_eur: number;
   pnl_percentage: number;
   buy_date: string | null;
@@ -406,9 +524,6 @@ export interface SkinInvestment {
   price_changes: Partial<Record<ChangePeriod, PriceChange>>;
   /** Coste, con comisiones */
   total_invested_eur: number;
-  total_value_eur: number;
-  pnl_eur: number;
-  pnl_percentage: number;
   market_hash_name: string;
   wear: string | null;
   float_value: number | null;
@@ -417,10 +532,10 @@ export interface SkinInvestment {
   precio_steam: number | null;
   precio_skinport: number | null;
   external_prices: Record<string, number>;
-  price_steam_eur: number;
-  /** El que valora la skin; 0 si ningún mercado lo da */
-  price_real_eur: number;
+  /** De dónde sale el precio que la valora */
   price_source: SkinPriceSource;
+  gross: Figures;
+  net: Figures;
 }
 
 export type SkinPriceSource = 'csfloat' | 'steam' | 'external' | 'none';
@@ -438,6 +553,13 @@ export interface StablecoinBalance {
 
 export type StablecoinSymbol = 'USDT' | 'USDC' | 'DAI' | 'FDUSD' | 'PYUSD' | 'EURC' | 'EURI';
 
+export interface Summary {
+  gross: Overview;
+  net: Overview;
+  realized_pnl_eur: number;
+  stablecoins_eur: number;
+}
+
 export interface SummaryBreakdown {
   crypto: SummaryGroup;
   skins: SummaryGroup;
@@ -448,6 +570,7 @@ export interface SummaryGroup {
   total_invested_eur: number;
   pnl_eur: number;
   pnl_percentage: number;
+  /** Parte del valor de la cartera */
   allocation_percentage: number;
 }
 
@@ -459,6 +582,13 @@ export interface SummaryResponse {
   total_realized_pnl_eur: number;
   usd_eur_rate: number;
   breakdown: SummaryBreakdown;
+}
+
+export interface Totals {
+  total_value_eur: number;
+  total_invested_eur: number;
+  pnl_eur: number;
+  pnl_percentage: number;
 }
 
 /** Compra eliminada que todavía se puede restaurar. */

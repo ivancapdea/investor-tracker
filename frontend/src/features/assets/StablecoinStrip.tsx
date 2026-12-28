@@ -6,6 +6,7 @@ import { StablecoinModal } from './StablecoinModal';
 
 interface StablecoinStripProps {
   stablecoins: StablecoinBalance[];
+  totalEur: number;
   isAnonymized: boolean;
   onRefresh: () => Promise<void>;
 }
@@ -13,12 +14,12 @@ interface StablecoinStripProps {
 /** Saldos de monedas estables en una línea. Al pulsar uno se edita. */
 export const StablecoinStrip: React.FC<StablecoinStripProps> = ({
   stablecoins,
+  totalEur,
   isAnonymized,
   onRefresh,
 }) => {
   // null = formulario cerrado; 'new' = saldo nuevo
   const [editing, setEditing] = useState<StablecoinBalance | 'new' | null>(null);
-  const total = stablecoins.reduce((sum, coin) => sum + coin.value_eur, 0);
   const mask = privacyClass(isAnonymized);
 
   return (
@@ -34,7 +35,7 @@ export const StablecoinStrip: React.FC<StablecoinStripProps> = ({
           Estables{' '}
           {stablecoins.length > 0 && (
             <span className={`text-sm font-semibold text-zinc-100 ${mask}`}>
-              {formatMaskedCurrency(total, isAnonymized)}
+              {formatMaskedCurrency(totalEur, isAnonymized)}
             </span>
           )}
         </h3>
