@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException, status
 
+import respuestas
 from database import AlertEvent, PriceAlert, portfolio_session, write_session
 from routers.cartera import CurrentPortfolio
 from schemas import AjustesAlertas, NuevaAlerta
@@ -12,7 +13,7 @@ router = APIRouter(prefix="/api/alertas", tags=["Alerts"])
 MAX_EVENTS = 50
 
 
-@router.get("")
+@router.get("", response_model=respuestas.AlertsResponse)
 def get_alerts(portfolio: CurrentPortfolio):
     with portfolio_session(portfolio) as session:
         assets = load_assets(session)
@@ -62,7 +63,7 @@ def get_alerts(portfolio: CurrentPortfolio):
         }
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post("", status_code=status.HTTP_201_CREATED, response_model=respuestas.CreatedRecord)
 def post_alert(portfolio: CurrentPortfolio, payload: NuevaAlerta):
     """Avisará al subir o al bajar hasta el precio, según dónde esté ahora la cotización."""
     with portfolio_session(portfolio) as session:
@@ -93,21 +94,21 @@ def post_alert(portfolio: CurrentPortfolio, payload: NuevaAlerta):
         return {"message": f"Alerta de {alert.asset_name} creada.", "id": alert.id}
 
 
-@router.put("/ajustes")
+@router.put("/ajustes", response_model=respuestas.Message)
 def put_settings(portfolio: CurrentPortfolio, payload: AjustesAlertas):
     with write_session(portfolio) as session:
         save_settings(session, payload.model_dump())
     return {"message": "Ajustes guardados."}
 
 
-@router.post("/leidos")
+@router.post("/leidos", response_model=respuestas.Message)
 def mark_events_read(portfolio: CurrentPortfolio):
     with write_session(portfolio) as session:
         session.query(AlertEvent).filter(AlertEvent.is_read.is_(False)).update({"is_read": True})
     return {"message": "Avisos leídos."}
 
 
-@router.post("/prueba")
+@router.post("/prueba", response_model=respuestas.Message)
 def test_notification():
     if not notify_windows("Las alertas funcionan", "Así te avisará Investment Tracker."):
         raise HTTPException(
@@ -117,7 +118,7 @@ def test_notification():
     return {"message": "Notificación enviada."}
 
 
-@router.delete("/{alert_id}")
+@router.delete("/{alert_id}", response_model=respuestas.CreatedRecord)
 def delete_alert(portfolio: CurrentPortfolio, alert_id: int):
     with write_session(portfolio) as session:
         alert = session.get(PriceAlert, alert_id)

@@ -1,4 +1,4 @@
-import type { FeaturedNews, NewsItem, NoticiasResponse } from '../../types/news';
+import type { FeaturedNews, NewsItem, NewsResponse } from '../../types/api';
 import { formatMoment } from '../../utils/formatters';
 
 export const momentOf = (iso: string) => formatMoment(new Date(iso));
@@ -8,13 +8,13 @@ export const describeRetry = (retryAt: string) =>
   `Se podrá actualizar ${momentOf(retryAt).replace('hoy ', '')}`;
 
 /** Todavía no hay nada que enseñar, pero puede llegar. */
-export function isFirstLoad(news: NoticiasResponse | null, hasFailed: boolean): boolean {
+export function isFirstLoad(news: NewsResponse | null, hasFailed: boolean): boolean {
   if (hasFailed) return false;
   return !news || (news.refreshing && news.items.length === 0);
 }
 
 /** Fallo que afecta a todas las noticias; null si no lo hay. Los de un medio suelto van aparte. */
-export function describeFailure(news: NoticiasResponse | null, hasFailed: boolean): string | null {
+export function describeFailure(news: NewsResponse | null, hasFailed: boolean): string | null {
   if (hasFailed) return 'No se pudieron cargar las noticias';
   if (!news || isFirstLoad(news, hasFailed)) return null;
   if (news.sources.some((source) => source.status !== 'down')) return null;
@@ -30,7 +30,7 @@ export interface FeaturedItem extends Pick<FeaturedNews, 'level' | 'reasons'> {
 }
 
 /** Noticias destacadas y secundarias con todos sus datos, en el orden del servidor. */
-export function getFeatured({ featured, items }: NoticiasResponse): FeaturedItem[] {
+export function getFeatured({ featured, items }: NewsResponse): FeaturedItem[] {
   const byId = new Map(items.map((item) => [item.id, item]));
   return featured.flatMap(({ item_id, level, reasons }) => {
     const item = byId.get(item_id);

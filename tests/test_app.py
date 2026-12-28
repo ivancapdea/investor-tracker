@@ -27,6 +27,7 @@ import importar_datos
 import main
 import proveedores
 from database import AlertEvent, AppSetting, MovementRow, PortfolioSnapshot, PriceAlert, PriceHistory, Quote, SessionLocal, StablecoinBalance, DEFAULT_PORTFOLIO, write_session
+from dominio.decimales import exact
 from dominio.libro import Movement
 from proveedores.cliente import Price
 from proveedores.coingecko import CoinPrice
@@ -1109,7 +1110,7 @@ class SaleHistoryTests(AppTestCase):
         return sorted(codes)
 
     def total(self, tipo):
-        return sum(x.amount for x in self.lots(tipo)) + sum(t["amount_sold"] for t in self.trades())
+        return sum(x.amount for x in self.lots(tipo)) + sum(exact(t["amount_sold"]) for t in self.trades())
 
     def test_tim01_una_venta_se_deshace_una_sola_vez(self):
         for tipo, sold in itertools.product(("crypto", "skin"), (1, 4)):

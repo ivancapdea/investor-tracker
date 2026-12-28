@@ -1,10 +1,5 @@
-import type {
-  ChangePeriod,
-  CryptoInvestment,
-  PriceChanges,
-  SkinInvestment,
-  ValuationMode,
-} from '../types/investments';
+import type { ChangePeriod, CryptoInvestment, SkinInvestment } from '../types/api';
+import type { ValuationMode } from '../types/investments';
 import {
   getCryptoValuationPrice,
   getEffectiveSkinPrice,
@@ -49,7 +44,7 @@ interface Lot {
   /** Precio según el modo de valoración, bruto o neto. */
   price: number;
   investedEur: number;
-  changes: PriceChanges;
+  changes: CryptoInvestment['price_changes'];
 }
 
 function getMovers(

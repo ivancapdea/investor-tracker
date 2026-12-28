@@ -39,15 +39,12 @@ import {
 } from './utils/formatters';
 import { useRoute, type AssetRef } from './utils/useRoute';
 import type {
-  InversionesResponse,
-  PortfolioSummary,
-  RealizedTrade,
-  ServerStatus,
-  TabId,
   CryptoInvestment,
+  PortfolioResponse,
+  RealizedTrade,
   SkinInvestment,
-  ValuationMode,
-} from './types/investments';
+} from './types/api';
+import type { PortfolioSummary, ServerStatus, TabId, ValuationMode } from './types/investments';
 
 // Frecuencia de consulta mientras el servidor actualiza cotizaciones en segundo plano
 const REFRESH_POLL_MS = 3000;
@@ -75,7 +72,7 @@ function App() {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [needsToken, setNeedsToken] = useState<boolean>(false);
-  const [data, setData] = useState<InversionesResponse | null>(null);
+  const [data, setData] = useState<PortfolioResponse | null>(null);
 
   // Estado del Modal de Nueva Inversión
   const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getNews } from '../../services/api';
-import type { NewsSource, NoticiasResponse } from '../../types/news';
+import type { NewsResponse, NewsSource } from '../../types/api';
 
 // Mientras el servidor descarga noticias en segundo plano
 const REFRESH_POLL_MS = 3000;
@@ -14,7 +14,7 @@ function getNextRetry(sources: NewsSource[]): string | null {
 
 /** Noticias, al día mientras la página esté visible. Si una consulta falla, conserva las que había. */
 export function useNews(isServerUp: boolean, onError: () => void) {
-  const [news, setNews] = useState<NoticiasResponse | null>(null);
+  const [news, setNews] = useState<NewsResponse | null>(null);
   const [hasFailed, setHasFailed] = useState(false);
   // Se ha pedido actualizar y ningún medio lo admite hasta esta hora
   const [retryAt, setRetryAt] = useState<string | null>(null);

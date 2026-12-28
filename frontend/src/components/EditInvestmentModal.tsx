@@ -13,7 +13,7 @@ import { getErrorMessage, updateInversion } from '../services/api';
 import { explainNumber, formatPrice, parseNumber, parseOptionalNumber, parseUnits, todayIso, toInputValue } from '../utils/formatters';
 import { saveConfirmingSales } from '../utils/salesChange';
 import { useDelayedClose } from '../utils/useDelayedClose';
-import type { EditarInversionPayload } from '../types/investments';
+import type { EditarInversion } from '../types/api';
 
 export interface EditableItem {
   id: string;
@@ -118,7 +118,7 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
         return;
       }
 
-      const payload: EditarInversionPayload = {
+      const payload: EditarInversion = {
         version: item.version,
         amount: amountNum,
         buy_price: buyPriceNum,
@@ -154,7 +154,7 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
         parsedFloat = f;
       }
 
-      const payload: EditarInversionPayload = {
+      const payload: EditarInversion = {
         version: item.version,
         amount: amountNum,
         buy_price: buyPriceNum,
@@ -168,7 +168,7 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
     }
   };
 
-  const sendUpdate = async (payload: EditarInversionPayload) => {
+  const sendUpdate = async (payload: EditarInversion) => {
     setIsSubmitting(true);
     try {
       const res = await saveConfirmingSales(

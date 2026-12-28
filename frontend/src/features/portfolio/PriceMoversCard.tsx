@@ -8,12 +8,8 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { DivergingBar } from '../../components/DivergingBar';
-import type {
-  ChangePeriod,
-  CryptoInvestment,
-  SkinInvestment,
-  ValuationMode,
-} from '../../types/investments';
+import type { ChangePeriod, CryptoInvestment, SkinInvestment } from '../../types/api';
+import type { ValuationMode } from '../../types/investments';
 import {
   formatMaskedPercentage,
   formatMaskedPnl,

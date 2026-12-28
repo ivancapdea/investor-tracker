@@ -1,11 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, CircleDollarSign, Loader2, Trash2, X } from 'lucide-react';
 import { deleteStablecoin, getErrorMessage, saveStablecoin } from '../../services/api';
-import {
-  STABLECOIN_SYMBOLS,
-  type StablecoinBalance,
-  type StablecoinSymbol,
-} from '../../types/investments';
+import type { StablecoinBalance, StablecoinSymbol } from '../../types/api';
+import { STABLECOIN_SYMBOLS } from '../../types/investments';
 import { explainNumber, parseNumber, toInputValue } from '../../utils/formatters';
 
 interface StablecoinModalProps {

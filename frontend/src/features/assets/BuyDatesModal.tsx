@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, CalendarDays, CheckCircle2, Loader2, X } from 'lucide-react';
 import { getErrorMessage, saveBuyDates } from '../../services/api';
-import type { CryptoInvestment } from '../../types/investments';
+import type { CryptoInvestment } from '../../types/api';
 import {
   formatAmount,
   formatMaskedPnl,

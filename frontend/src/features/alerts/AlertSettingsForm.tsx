@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { getErrorMessage, saveAlertSettings, sendTestNotification } from '../../services/api';
-import type { AlertSettings } from '../../types/investments';
+import type { AlertSettings } from '../../types/api';
 import { explainNumber, parseNumber, toInputValue } from '../../utils/formatters';
 
 interface AlertSettingsFormProps {

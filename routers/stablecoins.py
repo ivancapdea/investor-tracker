@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException, status
 
+import respuestas
 from casos_de_uso.comun import check_version
 from database import StablecoinBalance, write_session
 from routers.cartera import CurrentPortfolio
@@ -19,7 +20,7 @@ def _get_balance(session, balance_id: int, version: str) -> StablecoinBalance:
     return record
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post("", status_code=status.HTTP_201_CREATED, response_model=respuestas.CreatedRecord)
 def post_stablecoin(portfolio: CurrentPortfolio, payload: SaldoEstable):
     with write_session(portfolio) as session:
         record = StablecoinBalance(**payload.model_dump())
@@ -28,7 +29,7 @@ def post_stablecoin(portfolio: CurrentPortfolio, payload: SaldoEstable):
         return {"message": f"Saldo de {record.symbol} guardado.", "id": record.id}
 
 
-@router.put("/{balance_id}")
+@router.put("/{balance_id}", response_model=respuestas.CreatedRecord)
 def put_stablecoin(portfolio: CurrentPortfolio, balance_id: int, payload: EditarSaldoEstable):
     with write_session(portfolio) as session:
         record = _get_balance(session, balance_id, payload.version)
@@ -37,7 +38,7 @@ def put_stablecoin(portfolio: CurrentPortfolio, balance_id: int, payload: Editar
         return {"message": f"Saldo de {record.symbol} actualizado.", "id": balance_id}
 
 
-@router.delete("/{balance_id}")
+@router.delete("/{balance_id}", response_model=respuestas.CreatedRecord)
 def delete_stablecoin(portfolio: CurrentPortfolio, balance_id: int, version: str):
     with write_session(portfolio) as session:
         record = _get_balance(session, balance_id, version)

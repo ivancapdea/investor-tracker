@@ -1,0 +1,475 @@
+// Generado por generar_tipos.py a partir de la API: no lo edites a mano.
+
+export interface AjustesAlertas {
+  /** Avisar de movimientos bruscos en un día */
+  moves_enabled: boolean;
+  crypto_pct: number;
+  skin_pct: number;
+  /** Mostrar también una notificación de Windows */
+  windows_enabled: boolean;
+}
+
+/** Activo de la cartera para el que se puede crear una alerta. */
+export interface AlertAsset {
+  asset_type: AssetType;
+  asset_key: string;
+  asset_name: string;
+  price_eur: number;
+}
+
+export interface AlertEvent {
+  id: number;
+  /** 'target': llegó al precio de una alerta; 'move': movimiento brusco */
+  kind: 'target' | 'move';
+  asset_type: AssetType;
+  asset_key: string;
+  asset_name: string;
+  direction: 'up' | 'down';
+  price_eur: number;
+  target_eur: number | null;
+  change_pct: number | null;
+  /** Día con el que se compara el movimiento; null = hace 24 h */
+  since: string | null;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface AlertSettings {
+  moves_enabled: boolean;
+  crypto_pct: number;
+  skin_pct: number;
+  windows_enabled: boolean;
+}
+
+export interface AlertsResponse {
+  settings: AlertSettings;
+  unread: number;
+  events: AlertEvent[];
+  alerts: PriceAlert[];
+  assets: AlertAsset[];
+}
+
+export type AssetType = 'crypto' | 'skin';
+
+export interface BackupRestored {
+  message: string;
+  warning: string | null;
+  /** Archivo con lo que había antes */
+  previous_backup: string | null;
+  cryptos: number;
+  skins: number;
+  realized_trades: number;
+  portfolio_snapshots: number;
+}
+
+export interface BuyDatesSaved {
+  message: string;
+  warning: string | null;
+  /** Variación del coste total al usar el cambio de cada día */
+  cost_change_eur: number;
+}
+
+export type ChangePeriod = '1d' | '7d' | '30d';
+
+export interface CreatedRecord {
+  message: string;
+  id: number;
+}
+
+export interface CryptoInvestment {
+  id: string;
+  /** Se devuelve al modificarla: si ya no es la actual, el servidor lo rechaza (409) */
+  version: string;
+  /** Identifica el activo: es la misma en todas sus compras */
+  asset_key: string;
+  asset_name: string;
+  /** Precio unitario, sin comisiones */
+  buy_price_eur: number;
+  buy_date: string | null;
+  fee_eur: number;
+  prices_updated_at: string | null;
+  /** El precio es antiguo porque no se ha podido actualizar */
+  price_stale: boolean;
+  /** Precio con el que se compara hoy, o el de compra si es posterior; null si no se conoce */
+  previous_price_eur: number | null;
+  price_changes: Partial<Record<ChangePeriod, PriceChange>>;
+  /** Coste, con comisiones */
+  total_invested_eur: number;
+  total_value_eur: number;
+  pnl_eur: number;
+  pnl_percentage: number;
+  coin_id: string;
+  coingecko_id: string | null;
+  symbol: string;
+  amount: number;
+  /** Precio unitario en USD */
+  buy_price: number;
+  /** Precio unitario si se registró en euros; null si fue en dólares */
+  paid_price_eur: number | null;
+  buy_fx_rate: number | null;
+  /** El cambio USD/EUR de la compra no corresponde a una fecha conocida */
+  buy_fx_estimated: boolean;
+  current_price_usd: number;
+  current_price_eur: number;
+}
+
+/**
+ * Esquema de entrada para actualizar una posición existente.
+ * Un campo opcional ausente se conserva; enviado como null, se borra.
+ */
+export interface EditarInversion {
+  /** version del registro en GET /api/inversiones */
+  version: string;
+  /** Cantidad que queda, sin lo vendido */
+  amount: number;
+  /** Precio unitario de compra (USD para crypto, EUR para skins) */
+  buy_price: number;
+  /** Ticker de la moneda (ej: 'BTC', 'ETH') */
+  symbol?: string | null;
+  /** Identificador CoinGecko (ej: 'bitcoin') */
+  coin_id?: string | null;
+  /** Nombre de mercado de Steam del item */
+  market_hash_name?: string | null;
+  /** Exterior/desgaste (ej: 'Field-Tested') */
+  wear?: string | null;
+  /** Float del arma (opcional) */
+  float_value?: number | null;
+  /** Fecha de compra */
+  buy_date?: string | null;
+  /** Comisión de compra de lo que queda, en EUR */
+  fee_eur?: number | null;
+  /** Guardar aunque cambie el beneficio de las ventas de la compra */
+  confirm_sales_change?: boolean;
+}
+
+export interface EditarSaldoEstable {
+  symbol: StablecoinSymbol;
+  /** Cantidad de monedas */
+  amount: number;
+  /** Dónde está guardada (ej: 'KuCoin') */
+  location?: string | null;
+  /** version del registro en GET /api/inversiones */
+  version: string;
+}
+
+/** Noticia que puede afectar a la cartera; el resto de sus datos están en items. */
+export interface FeaturedNews {
+  item_id: string;
+  level: 'destacada' | 'secundaria';
+  score: number;
+  event: string;
+  reasons: string[];
+}
+
+export interface FechaCompra {
+  id: string;
+  /** version del registro en GET /api/inversiones */
+  version: string;
+  buy_date: string;
+}
+
+/** Fechas de compra de varias posiciones de cripto a la vez. */
+export interface FechasCompra {
+  fechas: FechaCompra[];
+  /** Guardar aunque cambie el beneficio de las ventas de la compra */
+  confirm_sales_change?: boolean;
+}
+
+export interface Health {
+  status: 'ok';
+}
+
+export interface Message {
+  message: string;
+}
+
+export type NewsCategory = 'cripto' | 'economia' | 'bolsa' | 'cs2';
+
+export interface NewsItem {
+  id: string;
+  source: string;
+  category: NewsCategory;
+  title: string;
+  url: string;
+  lang: string;
+  published_at: string;
+}
+
+export interface NewsResponse {
+  /** El servidor está descargando noticias en segundo plano */
+  refreshing: boolean;
+  updated_at: string | null;
+  featured: FeaturedNews[];
+  items: NewsItem[];
+  sources: NewsSource[];
+}
+
+export interface NewsSource {
+  id: string;
+  name: string;
+  category: NewsCategory;
+  official: boolean;
+  /** quiet: responde, pero sin noticias recientes; empty: responde sin ninguna noticia */
+  status: 'pending' | 'down' | 'empty' | 'ok' | 'quiet';
+  count: number;
+  last_success_at: string | null;
+  /** Hasta entonces no admite otra descarga; null si ya la admite */
+  retry_at: string | null;
+}
+
+/** Precio objetivo de un activo de la cartera. */
+export interface NuevaAlerta {
+  asset_type: 'crypto' | 'skin';
+  /** Clave del activo en GET /api/alertas */
+  asset_key: string;
+  /** Precio unitario en EUR */
+  target_eur: number;
+}
+
+/** Esquema de entrada para registrar una nueva posición de Crypto o CS2 Skin. */
+export interface NuevaInversion {
+  /** Tipo de activo: 'crypto' o 'skin' */
+  tipo: 'crypto' | 'skin';
+  /** Identificador para la API (ej: 'bitcoin', 'ethereum') */
+  coin_id?: string | null;
+  /** Ticker de la moneda (ej: 'BTC', 'ETH') */
+  symbol?: string | null;
+  /** Moneda de buy_price en crypto */
+  buy_currency?: 'USD' | 'EUR';
+  /** Nombre de mercado de Steam del item */
+  market_hash_name?: string | null;
+  /** Exterior/desgaste (ej: 'Field-Tested') */
+  wear?: string | null;
+  /** Float del arma (opcional) */
+  float_value?: number | null;
+  /** Cantidad adquirida */
+  amount: number;
+  /** Precio unitario (buy_currency en crypto, EUR en skins) */
+  buy_price: number;
+  /** Fecha de compra */
+  buy_date?: string | null;
+  /** Comisión total de la compra en EUR */
+  fee_eur?: number;
+}
+
+export interface PortfolioResponse {
+  api_version: number;
+  /** El servidor está consultando cotizaciones en segundo plano */
+  refreshing: boolean;
+  cryptos: CryptoInvestment[];
+  skins: SkinInvestment[];
+  stablecoins: StablecoinBalance[];
+  realized_trades: RealizedTrade[];
+  trash: TrashedPurchase[];
+  usd_eur_rate: number;
+  /** No se conoce ningún cambio real y se usa uno fijo */
+  usd_eur_rate_estimated: boolean;
+  /** Día (UTC) con el que se comparan hoy las skins; null sin histórico */
+  previous_day: string | null;
+  /** Primer día (UTC) con precios de skins guardados */
+  history_since: string | null;
+  last_backup_at: string | null;
+}
+
+/** Valor bruto de la cartera al final de un día. */
+export interface PortfolioSnapshot {
+  id: number;
+  date: string;
+  total_value_eur: number;
+  min_value_eur: number;
+  max_value_eur: number;
+  total_invested_eur: number;
+  crypto_value_eur: number;
+  skins_value_eur: number;
+  realized_pnl_eur: number;
+}
+
+/** Alerta activa. Desaparece al saltar y queda como aviso. */
+export interface PriceAlert {
+  id: number;
+  asset_type: AssetType;
+  asset_key: string;
+  asset_name: string;
+  direction: 'up' | 'down';
+  target_eur: number;
+  /** null si el activo ya no está en la cartera */
+  price_eur: number | null;
+}
+
+/** Variación del precio de mercado en un período, en %. */
+export interface PriceChange {
+  pct: number;
+  /** La de Steam, para contrastar la de otro mercado de skins */
+  steam_pct: number | null;
+}
+
+export interface PriceHistoryResponse {
+  /** Precio en euros de cada día (UTC), del más antiguo al más reciente */
+  points: [string, number][];
+  /** 'app' son los guardados por la aplicación */
+  sources: PriceHistorySource[];
+}
+
+export type PriceHistorySource = 'binance' | 'kucoin' | 'coingecko' | 'csfloat' | 'app';
+
+export interface PurchaseChanged {
+  message: string;
+  id: string;
+  tipo: AssetType;
+}
+
+export interface PurchaseSaved {
+  message: string;
+  id: string;
+  tipo: AssetType;
+  /** Algo que revisar, aunque se haya guardado. Ya está dentro de message */
+  warning: string | null;
+}
+
+export interface RealizedTrade {
+  id: string;
+  asset_type: AssetType;
+  asset_name: string;
+  detail: string | null;
+  amount_sold: number;
+  buy_price_eur: number;
+  sell_price_eur: number;
+  pnl_eur: number;
+  pnl_percentage: number;
+  buy_date: string | null;
+  fees_eur: number;
+  sold_at: string | null;
+}
+
+/** Esquema de entrada para registrar una venta parcial o total. */
+export interface RegistrarVenta {
+  /** version del registro en GET /api/inversiones */
+  version: string;
+  /** Cantidad a vender */
+  amount_sold: number;
+  /** Precio unitario de venta (USD para crypto, EUR para skins) */
+  sell_price: number;
+  /** Fecha de la venta (hoy si se omite) */
+  sold_on?: string | null;
+  /** Comisión de la venta en EUR */
+  fee_eur?: number;
+}
+
+/** Esquema de entrada para crear o actualizar el saldo de una moneda estable. */
+export interface SaldoEstable {
+  symbol: StablecoinSymbol;
+  /** Cantidad de monedas */
+  amount: number;
+  /** Dónde está guardada (ej: 'KuCoin') */
+  location?: string | null;
+}
+
+export interface SaleDeleted {
+  status: 'deleted';
+  id: string;
+}
+
+export interface SaleSaved {
+  message: string;
+  warning: string | null;
+  trade_id: string;
+  pnl_eur: number;
+  pnl_percentage: number;
+  remaining_amount: number;
+}
+
+/** Rechazo (409): la corrección cambia el beneficio de ventas ya registradas y hay que confirmarla. */
+export interface SalesChange {
+  detail: string;
+  code: 'confirm_sales_change';
+  sales: number;
+  pnl_before_eur: number;
+  pnl_after_eur: number;
+}
+
+export interface SkinInvestment {
+  id: string;
+  /** Se devuelve al modificarla: si ya no es la actual, el servidor lo rechaza (409) */
+  version: string;
+  /** Identifica el activo: es la misma en todas sus compras */
+  asset_key: string;
+  asset_name: string;
+  /** Precio unitario, sin comisiones */
+  buy_price_eur: number;
+  buy_date: string | null;
+  fee_eur: number;
+  prices_updated_at: string | null;
+  /** El precio es antiguo porque no se ha podido actualizar */
+  price_stale: boolean;
+  /** Precio con el que se compara hoy, o el de compra si es posterior; null si no se conoce */
+  previous_price_eur: number | null;
+  price_changes: Partial<Record<ChangePeriod, PriceChange>>;
+  /** Coste, con comisiones */
+  total_invested_eur: number;
+  total_value_eur: number;
+  pnl_eur: number;
+  pnl_percentage: number;
+  market_hash_name: string;
+  wear: string | null;
+  float_value: number | null;
+  amount: number;
+  precio_csfloat: number | null;
+  precio_steam: number | null;
+  precio_skinport: number | null;
+  external_prices: Record<string, number>;
+  price_steam_eur: number;
+  /** El que valora la skin; 0 si ningún mercado lo da */
+  price_real_eur: number;
+  price_source: SkinPriceSource;
+}
+
+export type SkinPriceSource = 'csfloat' | 'steam' | 'external' | 'none';
+
+export interface StablecoinBalance {
+  id: number;
+  version: string;
+  symbol: StablecoinSymbol;
+  amount: number;
+  /** Exchange o monedero donde está */
+  location: string | null;
+  price_eur: number;
+  value_eur: number;
+}
+
+export type StablecoinSymbol = 'USDT' | 'USDC' | 'DAI' | 'FDUSD' | 'PYUSD' | 'EURC' | 'EURI';
+
+export interface SummaryBreakdown {
+  crypto: SummaryGroup;
+  skins: SummaryGroup;
+}
+
+export interface SummaryGroup {
+  total_value_eur: number;
+  total_invested_eur: number;
+  pnl_eur: number;
+  pnl_percentage: number;
+  allocation_percentage: number;
+}
+
+export interface SummaryResponse {
+  total_value_eur: number;
+  total_invested_eur: number;
+  total_pnl_eur: number;
+  total_pnl_percentage: number;
+  total_realized_pnl_eur: number;
+  usd_eur_rate: number;
+  breakdown: SummaryBreakdown;
+}
+
+/** Compra eliminada que todavía se puede restaurar. */
+export interface TrashedPurchase {
+  id: string;
+  asset_type: AssetType;
+  asset_name: string;
+  amount: number;
+  buy_price_eur: number;
+  buy_date: string | null;
+  deleted_at: string;
+  /** Cuándo se eliminará sola definitivamente */
+  purge_at: string;
+}

@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+import respuestas
 from database import portfolio_session
 from routers.cartera import CurrentPortfolio
 from services import news
@@ -7,7 +8,7 @@ from services import news
 router = APIRouter(prefix="/api", tags=["News"])
 
 
-@router.get("/noticias")
+@router.get("/noticias", response_model=respuestas.NewsResponse)
 def get_news(portfolio: CurrentPortfolio, force: bool = False):
     """
     Noticias guardadas, con las destacadas según la cartera. Si toca actualizarlas, se descargan en

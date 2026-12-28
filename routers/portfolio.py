@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+import respuestas
 from database import PortfolioSnapshot, portfolio_session
 from routers.cartera import CurrentPortfolio
 from dominio.decimales import shown
@@ -14,7 +15,7 @@ from services.portfolio_service import (
 router = APIRouter(prefix="/api", tags=["Portfolio"])
 
 
-@router.get("/resumen")
+@router.get("/resumen", response_model=respuestas.SummaryResponse)
 def get_resumen(portfolio: CurrentPortfolio, force: bool = False):
     with portfolio_session(portfolio) as session:
         ensure_fresh_prices(session, force=force)
@@ -25,7 +26,7 @@ def get_resumen(portfolio: CurrentPortfolio, force: bool = False):
         return summary
 
 
-@router.get("/snapshots")
+@router.get("/snapshots", response_model=list[respuestas.PortfolioSnapshot])
 def get_snapshots(portfolio: CurrentPortfolio, limit: int = 365):
     session = portfolio_session(portfolio)
     try:

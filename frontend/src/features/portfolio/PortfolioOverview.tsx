@@ -16,15 +16,13 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type {
-  AssetTypeSummary,
   CryptoInvestment,
+  PortfolioSnapshot,
+  RealizedTrade,
   SkinInvestment,
   StablecoinBalance,
-  PortfolioSummary,
-  RealizedTrade,
-  ValuationMode,
-  PortfolioSnapshot,
-} from '../../types/investments';
+} from '../../types/api';
+import type { AssetTypeSummary, PortfolioSummary, ValuationMode } from '../../types/investments';
 import { getSnapshots } from '../../services/api';
 import { PnlCell } from '../../components/PnlCell';
 import { PortfolioCharts } from './PortfolioCharts';

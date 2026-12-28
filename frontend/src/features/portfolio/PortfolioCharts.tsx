@@ -14,11 +14,11 @@ import {
 import { LineChart, PieChart as PieChartIcon, Info } from 'lucide-react';
 import type {
   CryptoInvestment,
+  PortfolioSnapshot,
   SkinInvestment,
   StablecoinBalance,
-  PortfolioSnapshot,
-  ValuationMode,
-} from '../../types/investments';
+} from '../../types/api';
+import type { ValuationMode } from '../../types/investments';
 import {
   formatAmount,
   formatMaskedCurrency,

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Loader2, RefreshCw } from 'lucide-react';
-import type { NewsCategory, NewsItem, NewsSource } from '../../types/news';
+import type { NewsCategory, NewsItem, NewsSource } from '../../types/api';
 import { NewsLink } from './NewsLink';
 import {
   describeFailure,

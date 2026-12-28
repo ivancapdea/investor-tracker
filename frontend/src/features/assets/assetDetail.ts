@@ -1,9 +1,5 @@
-import type {
-  CryptoInvestment,
-  PriceChanges,
-  SkinInvestment,
-  ValuationMode,
-} from '../../types/investments';
+import type { CryptoInvestment, SkinInvestment } from '../../types/api';
+import type { ValuationMode } from '../../types/investments';
 import {
   applySkinFee,
   formatAmount,
@@ -41,7 +37,7 @@ export interface AssetDetail<Item> {
   priceEur: number;
   /** Lo que queda de cada euro del histórico de precios según el modo de valoración. */
   historyFactor: number;
-  change: PriceChanges['1d'];
+  change: CryptoInvestment['price_changes']['1d'];
 }
 
 type Item = CryptoInvestment | SkinInvestment;

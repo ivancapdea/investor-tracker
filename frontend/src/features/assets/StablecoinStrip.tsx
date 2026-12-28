@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Plus } from 'lucide-react';
-import type { StablecoinBalance } from '../../types/investments';
+import type { StablecoinBalance } from '../../types/api';
 import { formatAmount, formatMaskedCurrency, privacyClass } from '../../utils/formatters';
 import { StablecoinModal } from './StablecoinModal';
 

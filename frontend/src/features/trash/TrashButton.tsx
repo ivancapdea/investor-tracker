@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Trash2, Undo2, X } from 'lucide-react';
 import { getErrorMessage, purgePurchase, restorePurchase } from '../../services/api';
-import type { TrashedPurchase } from '../../types/investments';
+import type { TrashedPurchase } from '../../types/api';
 import {
   formatAmount,
   formatDay,

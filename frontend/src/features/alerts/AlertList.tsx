@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
 import { deleteAlert, getErrorMessage } from '../../services/api';
-import type { PriceAlert } from '../../types/investments';
+import type { PriceAlert } from '../../types/api';
 import { formatMaskedPrice, formatWholePercentage, privacyClass } from '../../utils/formatters';
 
 export const DirectionIcon: React.FC<{ direction: PriceAlert['direction'] }> = ({ direction }) =>

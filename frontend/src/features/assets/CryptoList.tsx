@@ -1,11 +1,7 @@
 import React, { useState } from 'react';
 import { CalendarDays, Coins } from 'lucide-react';
-import type {
-  CryptoInvestment,
-  StablecoinBalance,
-  TrashedPurchase,
-  ValuationMode,
-} from '../../types/investments';
+import type { CryptoInvestment, StablecoinBalance, TrashedPurchase } from '../../types/api';
+import type { ValuationMode } from '../../types/investments';
 import { AssetTable, type AssetRow } from '../../components/AssetTable';
 import {
   formatMaskedPrice,

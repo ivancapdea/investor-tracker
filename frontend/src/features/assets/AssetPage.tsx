@@ -17,8 +17,8 @@ import type {
   PriceAlert,
   PriceHistorySource,
   SkinInvestment,
-  ValuationMode,
-} from '../../types/investments';
+} from '../../types/api';
+import type { ValuationMode } from '../../types/investments';
 import {
   formatAmount,
   formatDay,

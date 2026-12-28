@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import cases from '../../../tests/comisiones.json';
-import type { SkinInvestment } from '../types/investments';
+import type { SkinInvestment } from '../types/api';
 import { applySkinFee, getCryptoValuationPrice } from './formatters';
 
 /** Los mismos casos que tests/test_dominio.py: el servidor y la página deben coincidir. */

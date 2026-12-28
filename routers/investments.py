@@ -3,6 +3,7 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, status
 
+import respuestas
 from casos_de_uso.deshacer import forget_sale, undo_sale
 from casos_de_uso.editar import edit_purchase, set_buy_dates
 from casos_de_uso.papelera import delete_purchase, purge_date, purge_purchase, restore_purchase, trashed
@@ -31,6 +32,9 @@ router = APIRouter(prefix="/api", tags=["Investments"])
 # El frontend comprueba esta versión para avisar si el servidor en marcha es antiguo
 API_VERSION = 15
 
+# Las correcciones que cambian el beneficio de ventas ya registradas se rechazan hasta que se confirman
+CONFIRM = {status.HTTP_409_CONFLICT: {"model": respuestas.SalesChange}}
+
 
 def _validate_asset_type(tipo: str) -> str:
     tipo_clean = tipo.strip().lower()
@@ -51,7 +55,7 @@ def _units(amount: Decimal | int) -> str:
     return f"{amount:,.8f}".rstrip("0").rstrip(".").translate(str.maketrans(",.", ".,"))
 
 
-@router.get("/inversiones")
+@router.get("/inversiones", response_model=respuestas.PortfolioResponse)
 def get_inversiones(portfolio: CurrentPortfolio, force: bool = False, passive: bool = False):
     """
     Cartera completa. Con passive=true no se piden cotizaciones: la página abierta puede consultarla
@@ -104,7 +108,7 @@ def get_inversiones(portfolio: CurrentPortfolio, force: bool = False, passive: b
         session.close()
 
 
-@router.post("/inversiones", status_code=status.HTTP_201_CREATED)
+@router.post("/inversiones", status_code=status.HTTP_201_CREATED, response_model=respuestas.PurchaseSaved)
 def post_inversion(portfolio: CurrentPortfolio, item: NuevaInversion):
     registered = register_purchase(portfolio, item)
     label = "criptomoneda" if item.tipo == "crypto" else "CS Skin"
@@ -115,7 +119,7 @@ def post_inversion(portfolio: CurrentPortfolio, item: NuevaInversion):
     }
 
 
-@router.put("/inversiones/fechas-compra")
+@router.put("/inversiones/fechas-compra", response_model=respuestas.BuyDatesSaved, responses=CONFIRM)
 def put_buy_dates(portfolio: CurrentPortfolio, payload: FechasCompra):
     """Pone fecha a varias compras de cripto y recalcula su coste en EUR con el cambio de cada día."""
     saved = set_buy_dates(portfolio, payload)
@@ -131,7 +135,7 @@ def put_buy_dates(portfolio: CurrentPortfolio, payload: FechasCompra):
     }
 
 
-@router.put("/inversiones/{tipo}/{item_id}")
+@router.put("/inversiones/{tipo}/{item_id}", response_model=respuestas.PurchaseSaved, responses=CONFIRM)
 def update_inversion(portfolio: CurrentPortfolio, tipo: str, item_id: str, payload: EditarInversion):
     kind = _validate_asset_type(tipo)
     warning = edit_purchase(portfolio, kind, item_id, payload)
@@ -142,7 +146,7 @@ def update_inversion(portfolio: CurrentPortfolio, tipo: str, item_id: str, paylo
     }
 
 
-@router.delete("/inversiones/{tipo}/{item_id}")
+@router.delete("/inversiones/{tipo}/{item_id}", response_model=respuestas.PurchaseChanged)
 def delete_inversion(portfolio: CurrentPortfolio, tipo: str, item_id: str, version: str):
     """La manda a la papelera."""
     kind = _validate_asset_type(tipo)
@@ -150,7 +154,7 @@ def delete_inversion(portfolio: CurrentPortfolio, tipo: str, item_id: str, versi
     return {"message": "Compra enviada a la papelera.", "id": item_id, "tipo": kind}
 
 
-@router.post("/inversiones/{tipo}/{item_id}/vender")
+@router.post("/inversiones/{tipo}/{item_id}/vender", response_model=respuestas.SaleSaved)
 def registrar_venta(portfolio: CurrentPortfolio, tipo: str, item_id: str, payload: RegistrarVenta):
     kind = _validate_asset_type(tipo)
     sold = sell_purchase(portfolio, kind, item_id, payload)
@@ -164,7 +168,7 @@ def registrar_venta(portfolio: CurrentPortfolio, tipo: str, item_id: str, payloa
     }
 
 
-@router.post("/realized-trades/{trade_id}/deshacer")
+@router.post("/realized-trades/{trade_id}/deshacer", response_model=respuestas.PurchaseChanged)
 def undo_realized_trade(portfolio: CurrentPortfolio, trade_id: str):
     """Quita la venta y devuelve lo vendido a su compra."""
     undone = undo_sale(portfolio, trade_id)
@@ -175,19 +179,19 @@ def undo_realized_trade(portfolio: CurrentPortfolio, trade_id: str):
     }
 
 
-@router.delete("/realized-trades/{trade_id}")
+@router.delete("/realized-trades/{trade_id}", response_model=respuestas.SaleDeleted)
 def delete_realized_trade(portfolio: CurrentPortfolio, trade_id: str):
     forget_sale(portfolio, trade_id)
     return {"status": "deleted", "id": trade_id}
 
 
-@router.post("/papelera/{item_id}/restaurar")
+@router.post("/papelera/{item_id}/restaurar", response_model=respuestas.PurchaseChanged)
 def restore_from_trash(portfolio: CurrentPortfolio, item_id: str):
     lot = restore_purchase(portfolio, item_id)
     return {"message": f"Compra de {asset_name(lot)} restaurada.", "id": lot.id, "tipo": lot.asset_type}
 
 
-@router.delete("/papelera/{item_id}")
+@router.delete("/papelera/{item_id}", response_model=respuestas.PurchaseChanged)
 def purge_from_trash(portfolio: CurrentPortfolio, item_id: str):
     """La elimina definitivamente, con todas sus correcciones."""
     lot = purge_purchase(portfolio, item_id)

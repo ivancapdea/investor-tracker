@@ -1,5 +1,5 @@
 import React from 'react';
-import type { NewsSource } from '../../types/news';
+import type { NewsSource } from '../../types/api';
 import { momentOf } from './newsStatus';
 
 function describeStatus({ status, count }: NewsSource): string {

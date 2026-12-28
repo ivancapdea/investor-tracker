@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, X } from 'lucide-react';
 import { markAlertEventsRead } from '../../services/api';
-import type { AlertasResponse, AlertEvent } from '../../types/investments';
+import type { AlertEvent, AlertsResponse } from '../../types/api';
 import {
   formatMaskedPercentage,
   formatMaskedPrice,
@@ -14,7 +14,7 @@ import { AlertSettingsForm } from './AlertSettingsForm';
 import { NewAlertForm } from './NewAlertForm';
 
 interface AlertsPanelProps {
-  data: AlertasResponse;
+  data: AlertsResponse;
   /** Activo para el que se abre el formulario; null al abrir el panel desde su botón. */
   initialAssetKey: string | null;
   isAnonymized: boolean;

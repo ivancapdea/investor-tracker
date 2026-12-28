@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { createAlert, getErrorMessage } from '../../services/api';
-import type { AlertAsset } from '../../types/investments';
+import type { AlertAsset } from '../../types/api';
 import {
   explainNumber,
   formatMaskedPrice,

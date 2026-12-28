@@ -1,9 +1,5 @@
-import type {
-  CryptoInvestment,
-  DayChange,
-  SkinInvestment,
-  ValuationMode,
-} from '../types/investments';
+import type { CryptoInvestment, SkinInvestment } from '../types/api';
+import type { DayChange, ValuationMode } from '../types/investments';
 
 /** Fecha local de hoy en formato YYYY-MM-DD, como la espera <input type="date">. */
 export function todayIso(): string {

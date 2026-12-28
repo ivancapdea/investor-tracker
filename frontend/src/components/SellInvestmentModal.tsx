@@ -27,7 +27,7 @@ import {
   toInputValue,
 } from '../utils/formatters';
 import { useDelayedClose } from '../utils/useDelayedClose';
-import type { RegistrarVentaPayload } from '../types/investments';
+import type { RegistrarVenta } from '../types/api';
 
 export interface SellableItem {
   id: string;
@@ -154,7 +154,7 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
       return;
     }
 
-    const payload: RegistrarVentaPayload = {
+    const payload: RegistrarVenta = {
       version: item.version,
       amount_sold: preview.parsedAmount,
       sell_price: preview.parsedPrice,

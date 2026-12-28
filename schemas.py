@@ -21,6 +21,7 @@ FechaPasada = Annotated[date, AfterValidator(_validate_past_date)]
 Numero = Annotated[Decimal, Field(ge=-LARGEST, le=LARGEST), AfterValidator(exact)]
 Cantidad = Annotated[Numero, Field(gt=0)]
 Importe = Annotated[Numero, Field(ge=0)]
+type StablecoinSymbol = Literal["USDT", "USDC", "DAI", "FDUSD", "PYUSD", "EURC", "EURI"]
 FloatSkin = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 
 
@@ -88,7 +89,7 @@ class SaldoEstable(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    symbol: Literal["USDT", "USDC", "DAI", "FDUSD", "PYUSD", "EURC", "EURI"]
+    symbol: StablecoinSymbol
     amount: Cantidad = Field(..., description="Cantidad de monedas")
     location: Optional[str] = Field(None, max_length=40, description="Dónde está guardada (ej: 'KuCoin')")
 

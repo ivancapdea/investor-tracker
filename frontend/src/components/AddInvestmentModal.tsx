@@ -11,7 +11,7 @@ import {
 import { createInversion, getErrorMessage } from '../services/api';
 import { explainNumber, formatPrice, parseNumber, parseOptionalNumber, parseUnits, todayIso } from '../utils/formatters';
 import { useDelayedClose } from '../utils/useDelayedClose';
-import type { NuevaInversionPayload } from '../types/investments';
+import type { NuevaInversion } from '../types/api';
 
 /** Activo con el que se abre el formulario, para añadir otra compra. */
 export type InvestmentPreset =
@@ -169,7 +169,7 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
       }
 
       // Se envía en euros: el backend aplica el cambio del día de la compra
-      const payload: NuevaInversionPayload = {
+      const payload: NuevaInversion = {
         tipo: 'crypto',
         symbol: symbol.trim().toUpperCase(),
         coin_id: finalCoinId,
@@ -207,7 +207,7 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
         parsedFloat = f;
       }
 
-      const payload: NuevaInversionPayload = {
+      const payload: NuevaInversion = {
         tipo: 'skin',
         market_hash_name: marketHashName.trim(),
         wear: wear.trim() || null,
@@ -221,7 +221,7 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
     }
   };
 
-  const sendPayload = async (payload: NuevaInversionPayload) => {
+  const sendPayload = async (payload: NuevaInversion) => {
     setIsSubmitting(true);
     try {
       const res = await createInversion(payload);

@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
+import respuestas
 from casos_de_uso.papelera import empty_old_trash
 from database import DB_PATH, daily_backup, init_db, portfolio_ids, portfolio_session
 from dominio.decimales import shown
@@ -127,7 +128,7 @@ async def rejected_operation(request: Request, exc: OperationError):
     return JSONResponse(status_code=REJECTION_STATUS[type(exc)], content=content)
 
 
-@app.get("/api/health", tags=["Sistema"])
+@app.get("/api/health", tags=["Sistema"], response_model=respuestas.Health)
 def health():
     return {"status": "ok"}
 

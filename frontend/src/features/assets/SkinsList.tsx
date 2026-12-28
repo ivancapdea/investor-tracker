@@ -1,6 +1,7 @@
 import React from 'react';
 import { Box, Crosshair } from 'lucide-react';
-import type { SkinInvestment, TrashedPurchase, ValuationMode } from '../../types/investments';
+import type { SkinInvestment, TrashedPurchase } from '../../types/api';
+import type { ValuationMode } from '../../types/investments';
 import { AssetTable, type AssetRow } from '../../components/AssetTable';
 import { MarketplacesPopover } from '../../components/MarketplacesPopover';
 import {

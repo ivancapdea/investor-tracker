@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getAlerts } from '../../services/api';
-import type { AlertasResponse, InversionesResponse } from '../../types/investments';
+import type { AlertsResponse, PortfolioResponse } from '../../types/api';
 
 const POLL_MS = 60000;
 
 /** Alertas y avisos de precio. Se consultan con cada carga de la cartera y, después, cada minuto. */
-export function useAlerts(portfolio: InversionesResponse | null) {
-  const [alerts, setAlerts] = useState<AlertasResponse | null>(null);
+export function useAlerts(portfolio: PortfolioResponse | null) {
+  const [alerts, setAlerts] = useState<AlertsResponse | null>(null);
 
   const reloadAlerts = useCallback(async () => {
     setAlerts(await getAlerts());

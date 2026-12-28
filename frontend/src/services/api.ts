@@ -1,23 +1,23 @@
 import axios from 'axios';
 import type {
-  AlertasResponse,
   AlertSettings,
-  InversionesResponse,
-  NuevaAlertaPayload,
-  NuevaInversionPayload,
-  NuevaInversionResponse,
-  EditarInversionPayload,
-  FechasCompraResponse,
-  RegistrarVentaPayload,
-  RegistrarVentaResponse,
+  AlertsResponse,
+  BackupRestored,
+  BuyDatesSaved,
+  EditarInversion,
+  NuevaAlerta,
+  NuevaInversion,
+  PortfolioResponse,
   PortfolioSnapshot,
   PriceHistoryResponse,
+  PurchaseSaved,
   RealizedTrade,
-  RestoreResponse,
-  SaldoEstablePayload,
+  RegistrarVenta,
+  SaldoEstable,
+  SaleSaved,
   StablecoinBalance,
-} from '../types/investments';
-import type { NoticiasResponse } from '../types/news';
+} from '../types/api';
+import type { NewsResponse } from '../types/api';
 
 // En producción FastAPI sirve el frontend, así que la API está en el mismo origen
 export const API_BASE_URL =
@@ -91,9 +91,9 @@ export function getErrorMessage(err: unknown, fallback: string): string {
  */
 export type LoadMode = 'normal' | 'force' | 'passive';
 
-export async function getInversiones(mode: LoadMode = 'normal'): Promise<InversionesResponse> {
+export async function getInversiones(mode: LoadMode = 'normal'): Promise<PortfolioResponse> {
   const url = mode === 'normal' ? '/api/inversiones' : `/api/inversiones?${mode}=true`;
-  const response = await apiClient.get<InversionesResponse>(url);
+  const response = await apiClient.get<PortfolioResponse>(url);
   checkApiVersion(response.data.api_version);
   return response.data;
 }
@@ -120,9 +120,9 @@ function checkApiVersion(serverVersion: number | undefined): void {
  * Registra una nueva inversión en el backend FastAPI.
  */
 export async function createInversion(
-  payload: NuevaInversionPayload
-): Promise<NuevaInversionResponse> {
-  const response = await apiClient.post<NuevaInversionResponse>(
+  payload: NuevaInversion
+): Promise<PurchaseSaved> {
+  const response = await apiClient.post<PurchaseSaved>(
     '/api/inversiones',
     payload,
     { timeout: WRITE_TIMEOUT_MS }
@@ -136,9 +136,9 @@ export async function createInversion(
 export async function updateInversion(
   tipo: 'crypto' | 'skin',
   id: string,
-  payload: EditarInversionPayload
-): Promise<NuevaInversionResponse> {
-  const response = await apiClient.put<NuevaInversionResponse>(
+  payload: EditarInversion
+): Promise<PurchaseSaved> {
+  const response = await apiClient.put<PurchaseSaved>(
     `/api/inversiones/${tipo}/${id}`,
     payload,
     { timeout: WRITE_TIMEOUT_MS }
@@ -152,8 +152,8 @@ export async function updateInversion(
 export async function saveBuyDates(
   fechas: { id: string; version: string; buy_date: string }[],
   confirmSalesChange: boolean
-): Promise<FechasCompraResponse> {
-  const response = await apiClient.put<FechasCompraResponse>(
+): Promise<BuyDatesSaved> {
+  const response = await apiClient.put<BuyDatesSaved>(
     '/api/inversiones/fechas-compra',
     { fechas, confirm_sales_change: confirmSalesChange },
     { timeout: WRITE_TIMEOUT_MS }
@@ -163,7 +163,7 @@ export async function saveBuyDates(
 
 /** Guarda el saldo de una moneda estable: nuevo o, si se indica cuál, el existente. */
 export async function saveStablecoin(
-  payload: SaldoEstablePayload,
+  payload: SaldoEstable,
   existing: StablecoinBalance | null
 ): Promise<void> {
   if (!existing) await apiClient.post('/api/estables', payload);
@@ -175,12 +175,12 @@ export async function deleteStablecoin({ id, version }: StablecoinBalance): Prom
 }
 
 /** Alertas activas, avisos recibidos, ajustes y activos disponibles. */
-export async function getAlerts(): Promise<AlertasResponse> {
-  const response = await apiClient.get<AlertasResponse>('/api/alertas');
+export async function getAlerts(): Promise<AlertsResponse> {
+  const response = await apiClient.get<AlertsResponse>('/api/alertas');
   return response.data;
 }
 
-export async function createAlert(payload: NuevaAlertaPayload): Promise<void> {
+export async function createAlert(payload: NuevaAlerta): Promise<void> {
   await apiClient.post('/api/alertas', payload);
 }
 
@@ -202,8 +202,8 @@ export async function sendTestNotification(): Promise<void> {
 }
 
 /** Noticias guardadas en el servidor; con force, vuelve a consultar los medios que lo admitan. */
-export async function getNews(force = false): Promise<NoticiasResponse> {
-  const response = await apiClient.get<NoticiasResponse>('/api/noticias', { params: { force } });
+export async function getNews(force = false): Promise<NewsResponse> {
+  const response = await apiClient.get<NewsResponse>('/api/noticias', { params: { force } });
   return response.data;
 }
 
@@ -233,9 +233,9 @@ export async function purgePurchase(id: string): Promise<void> {
 export async function sellInversion(
   tipo: 'crypto' | 'skin',
   id: string,
-  payload: RegistrarVentaPayload
-): Promise<RegistrarVentaResponse> {
-  const response = await apiClient.post<RegistrarVentaResponse>(
+  payload: RegistrarVenta
+): Promise<SaleSaved> {
+  const response = await apiClient.post<SaleSaved>(
     `/api/inversiones/${tipo}/${id}/vender`,
     payload,
     { timeout: WRITE_TIMEOUT_MS }
@@ -327,14 +327,14 @@ export async function downloadExportFile(
 /**
  * Sustituye toda la cartera por el contenido de una copia JSON exportada desde la aplicación.
  */
-export async function restoreBackup(file: File): Promise<RestoreResponse> {
+export async function restoreBackup(file: File): Promise<BackupRestored> {
   let backup: unknown;
   try {
     backup = JSON.parse(await file.text());
   } catch {
     throw new Error('El archivo no es un JSON válido.');
   }
-  const response = await apiClient.post<RestoreResponse>('/api/import/json', backup, {
+  const response = await apiClient.post<BackupRestored>('/api/import/json', backup, {
     timeout: 30000,
   });
   return response.data;

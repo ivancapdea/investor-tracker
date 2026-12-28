@@ -2,6 +2,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, status
 
+import respuestas
 from database import PriceHistory, portfolio_session
 from routers.cartera import CurrentPortfolio
 from services import portfolio_service, price_series
@@ -10,7 +11,7 @@ from services.ledger import load_holdings
 router = APIRouter(prefix="/api", tags=["History"])
 
 
-@router.get("/historico")
+@router.get("/historico", response_model=respuestas.PriceHistoryResponse)
 def get_history(portfolio: CurrentPortfolio, asset_type: Literal["crypto", "skin"], asset_key: str):
     """
     Precio diario en EUR de un activo de la cartera: [[día, precio], ...]. La primera consulta de
