@@ -559,8 +559,8 @@ def build_active_positions(session, fx_rate: float, references: SkinReferences =
     Serializa las posiciones activas. Compartido entre GET /api/inversiones y GET /api/export/csv.
     - price_changes: variación del precio de mercado por período.
     - previous_price_eur: precio de referencia para la variación de hoy. En criptomonedas, el de
-      hace 24 h; en skins, el de references.previous_day. Si la posición se compró después, el de
-      compra. None si no se conoce.
+      hace 24 h; en skins, el de references.previous_day en el mismo mercado. Si la posición se
+      compró después, el de compra. None si no se conoce.
     """
     today = datetime.utcnow().strftime("%Y-%m-%d")
     previous_day = references.previous_day
@@ -612,7 +612,9 @@ def build_active_positions(session, fx_rate: float, references: SkinReferences =
         if previous_day and s.buy_date and s.buy_date > previous_day:
             previous_price = s.buy_price
         else:
-            previous_price = references.previous[key].price_eur if key in references.previous else None
+            before = references.previous.get(key)
+            # Si el precio viene ahora de otro mercado, la diferencia no es una subida ni una bajada
+            previous_price = before.price_eur if before and before.source == pos["source"] else None
         skin_list.append({
             "id": s.id,
             "asset_key": key,

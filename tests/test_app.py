@@ -473,8 +473,8 @@ class PriceHistoryTests(AppTestCase):
         self.assertEqual(len(self.history()), 1)
 
     def test_referencia_de_la_variacion_diaria(self):
-        self.skin(), self.skin(market_hash_name="Nueva", buy_price=7, buy_date=self.day(0))
-        self.skin(market_hash_name="Sin datos"), self.skin(market_hash_name="Otra")
+        for name, bought in (("Caja", {}), ("Nueva", {"buy_price": 7, "buy_date": self.day(0)}), ("Sin datos", {}), ("Otra", {})):
+            self.skin(market_hash_name=name, last_csfloat_price=5, prices_updated_at=datetime.utcnow(), **bought)
         self.past("skin", "Caja", 0, 999)  # hoy no cuenta
         self.past("skin", "Caja", 5, 4)  # no se actualizó hace 3 días: vale su último precio
         self.past("skin", "Otra", 3, 8)

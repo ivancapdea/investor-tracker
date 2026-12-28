@@ -225,6 +225,33 @@ class SeveralLotsTests(SkinPriceTestCase):
         self.assertEqual([self.value(item)[0] for item in lots], [10.8, 10.8])
 
 
+class DayChangeTests(SkinPriceTestCase):
+    def reference(self, price, source, steam=None):
+        day = (datetime.utcnow() - timedelta(days=1)).strftime("%Y-%m-%d")
+        with SessionLocal.begin() as s:
+            s.add(PriceHistory(asset_type="skin", asset_key="Caja", day=day, price_eur=price, source=source,
+                               steam_price_eur=steam))
+
+    def previous(self):
+        return self.portfolio()["skins"][0]["previous_price_eur"]
+
+    def test_cambiar_de_mercado_no_es_una_bajada(self):
+        self.reference(100, "steam", steam=100)
+        self.skin(last_csfloat_price=78, last_steam_price=100, prices_updated_at=datetime.utcnow())
+        self.assertIsNone(self.previous())
+
+    def test_el_mismo_mercado_si_se_compara(self):
+        self.reference(100, "csfloat", steam=120)
+        self.skin(last_csfloat_price=78, last_steam_price=100, prices_updated_at=datetime.utcnow())
+        self.assertEqual(self.previous(), 100)
+
+    def test_una_compra_posterior_se_compara_con_lo_pagado(self):
+        self.reference(100, "steam", steam=100)
+        self.skin(last_csfloat_price=78, buy_price=70, buy_date=f"{datetime.utcnow():%Y-%m-%d}",
+                  prices_updated_at=datetime.utcnow())
+        self.assertEqual(self.previous(), 70)
+
+
 class FilterTests(AppTestCase):
     def test_limites(self):
         def accepted(new, last, *others):
