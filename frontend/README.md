@@ -8,10 +8,11 @@ Página en React, TypeScript, Vite y Tailwind. La instalación y el uso de la ap
 |---|---|
 | `main.tsx`, `App.tsx` | Arranque, pestañas y carga de la cartera |
 | `features/` | Una carpeta por área: `portfolio` (resumen), `assets` (listas y ficha), `trash` (papelera), `alerts` y `news` |
-| `components/` | Piezas comunes: cabecera, tablas, formularios y avisos |
+| `components/` | Piezas comunes: cabecera, tablas, formularios, avisos, la ventana (`Modal.tsx`) y el hueco de los gráficos (`ChartSlot.tsx`) |
 | `services/api.ts` | Llamadas a la API y clave de acceso |
-| `types/` | Tipos de los datos que se intercambian con la API |
-| `utils/` | Formatos, orden de las tablas, mayores movimientos y navegación (`useRoute.ts`) |
+| `types/api.ts` | Tipos de la API. Los genera `generar_tipos.py`: no se editan a mano |
+| `types/investments.ts` | Tipos propios de la página |
+| `utils/` | Formatos, orden de las tablas, estimación de una venta y navegación (`navigation.ts`, sin React, y `useRoute.ts`) |
 
 ## Comandos
 
@@ -19,7 +20,7 @@ Página en React, TypeScript, Vite y Tailwind. La instalación y el uso de la ap
 |---|---|
 | `npm run dev` | Servidor de desarrollo en `http://localhost:5173`, con recarga al guardar |
 | `npm run build` | Comprueba los tipos y compila en `dist/`, la carpeta que sirve el backend |
-| `npm test` | Pasa los tests de las funciones de `src/utils/` con Vitest |
+| `npm test` | Pasa con Vitest los tests de las funciones y de las ventanas, sin navegador |
 | `npm run lint` | Revisa el código con ESLint |
 | `npm run preview` | Sirve `dist/` en `http://localhost:4173`, sin la API: solo para ver la compilación |
 

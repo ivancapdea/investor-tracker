@@ -120,6 +120,8 @@ tailscale serve --bg 8000
 | `database.py` | Define las tablas, las pone al día al arrancar y hace las copias de seguridad. |
 | `migraciones/` | Cambios de la base de datos, uno por archivo y en orden (Alembic). |
 | `schemas.py` | Valida los datos que recibe la API. |
+| `respuestas.py` | Define lo que responde cada ruta. |
+| `generar_tipos.py` | Escribe con los dos anteriores los tipos de TypeScript de la página. |
 | `security.py` | Decide qué peticiones se admiten. |
 | `registro.py` | Escribe los avisos y errores en `servidor.log`, sin importes, cantidades ni claves. |
 | `importar_datos.py` | Importa la cartera desde un CSV de Google Sheets. |
@@ -132,6 +134,7 @@ tailscale serve --bg 8000
 | `services/skin_prices.py` | Contrasta lo que dice cada mercado y elige el precio de cada skin. |
 | `services/ledger.py` | Lee y escribe el libro de movimientos. |
 | `services/portfolio_service.py` | Actualiza los precios en segundo plano, valora las posiciones y guarda la evolución diaria. |
+| `services/portfolio_view.py` | Prepara lo que enseña la página: cada activo con sus compras, los totales, el reparto y los mayores movimientos, en bruto y en neto. |
 | `services/price_series.py` | Descarga el histórico de precios de cada ficha y lo guarda en `cache/`. |
 | `services/alerts.py` | Comprueba los precios objetivo y los movimientos bruscos tras cada actualización. |
 | `services/notifications.py` | Muestra las notificaciones de Windows. |
@@ -149,6 +152,7 @@ Cada capa solo usa las que tiene debajo: rutas, casos de uso, servicios, proveed
 - **Carteras.** Los datos privados llevan el identificador de su cartera. `portfolio_session` y `write_session` (`database.py`) añaden el filtro a cada consulta, y leerlos sin cartera da error. De momento la aplicación solo usa una. Los precios son comunes.
 - **Copia JSON.** Lleva el libro completo (`"format": 2`). Las copias de versiones anteriores se convierten al restaurarlas.
 - **Importes y cantidades.** Se guardan y se calculan como decimales exactos, no como `float`. `dominio/decimales.py` fija los decimales y el redondeo.
+- **Contrato con la página.** El servidor calcula todas las cifras de la cartera y la página las muestra; en ella solo queda la estimación de una venta mientras se escribe. Tras cambiar `schemas.py` o `respuestas.py`, ejecuta `venv\Scripts\python generar_tipos.py`; `tests/test_contrato.py` falla si falta.
 - **Datos antiguos en pantalla.** Cada compra y cada saldo lleva una `version`, que cambia con cualquier operación sobre él. Quien lo modifica envía la que tenía delante; si ya no es la actual, el servidor responde 409 y no toca nada.
 - **Fuentes externas.** Un proveedor devuelve cada precio con su moneda, fuente y hora, y si es solo una referencia. No conoce la base ni decide qué precio vale. Se identifica como `InvestmentTracker`, no como un navegador.
 - **Cambio USD/EUR.** Se renueva en segundo plano. Si nunca se ha podido consultar, se usa 0,92 y la página lo avisa.
