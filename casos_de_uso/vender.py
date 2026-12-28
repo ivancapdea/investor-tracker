@@ -33,7 +33,7 @@ def sell_purchase(kind: str, item_id: int, order: RegistrarVenta) -> Sold:
         warning = fx_warning(estimated, sold_on)
 
     with write_session() as session:
-        record = get_purchase(session, kind, item_id)
+        record = get_purchase(session, kind, item_id, order.version)
         amount = check_sale(kind, order.amount_sold, record.amount, order.sold_on, record.buy_date)
         if kind == "crypto":
             unit_cost = crypto_buy_price_eur(record, fx_rate)

@@ -3,6 +3,7 @@ Tests del backend: python -m unittest
 Usan una base temporal y sustituyen las APIs externas; nunca tocan inversiones.db.
 """
 import asyncio
+import functools
 import itertools
 import json
 import math
@@ -1365,30 +1366,31 @@ class UndoTests(AppTestCase):
 
     def test_tim03_deshacer_y_vender_a_la_vez(self):
         for tipo in ("crypto", "skin"):
+            # Al vender, la página envía la versión que tenía antes de la otra operación
             pairs = {
-                "deshacer y vender": lambda item, a, b: (lambda: self.post_undo(a),
-                                                         lambda: self.post_sale(tipo, item, 1)),
-                "deshacer dos": lambda item, a, b: (lambda: self.post_undo(a), lambda: self.post_undo(b)),
-                "vender dos": lambda item, a, b: [lambda: self.post_sale(tipo, item, 1)] * 2,
+                "deshacer y vender": (lambda sell, a, b: (lambda: self.post_undo(a), sell), ([200, 200], [200, 409])),
+                "deshacer dos": (lambda sell, a, b: (lambda: self.post_undo(a), lambda: self.post_undo(b)), ([200, 200],)),
+                "vender dos": (lambda sell, a, b: (sell, sell), ([200, 409],)),
             }
-            for name, pair in pairs.items():
+            for name, (pair, expected) in pairs.items():
                 with self.subTest(tipo=tipo, pair=name):
                     for _ in range(self.REPEATS):
                         self.clear()
                         item = getattr(self, tipo)(amount=6)
-                        requests = pair(item, self.sell(tipo, item, 1), self.sell(tipo, item, 1))
-                        self.assertEqual(self.at_once(*requests), [200, 200])
+                        sales = self.sell(tipo, item, 1), self.sell(tipo, item, 1)
+                        sell = functools.partial(self.post_sale, tipo, item, 1, version=self.lots(tipo)[0].version)
+                        self.assertIn(self.at_once(*pair(sell, *sales)), expected)
                         self.assertEqual((len(self.lots(tipo)), self.total(tipo)), (1, 6))
 
     def test_tim03_dos_ventas_a_la_vez_no_venden_de_mas(self):
-        cases = ((1, [200, 200], 2), (3, [200, 400], 1))
-        for tipo, (sold, codes, left) in itertools.product(("crypto", "skin"), cases):
+        for tipo, sold in itertools.product(("crypto", "skin"), (1, 3)):
             with self.subTest(tipo=tipo, sold=sold):
                 for _ in range(self.REPEATS):
                     self.clear()
                     item = getattr(self, tipo)(amount=4)
-                    self.assertEqual(self.at_once(*[lambda: self.post_sale(tipo, item, sold)] * 2), codes)
-                    self.assertEqual((self.amounts(tipo), self.total(tipo)), ([(left, 0)], 4))
+                    sell = functools.partial(self.post_sale, tipo, item, sold, version=self.lots(tipo)[0].version)
+                    self.assertEqual(self.at_once(sell, sell), [200, 409])
+                    self.assertEqual((self.amounts(tipo), self.total(tipo)), ([(4 - sold, 0)], 4))
 
     def undo_while_waiting(self, target, name, result, slow, trade):
         """Deshace la venta mientras slow() espera la respuesta de target.name."""

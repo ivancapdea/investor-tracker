@@ -16,6 +16,7 @@ import type { EditarInversionPayload } from '../types/investments';
 
 export interface EditableItem {
   id: number;
+  version: string;
   tipo: 'crypto' | 'skin';
   symbol?: string;
   coin_id?: string;
@@ -33,7 +34,7 @@ export interface EditableItem {
 
 interface EditInvestmentModalProps {
   onClose: () => void;
-  onSuccess: () => void;
+  onReload: () => void;
   item: EditableItem;
 }
 
@@ -48,7 +49,7 @@ const CS_WEARS = [
 
 export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
   onClose,
-  onSuccess,
+  onReload,
   item,
 }) => {
   // El componente se monta de nuevo para cada posición, así que basta con los valores iniciales
@@ -115,6 +116,7 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
       }
 
       const payload: EditarInversionPayload = {
+        version: item.version,
         amount: amountNum,
         buy_price: buyPriceNum,
         symbol: symbol.trim().toUpperCase(),
@@ -150,6 +152,7 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
       }
 
       const payload: EditarInversionPayload = {
+        version: item.version,
         amount: amountNum,
         buy_price: buyPriceNum,
         market_hash_name: marketHashName.trim(),
@@ -167,10 +170,11 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
     try {
       const res = await updateInversion(item.tipo, item.id, payload);
       setSuccessMessage(res.message || 'Posición actualizada correctamente.');
-      onSuccess();
+      onReload();
       delayedClose.schedule(onClose, res.warning);
     } catch (err: unknown) {
       setErrorMessage(getErrorMessage(err, 'no se pudo actualizar la posición.'));
+      onReload(); // puede fallar porque lo que muestra la página es antiguo
     } finally {
       setIsSubmitting(false);
     }

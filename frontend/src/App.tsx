@@ -289,6 +289,7 @@ function App() {
   const handleEditCrypto = useCallback((c: CryptoInvestment) => {
     setEditingItem({
       id: c.id,
+      version: c.version,
       tipo: 'crypto',
       symbol: c.symbol,
       coin_id: c.coin_id,
@@ -305,6 +306,7 @@ function App() {
   const handleSellCrypto = useCallback((c: CryptoInvestment) => {
     setSellingItem({
       id: c.id,
+      version: c.version,
       tipo: 'crypto',
       name: c.symbol,
       detail: c.coin_id,
@@ -320,12 +322,12 @@ function App() {
   const handleDeleteCrypto = useCallback(
     async (c: CryptoInvestment) => {
       try {
-        await deleteInversion('crypto', c.id);
-        handleRefresh();
+        await deleteInversion('crypto', c);
       } catch (err) {
         console.error('Error al eliminar inversión crypto:', err);
-        alert('No se pudo eliminar la inversión de criptomoneda.');
+        alert(getErrorMessage(err, 'no se pudo eliminar la inversión de criptomoneda.'));
       }
+      handleRefresh(); // también si falla: la lista puede ser antigua
     },
     [handleRefresh]
   );
@@ -334,6 +336,7 @@ function App() {
   const handleEditSkin = useCallback((s: SkinInvestment) => {
     setEditingItem({
       id: s.id,
+      version: s.version,
       tipo: 'skin',
       market_hash_name: s.market_hash_name,
       wear: s.wear,
@@ -350,6 +353,7 @@ function App() {
     const effectivePrice = getEffectiveSkinPrice(s);
     setSellingItem({
       id: s.id,
+      version: s.version,
       tipo: 'skin',
       name: s.market_hash_name,
       detail: s.wear,
@@ -365,12 +369,12 @@ function App() {
   const handleDeleteSkin = useCallback(
     async (s: SkinInvestment) => {
       try {
-        await deleteInversion('skin', s.id);
-        handleRefresh();
+        await deleteInversion('skin', s);
       } catch (err) {
         console.error('Error al eliminar inversión skin:', err);
-        alert('No se pudo eliminar la inversión de CS Skin.');
+        alert(getErrorMessage(err, 'no se pudo eliminar la inversión de CS Skin.'));
       }
+      handleRefresh();
     },
     [handleRefresh]
   );
@@ -612,7 +616,7 @@ function App() {
           key={`${editingItem.tipo}-${editingItem.id}`}
           item={editingItem}
           onClose={() => setEditingItem(null)}
-          onSuccess={() => handleRefresh()}
+          onReload={() => handleRefresh()}
         />
       )}
 
@@ -623,7 +627,7 @@ function App() {
           item={sellingItem}
           usdEurRate={data?.usd_eur_rate}
           onClose={() => setSellingItem(null)}
-          onSuccess={() => handleRefresh()}
+          onReload={() => handleRefresh()}
         />
       )}
 

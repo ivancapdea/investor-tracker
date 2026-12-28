@@ -594,6 +594,7 @@ def build_active_positions(session, fx_rate: Decimal, references: SkinReferences
             previous_price = pos["price_eur"] / (1 + exact(changes["1d"]["pct"]) / 100) if "1d" in changes else None
         crypto_list.append({
             "id": c.id,
+            "version": c.version,
             "asset_key": resolve_coingecko_id(c),
             "asset_name": c.symbol.strip().upper(),
             "coin_id": c.coin_id,
@@ -632,6 +633,7 @@ def build_active_positions(session, fx_rate: Decimal, references: SkinReferences
             previous_price = before.price_eur if before and before.source == pos["source"] else None
         skin_list.append({
             "id": s.id,
+            "version": s.version,
             "asset_key": key,
             "asset_name": s.full_market_hash_name,
             "market_hash_name": s.market_hash_name,
@@ -668,6 +670,7 @@ def build_stablecoins(session, fx_rate: Decimal) -> list[dict]:
         price_eur = Decimal(1) if b.symbol in EURO_STABLECOINS else fx_rate
         balances.append({
             "id": b.id,
+            "version": b.version,
             "symbol": b.symbol,
             "amount": b.amount,
             "location": b.location,

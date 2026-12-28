@@ -6,14 +6,16 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
+from uuid import uuid4
 
 from alembic import command
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import Boolean, create_engine, Column, Integer, String, Float, Text, DateTime, TypeDecorator, event, text
+from sqlalchemy import Boolean, create_engine, Column, Integer, String, Float, Text, DateTime, TypeDecorator, event, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
+from dominio.compras import CONDITIONS
 from dominio.decimales import as_text, exact
 from registro import log
 
@@ -46,6 +48,27 @@ class Exact(TypeDecorator):
         return None if value is None else Decimal(value)
 
 
+def _new_version() -> str:
+    return uuid4().hex
+
+
+class Versioned:
+    """
+    Registro que el usuario puede cambiar. La versión se renueva sola al cambiar un campo de USER_FIELDS, así que
+    una página cargada antes ya no puede modificarlo. No es un contador: SQLite reutiliza los ID.
+    """
+
+    USER_FIELDS: tuple[str, ...] = ()
+    version = Column(String, default=_new_version)
+
+
+@event.listens_for(Versioned, "before_update", propagate=True)
+def _renew_version(mapper, connection, record):
+    fields = inspect(record).attrs
+    if any(fields[name].history.has_changes() for name in record.USER_FIELDS):
+        record.version = _new_version()
+
+
 @event.listens_for(Base, "attribute_instrument", propagate=True)
 def _exact_on_set(model, name, attribute):
     """Un importe es Decimal desde que se asigna, aunque llegue como float de un mercado o como texto de una copia."""
@@ -68,8 +91,9 @@ def write_session():
         yield session
 
 
-class CryptoInvestment(Base):
+class CryptoInvestment(Versioned, Base):
     __tablename__ = 'crypto_investments'
+    USER_FIELDS = (*CONDITIONS["crypto"], "amount", "fee_eur")
     
     id = Column(Integer, primary_key=True, autoincrement=True)
     coin_id = Column(String, nullable=False) # ej: 'bitcoin', 'ethereum'
@@ -95,8 +119,9 @@ class CryptoInvestment(Base):
     # ID resuelto y verificado de CoinGecko (ej: 'aster-2', 'verasity', 'sonic-3')
     coingecko_id = Column(String, nullable=True)
 
-class SkinInvestment(Base):
+class SkinInvestment(Versioned, Base):
     __tablename__ = 'skin_investments'
+    USER_FIELDS = (*CONDITIONS["skin"], "amount", "fee_eur")
     
     id = Column(Integer, primary_key=True, autoincrement=True)
     market_hash_name = Column(String, nullable=False) # ej: 'AK-47 | Redline' o 'Revolution Case'
@@ -170,9 +195,10 @@ class SkinInvestment(Base):
                 return f"{name} ({w})"
         return name
 
-class StablecoinBalance(Base):
+class StablecoinBalance(Versioned, Base):
     """Saldo de una moneda estable. No es una inversión: cuenta por su valor, sin ganancia ni pérdida."""
     __tablename__ = 'stablecoin_balances'
+    USER_FIELDS = ("symbol", "amount", "location")
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     symbol = Column(String, nullable=False)    # ej: 'USDT', 'USDC'

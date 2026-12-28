@@ -43,12 +43,17 @@ class NuevaInversion(BaseModel):
     fee_eur: Importe = Field(Decimal(0), description="Comisión total de la compra en EUR")
 
 
+# Identifica los datos que mostraba la página: si el registro ha cambiado desde entonces, no se modifica
+Version = Annotated[str, Field(description="version del registro en GET /api/inversiones")]
+
+
 class EditarInversion(BaseModel):
     """
     Esquema de entrada para actualizar una posición existente.
     Un campo opcional ausente se conserva; enviado como null, se borra.
     """
 
+    version: Version
     amount: Cantidad = Field(..., description="Cantidad")
     buy_price: Importe = Field(..., description="Precio unitario de compra (USD para crypto, EUR para skins)")
     symbol: Optional[str] = Field(None, description="Ticker de la moneda (ej: 'BTC', 'ETH')")
@@ -62,6 +67,7 @@ class EditarInversion(BaseModel):
 
 class FechaCompra(BaseModel):
     id: int
+    version: Version
     buy_date: FechaPasada
 
 
@@ -86,6 +92,10 @@ class SaldoEstable(BaseModel):
         return value or None
 
 
+class EditarSaldoEstable(SaldoEstable):
+    version: Version
+
+
 class NuevaAlerta(BaseModel):
     """Precio objetivo de un activo de la cartera."""
 
@@ -107,6 +117,7 @@ class AjustesAlertas(BaseModel):
 class RegistrarVenta(BaseModel):
     """Esquema de entrada para registrar una venta parcial o total."""
 
+    version: Version
     amount_sold: Cantidad = Field(..., description="Cantidad a vender")
     sell_price: Importe = Field(..., description="Precio unitario de venta (USD para crypto, EUR para skins)")
     sold_on: Optional[FechaPasada] = Field(None, description="Fecha de la venta (hoy si se omite)")

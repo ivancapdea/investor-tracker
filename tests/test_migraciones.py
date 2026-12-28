@@ -94,6 +94,12 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(self.query("select price_eur, price_usd from price_history"), [("95.5", None)])
         self.assertEqual(self.query("select float_value, amount, buy_price from skin_investments"), [(0.15, 3, "9.99")])
 
+    def test_cada_registro_existente_recibe_su_version(self):
+        self.sql(FIRST + "insert into skin_investments values (2, 'Caja', null, null, 1, 5);")
+        database.init_db()
+        versions = self.query("select version from skin_investments union all select version from crypto_investments")
+        self.assertEqual((len(set(versions)), {len(v) for (v,) in versions}), (3, {32}))
+
     def test_un_fallo_a_medias_deja_la_base_como_estaba(self):
         self.sql(FIRST)
         before = self.query("select sql from sqlite_master order by name")

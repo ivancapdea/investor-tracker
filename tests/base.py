@@ -4,10 +4,12 @@ Se importa antes que cualquier módulo de la aplicación, que lee INVESTOR_DB_PA
 """
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
@@ -66,6 +68,34 @@ class FakeNetwork:
         return 0, None, None
 
 
+class PageClient(TestClient):
+    """Si un test no indica la versión de lo que cambia, envía la actual, como una página recién cargada."""
+
+    fill_version = True
+    TARGET = re.compile(r"/api/(?:inversiones/(crypto|skin)|(estables))/(\d+)(?:/vender)?")
+    MODELS = {"crypto": CryptoInvestment, "skin": SkinInvestment, "estables": StablecoinBalance}
+
+    def request(self, method, url, **kwargs):
+        body = kwargs.get("json")
+        target = self.TARGET.fullmatch(str(url))
+        if self.fill_version and target:
+            version = self._version(self.MODELS[target[1] or target[2]], int(target[3]))
+            if method == "DELETE":
+                url = f"{url}?version={version}"
+            else:
+                kwargs["json"] = {"version": version, **body}
+        elif self.fill_version and url == "/api/inversiones/fechas-compra":
+            dates = [{"version": self._version(CryptoInvestment, d["id"]), **d} for d in body["fechas"]]
+            kwargs["json"] = {"fechas": dates}
+        return super().request(method, url, **kwargs)
+
+    @staticmethod
+    def _version(model, item_id):
+        with SessionLocal() as s:
+            row = s.get(model, item_id)
+            return row.version if row else "ninguna"
+
+
 class AppTestCase(unittest.TestCase):
     fx_history = {"2024-01-02": 0.80}
 
@@ -95,9 +125,15 @@ class AppTestCase(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.addCleanup(self.wait_idle)
-        self.client = TestClient(main.app, base_url="http://localhost:8000", client=("127.0.0.1", 5000))
+        self.client = PageClient(main.app, base_url="http://localhost:8000", client=("127.0.0.1", 5000))
         # Un solo bucle de asyncio por test: abrir uno en cada petición puede colgarse en Windows
         self.client.portal = self.enterContext(start_blocking_portal())
+
+    @contextmanager
+    def without_version(self):
+        self.client.fill_version = False
+        yield
+        self.client.fill_version = True
 
     def wait_idle(self):
         deadline = time.monotonic() + 10

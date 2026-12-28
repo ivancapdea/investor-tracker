@@ -40,6 +40,7 @@ export const StablecoinModal: React.FC<StablecoinModalProps> = ({ balance, onClo
       onClose();
     } catch (err: unknown) {
       setErrorMessage(getErrorMessage(err, fallback));
+      void onSaved(); // puede fallar porque lo que muestra la página es antiguo
       setIsSubmitting(false);
     }
   };
@@ -53,14 +54,14 @@ export const StablecoinModal: React.FC<StablecoinModalProps> = ({ balance, onClo
     }
     run(
       () =>
-        saveStablecoin({ symbol, amount: value, location: location.trim() || null }, balance?.id),
+        saveStablecoin({ symbol, amount: value, location: location.trim() || null }, balance),
       'no se pudo guardar el saldo.'
     );
   };
 
   const handleDelete = () => {
     if (!balance || !window.confirm(`¿Eliminar el saldo de ${balance.symbol}?`)) return;
-    run(() => deleteStablecoin(balance.id), 'no se pudo eliminar el saldo.');
+    run(() => deleteStablecoin(balance), 'no se pudo eliminar el saldo.');
   };
 
   return (

@@ -31,6 +31,7 @@ import type { RegistrarVentaPayload } from '../types/investments';
 
 export interface SellableItem {
   id: number;
+  version: string;
   tipo: 'crypto' | 'skin';
   name: string; // Ticker (ej: 'BTC') o market_hash_name
   detail?: string | null; // coin_id o wear
@@ -44,14 +45,14 @@ export interface SellableItem {
 
 interface SellInvestmentModalProps {
   onClose: () => void;
-  onSuccess: () => void;
+  onReload: () => void;
   item: SellableItem;
   usdEurRate?: number;
 }
 
 export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
   onClose,
-  onSuccess,
+  onReload,
   item,
   usdEurRate = 0,
 }) => {
@@ -154,6 +155,7 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
     }
 
     const payload: RegistrarVentaPayload = {
+      version: item.version,
       amount_sold: preview.parsedAmount,
       sell_price: preview.parsedPrice,
       sold_on: soldOn || null,
@@ -164,10 +166,11 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
     try {
       const res = await sellInversion(item.tipo, item.id, payload);
       setSuccessMessage(res.message || 'Venta registrada con éxito.');
-      onSuccess();
+      onReload();
       delayedClose.schedule(onClose, res.warning);
     } catch (err: unknown) {
       setErrorMessage(getErrorMessage(err, 'no se pudo registrar la venta.'));
+      onReload(); // puede fallar porque lo que muestra la página es antiguo
     } finally {
       setIsSubmitting(false);
     }

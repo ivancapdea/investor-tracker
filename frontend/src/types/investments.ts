@@ -5,8 +5,14 @@ export type PriceChanges = Partial<
   Record<ChangePeriod, { pct: number; steam_pct: number | null }>
 >;
 
-export interface CryptoInvestment {
+/** Registro que se puede modificar. */
+interface Versioned {
   id: number;
+  /** Cambia al editarlo o venderlo. Se devuelve al modificarlo: si no es la actual, el servidor lo rechaza (409). */
+  version: string;
+}
+
+export interface CryptoInvestment extends Versioned {
   /** Identifica el activo en las alertas: es la misma en todas sus compras. */
   asset_key: string;
   coin_id: string;
@@ -36,8 +42,7 @@ export interface CryptoInvestment {
 
 export type SkinPriceSource = 'csfloat' | 'steam' | 'external' | 'none';
 
-export interface SkinInvestment {
-  id: number;
+export interface SkinInvestment extends Versioned {
   asset_key: string;
   market_hash_name: string;
   wear: string | null;
@@ -76,8 +81,7 @@ export interface SaldoEstablePayload {
   location: string | null;
 }
 
-export interface StablecoinBalance extends SaldoEstablePayload {
-  id: number;
+export interface StablecoinBalance extends SaldoEstablePayload, Versioned {
   price_eur: number;
   value_eur: number;
 }
@@ -261,6 +265,7 @@ export interface NuevaInversionResponse {
 }
 
 export interface EditarInversionPayload {
+  version: string;
   amount: number;
   buy_price: number;
   symbol?: string;
@@ -280,6 +285,7 @@ export interface FechasCompraResponse {
 }
 
 export interface RegistrarVentaPayload {
+  version: string;
   amount_sold: number;
   sell_price: number;
   sold_on?: string | null;

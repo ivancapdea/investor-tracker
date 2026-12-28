@@ -119,7 +119,7 @@ class JourneyTests(AppTestCase):
         ])
         after = self.portfolio(), self.summary()
         self.assertEqual(after[1], before[1])
-        ignored = {"id", "prices_updated_at"}
+        ignored = {"id", "version", "prices_updated_at"}
         for kind in ("cryptos", "skins", "stablecoins", "realized_trades"):
             strip = [[{k: v for k, v in row.items() if k not in ignored} for row in p[0][kind]] for p in (before, after)]
             self.assertEqual(strip[0], strip[1])
@@ -150,7 +150,7 @@ class JourneyTests(AppTestCase):
                              "realized_trades": 1, "portfolio_snapshots": 1})
         after = self.portfolio(), self.summary()
         for kind in ("cryptos", "skins", "stablecoins", "realized_trades"):
-            changes = [[{k: v for k, v in row.items() if k != "price_changes"} for row in p[0][kind]] for p in (before, after)]
+            changes = [[{k: v for k, v in row.items() if k not in ("version", "price_changes")} for row in p[0][kind]] for p in (before, after)]
             self.assertEqual(changes[0], changes[1])
         self.assertEqual(after[1], before[1])
 
@@ -159,8 +159,8 @@ class JourneyTests(AppTestCase):
         buy, sale = {"amount": 1, "buy_price": 1}, {"amount_sold": 1, "sell_price": 1}
         future = date.today().replace(year=date.today().year + 1, day=1).isoformat()
         cases = [
-            ("PUT", "/api/inversiones/otra/1", buy, 400, "Tipo de inversión inválido. Debe ser 'crypto' o 'skin'."),
-            ("DELETE", "/api/inversiones/otra/1", None, 400, "Tipo de inversión inválido. Debe ser 'crypto' o 'skin'."),
+            ("PUT", "/api/inversiones/otra/1", {**buy, "version": "x"}, 400, "Tipo de inversión inválido. Debe ser 'crypto' o 'skin'."),
+            ("DELETE", "/api/inversiones/otra/1?version=x", None, 400, "Tipo de inversión inválido. Debe ser 'crypto' o 'skin'."),
             ("PUT", "/api/inversiones/crypto/999", buy, 404, "Inversión crypto con ID 999 no encontrada."),
             ("DELETE", "/api/inversiones/skin/999", None, 404, "Inversión skin con ID 999 no encontrada."),
             ("POST", "/api/inversiones/crypto/999/vender", sale, 404, "Inversión crypto con ID 999 no encontrada."),

@@ -5,19 +5,29 @@ from decimal import Decimal
 from typing import Optional
 
 from api_manager import get_usd_to_eur_rate, get_usd_to_eur_rates_on, is_usd_to_eur_rate_recent
-from database import CryptoInvestment, SkinInvestment
+from database import CryptoInvestment, SkinInvestment, Versioned
 from dominio.decimales import exact
-from dominio.errores import NotFound
+from dominio.errores import Conflict, NotFound
 from services.portfolio_service import start_refresh
 
 MODELS = {"crypto": CryptoInvestment, "skin": SkinInvestment}
 
 
-def get_purchase(session, kind: str, item_id: int) -> CryptoInvestment | SkinInvestment:
+def get_purchase(session, kind: str, item_id: int, version: str) -> CryptoInvestment | SkinInvestment:
+    """La compra, si sigue como la mostraba la página. Para modificarla, dentro de write_session."""
     record = session.get(MODELS[kind], item_id)
     if not record:
         raise NotFound(f"Inversión {kind} con ID {item_id} no encontrada.")
+    check_version(record, version, "Esta compra")
     return record
+
+
+def check_version(record: Versioned, version: str, name: str) -> None:
+    if record.version != version:
+        raise Conflict(
+            f"{name} ha cambiado desde que se cargó la página y no se ha modificado. "
+            "Cierra la ventana y revisa los datos actuales antes de repetirlo."
+        )
 
 
 def refresh_price(kind: str, item_id: int) -> None:

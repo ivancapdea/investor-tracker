@@ -72,11 +72,12 @@ export const BuyDatesModal: React.FC<BuyDatesModalProps> = ({
     setResult(null);
     setIsSubmitting(true);
     try {
-      const res = await saveBuyDates(ready.map((c) => ({ id: c.id, buy_date: dateOf(c) })));
+      const res = await saveBuyDates(ready.map((c) => ({ id: c.id, version: c.version, buy_date: dateOf(c) })));
       await onSaved();
       setResult({ message: res.message, warning: res.warning, costChange: res.cost_change_eur });
     } catch (err: unknown) {
       setErrorMessage(getErrorMessage(err, 'no se pudieron guardar las fechas.'));
+      await onSaved(); // puede fallar porque la lista es antigua: se conserva lo escrito
     } finally {
       setIsSubmitting(false);
     }

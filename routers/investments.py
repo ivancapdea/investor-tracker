@@ -24,7 +24,7 @@ from services.portfolio_service import (
 router = APIRouter(prefix="/api", tags=["Investments"])
 
 # El frontend comprueba esta versión para avisar si el servidor en marcha es antiguo
-API_VERSION = 12
+API_VERSION = 13
 
 
 def _validate_asset_type(tipo: str) -> str:
@@ -122,7 +122,7 @@ def post_inversion(item: NuevaInversion):
 @router.put("/inversiones/fechas-compra")
 def put_buy_dates(payload: FechasCompra):
     """Pone fecha a varias compras de cripto y recalcula su coste en EUR con el cambio de cada día."""
-    saved = set_buy_dates({f.id: f.buy_date for f in payload.fechas})
+    saved = set_buy_dates(payload.fechas)
     return {
         "message": "1 fecha guardada." if saved.count == 1 else f"{saved.count} fechas guardadas.",
         "warning": (
@@ -147,9 +147,9 @@ def update_inversion(tipo: str, item_id: int, payload: EditarInversion):
 
 
 @router.delete("/inversiones/{tipo}/{item_id}")
-def delete_inversion(tipo: str, item_id: int):
+def delete_inversion(tipo: str, item_id: int, version: str):
     kind = _validate_asset_type(tipo)
-    delete_purchase(kind, item_id)
+    delete_purchase(kind, item_id, version)
     return {"message": f"Inversión {kind} eliminada correctamente.", "id": item_id, "tipo": kind}
 
 
