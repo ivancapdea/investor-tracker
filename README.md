@@ -111,6 +111,7 @@ tailscale serve --bg 8000
 | `database.py` | Define las tablas, añade las columnas que falten y hace las copias de seguridad. |
 | `schemas.py` | Valida los datos que recibe la API. |
 | `security.py` | Decide qué peticiones se admiten. |
+| `registro.py` | Escribe los avisos y errores en `servidor.log`, sin importes, cantidades ni claves. |
 | `importar_datos.py` | Importa la cartera desde un CSV de Google Sheets. |
 | `demo.py` | Arranca la aplicación con una cartera inventada. |
 | `routers/` | Rutas de la API, un archivo por área. |

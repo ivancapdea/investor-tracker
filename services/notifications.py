@@ -5,6 +5,8 @@ import subprocess
 import sys
 from xml.sax.saxutils import escape
 
+from registro import log
+
 APP_URL = "http://localhost:8000/"
 # Windows solo muestra avisos de aplicaciones registradas; PowerShell siempre lo está
 _APP_ID = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
@@ -43,8 +45,9 @@ def notify_windows(title: str, body: str) -> bool:
             timeout=20,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        print(f"[Alertas] No se pudo mostrar la notificación: {exc}")
+        # El mensaje del error llevaría la orden completa: basta con su tipo
+        log.warning("[Alertas] No se pudo mostrar la notificación: %s", type(exc).__name__)
         return False
     if result.returncode:
-        print(f"[Alertas] Windows no mostró la notificación (código {result.returncode}).")
+        log.warning("[Alertas] Windows no mostró la notificación (código %s).", result.returncode)
     return result.returncode == 0

@@ -9,6 +9,8 @@ from pathlib import Path
 from sqlalchemy import Boolean, create_engine, Column, Integer, String, Float, Text, DateTime, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
+from registro import log
+
 # Ruta absoluta: la base usada no depende de la carpeta desde la que se arranque la app.
 # INVESTOR_DB_PATH permite apuntar a otra base (por ejemplo, en los tests).
 DB_PATH = Path(os.getenv("INVESTOR_DB_PATH") or Path(__file__).resolve().parent / "inversiones.db")
@@ -17,7 +19,10 @@ BACKUP_DIR = DB_PATH.parent / "backups"
 DAILY_BACKUPS_KEPT = 30
 _DAILY_BACKUP_NAME = re.compile(r"inversiones_(\d{8}_\d{6})_\d{6}_diaria\.db")
 
-engine = create_engine(f"sqlite:///{DB_PATH.as_posix()}", echo=False, connect_args={"timeout": 30})
+# hide_parameters: el texto de un error no incluye los datos que se iban a guardar
+engine = create_engine(
+    f"sqlite:///{DB_PATH.as_posix()}", echo=False, hide_parameters=True, connect_args={"timeout": 30}
+)
 Base = declarative_base()
 SessionLocal = sessionmaker(bind=engine)
 
@@ -268,7 +273,7 @@ def backup_database(reason: str) -> Path | None:
         raise
     finally:
         source.close()
-    print(f"[DB] Copia de seguridad creada: {target}")
+    log.info("[DB] Copia de seguridad creada: %s", target.name)
     return target
 
 
@@ -286,7 +291,7 @@ def daily_backup() -> None:
         for old in _daily_backups()[:-DAILY_BACKUPS_KEPT]:
             old.unlink()
     except (sqlite3.Error, OSError) as e:
-        print(f"[DB] No se pudo hacer la copia diaria: {e}")
+        log.warning("[DB] No se pudo hacer la copia diaria: %s", type(e).__name__)
 
 
 def last_daily_backup() -> datetime | None:
@@ -313,7 +318,7 @@ def init_db():
     with engine.begin() as conn:
         for table, name, kind in missing:
             conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {kind};"))
-            print(f"[DB] Columna '{name}' añadida a '{table}'.")
+            log.info("[DB] Columna '%s' añadida a '%s'.", name, table)
 
 
 if __name__ == "__main__":

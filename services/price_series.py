@@ -16,6 +16,7 @@ from typing import Callable, Optional
 
 from api_manager import APIManager, get_usd_to_eur_rates_on
 from database import DB_PATH
+from registro import log
 
 CACHE_DIR = DB_PATH.parent / "cache"
 CACHE_SECONDS = 6 * 3600
@@ -118,7 +119,7 @@ def _write_cache(path, data: dict) -> None:
         partial.write_text(json.dumps(data), encoding="utf-8")
         partial.replace(path)
     except OSError as e:
-        print(f"[Histórico] No se pudo guardar la descarga: {e}")
+        log.warning("[Histórico] No se pudo guardar la descarga: %s", type(e).__name__)
 
 
 def without_unusual_sales(prices: Prices) -> Prices:

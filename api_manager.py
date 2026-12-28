@@ -7,7 +7,6 @@ cachés en memoria con TTL, circuit breakers y filtrado de anomalías.
 import os
 import re
 import time
-import json
 import threading
 import urllib.parse
 from bisect import bisect_right
@@ -18,6 +17,7 @@ from typing import Any, Optional, Dict, Iterable, List
 from dotenv import load_dotenv
 
 from database import SessionLocal, AppSetting
+from registro import log
 
 # Intentar usar curl_cffi para bypass de Cloudflare TLS; caer a requests estándar si no está instalado
 try:
@@ -26,7 +26,7 @@ try:
 except ImportError:
     import requests as cf_requests  # type: ignore[no-redef]
     _USE_CURL_CFFI = False
-    print("[APIManager] ADVERTENCIA: 'curl_cffi' no está instalado. Usando 'requests' estándar.")
+    log.warning("[APIManager] 'curl_cffi' no está instalado: se usa 'requests'.")
 
 load_dotenv()
 
@@ -180,7 +180,7 @@ def fetch_fresh_usd_to_eur_rate() -> Optional[float]:
                 if rate > 0:
                     return round(rate, 6)
         except Exception as exc:
-            print(f"[FX Rate] Error consultando {name}: {exc}")
+            log.warning("[FX Rate] Error consultando %s: %s", name, type(exc).__name__)
     return None
 
 
@@ -223,7 +223,7 @@ def get_usd_to_eur_rate(db=None, force: bool = False) -> float:
                     setting = AppSetting(key="usd_eur_rate", value=str(fresh_rate), updated_at=now_dt)
                     session.add(setting)
                 session.commit()
-                print(f"[FX Rate] Tasa USD -> EUR actualizada: {fresh_rate} (guardada en app_settings)")
+                log.info("[FX Rate] Cambio USD -> EUR actualizado.")
                 return fresh_rate
 
             if setting:
@@ -235,8 +235,8 @@ def get_usd_to_eur_rate(db=None, force: bool = False) -> float:
                     pass
 
             return TIPO_CAMBIO_USD_EUR
-        except Exception as exc:
-            print(f"[FX Rate] Error al obtener tipo de cambio: {exc}")
+        except Exception:
+            log.exception("[FX Rate] Error al obtener el tipo de cambio")
             return TIPO_CAMBIO_USD_EUR
         finally:
             if close_session and session:
@@ -284,7 +284,7 @@ def _fetch_fx_series(period: str) -> Dict[str, float]:
             series = {day: float(r.get("EUR", 0.0)) for day, r in res.json().get("rates", {}).items()}
             return {day: rate for day, rate in series.items() if rate > 0}
         except Exception as exc:
-            print(f"[FX Rate] Error consultando el cambio de {period}: {exc}")
+            log.warning("[FX Rate] Error consultando el cambio de %s: %s", period, type(exc).__name__)
     return {}
 
 
@@ -366,13 +366,10 @@ def filter_anomaly(
         abs(new_price - pending["price"]) / pending["price"] <= ANOMALY_CONFIRM_TOLERANCE
     )
     if similar and now - pending["first_seen"] >= ANOMALY_CONFIRM_SECONDS:
-        print(f"[{source}] Caída confirmada para '{item_name}': {last_price:.2f}€ -> {new_price:.2f}€.")
+        log.info("[%s] Caída confirmada para '%s'.", source, item_name)
         return new_price, None
 
-    print(
-        f"[{source}] Caída abrupta para '{item_name}': {last_price:.2f}€ -> {new_price:.2f}€. "
-        "Se conserva el valor previo hasta confirmarla."
-    )
+    log.warning("[%s] Caída abrupta para '%s': se conserva el precio previo hasta confirmarla.", source, item_name)
     return last_price, pending if similar else {"price": new_price, "first_seen": now}
 
 
@@ -421,7 +418,9 @@ class APIManager:
         self.csfloat_api_key: str = os.getenv("CSFLOAT_API_KEY", "")
         self.steamwebapi_key: str = os.getenv("STEAMWEBAPI_KEY", "")
 
+        # True hasta el siguiente ciclo si el mercado pide que no se le consulte más
         self.csfloat_rate_limited: bool = False
+        self.steam_rate_limited: bool = False
         self.steamwebapi_blocked_until: float = 0.0
         self.steamwebapi_warned: bool = False
 
@@ -455,12 +454,12 @@ class APIManager:
             if response.status_code == 200:
                 try:
                     return 200, response.json(), response.headers
-                except (json.JSONDecodeError, ValueError) as json_err:
-                    print(f"[{label}] Respuesta JSON inválida: {json_err}")
+                except ValueError:
+                    log.warning("[%s] Respuesta JSON inválida.", label)
                     return 200, None, response.headers
             return response.status_code, None, response.headers
         except Exception as exc:
-            print(f"[{label}] Error de conexión: {exc}")
+            log.warning("[%s] Error de conexión: %s", label, type(exc).__name__)
             return 0, None, None
 
     def search_coingecko_id(self, ticker: str) -> Optional[str]:
@@ -487,17 +486,15 @@ class APIManager:
             for coin in coins:
                 if str(coin.get("symbol", "")).strip().upper() == clean_ticker:
                     cid = coin.get("id")
-                    print(f"[CoinGecko Search] Descubierto ID '{cid}' para símbolo '{clean_ticker}'.")
+                    log.info("[CoinGecko Search] Descubierto ID '%s' para símbolo '%s'.", cid, clean_ticker)
                     return cid
             for coin in coins:
                 if str(coin.get("name", "")).strip().upper() == clean_ticker:
                     cid = coin.get("id")
-                    print(f"[CoinGecko Search] Descubierto ID '{cid}' para nombre '{clean_ticker}'.")
+                    log.info("[CoinGecko Search] Descubierto ID '%s' para nombre '%s'.", cid, clean_ticker)
                     return cid
-        elif status_code == 429:
-            print(f"[CoinGecko Search] HTTP 429 Rate Limit al buscar '{clean_ticker}'.")
         elif status_code > 0:
-            print(f"[CoinGecko Search] HTTP {status_code} al buscar '{clean_ticker}'.")
+            log.warning("[CoinGecko Search] HTTP %s al buscar '%s'.", status_code, clean_ticker)
 
         return None
 
@@ -525,11 +522,11 @@ class APIManager:
         )
         if status_code == 429:
             self.crypto_blocked_until = now + COINGECKO_RATE_LIMIT_COOLDOWN
-            print(f"[CoinGecko] HTTP 429 Rate Limit alcanzado. Pausando consultas por {COINGECKO_RATE_LIMIT_COOLDOWN}s.")
+            log.warning("[CoinGecko] HTTP 429: consultas en pausa %s s.", COINGECKO_RATE_LIMIT_COOLDOWN)
             return {}, False
         if status_code != 200 or not isinstance(data, dict):
             if status_code > 0:
-                print(f"[CoinGecko] Error HTTP {status_code}")
+                log.warning("[CoinGecko] HTTP %s", status_code)
             return {}, False
 
         fx_rate = get_usd_to_eur_rate()
@@ -572,7 +569,7 @@ class APIManager:
             self.crypto_blocked_until = time.time() + COINGECKO_RATE_LIMIT_COOLDOWN
         if status_code != 200 or not isinstance(data, list):
             if status_code > 0:
-                print(f"[CoinGecko Markets] HTTP {status_code}: sin variación a 7 y 30 días.")
+                log.warning("[CoinGecko Markets] HTTP %s: sin variación a 7 y 30 días.", status_code)
             return {}
         return {
             coin["id"]: {
@@ -686,10 +683,10 @@ class APIManager:
                     "precio_real": p_skinport or p_steam or 0.0,
                 }
             self.skinport_cache = {"data": precios, "timestamp": now}
-            print("[Skinport] Catálogo de precios actualizado con éxito.")
+            log.info("[Skinport] Catálogo de precios actualizado.")
             return precios
         if status_code > 0 and status_code != 200:
-            print(f"[Skinport] Error HTTP: {status_code}")
+            log.warning("[Skinport] HTTP %s", status_code)
 
         return self.skinport_cache["data"] or {}
 
@@ -716,10 +713,10 @@ class APIManager:
                     usd_val = min_millidollars / 1000.0
                     precios[name] = round(usd_val * fx_rate, 2)
             self.waxpeer_cache = {"data": precios, "timestamp": now}
-            print(f"[Waxpeer] Catálogo de precios actualizado ({len(precios)} items).")
+            log.info("[Waxpeer] Catálogo de precios actualizado (%s artículos).", len(precios))
             return precios
         if status_code > 0 and status_code != 200:
-            print(f"[Waxpeer] HTTP {status_code}")
+            log.warning("[Waxpeer] HTTP %s", status_code)
 
         return self.waxpeer_cache["data"] or {}
 
@@ -761,7 +758,7 @@ class APIManager:
             if rl_rem is not None:
                 try:
                     if int(rl_rem) <= 1:
-                        print(f"[CSFloat] Rate limit casi agotado ({rl_rem} restante). Deteniendo consultas este ciclo.")
+                        log.info("[CSFloat] Límite de peticiones casi agotado: no se consulta más en este ciclo.")
                         self.csfloat_rate_limited = True
                 except (ValueError, TypeError):
                     pass
@@ -779,10 +776,10 @@ class APIManager:
             return None
 
         if status_code == 429:
-            print(f"[CSFloat] HTTP 429 Rate Limit para '{market_hash_name}' — deteniendo consultas en este ciclo.")
+            log.warning("[CSFloat] HTTP 429 para '%s': no se consulta más en este ciclo.", market_hash_name)
             self.csfloat_rate_limited = True
         elif status_code > 0 and status_code != 200:
-            print(f"[CSFloat] HTTP {status_code} para '{market_hash_name}'")
+            log.warning("[CSFloat] HTTP %s para '%s'", status_code, market_hash_name)
 
         return self.csfloat_cache.get(market_hash_name, {}).get("price")
 
@@ -820,10 +817,10 @@ class APIManager:
             return None, False
 
         if status_code == 429:
-            print(f"[Steam Market] Rate limit (HTTP 429) para '{market_hash_name}' — deteniendo consultas en este ciclo.")
+            log.warning("[Steam Market] HTTP 429 para '%s': no se consulta más en este ciclo.", market_hash_name)
             return self.steam_cache.get(market_hash_name, {}).get("price"), True
         if status_code > 0 and status_code != 200:
-            print(f"[Steam Market] HTTP {status_code} para '{market_hash_name}'")
+            log.warning("[Steam Market] HTTP %s para '%s'", status_code, market_hash_name)
 
         return self.steam_cache.get(market_hash_name, {}).get("price"), False
 
@@ -907,13 +904,12 @@ class APIManager:
         if status_code in (402, 429):
             self.steamwebapi_blocked_until = now + STEAMWEBAPI_BLOCK_SECONDS
             if not self.steamwebapi_warned:
-                print(
-                    f"[Steamwebapi] Circuit Breaker activado (HTTP {status_code}): "
-                    "Límite diario alcanzado o plan restringido. Pausando steamwebapi.com durante 24 horas."
+                log.warning(
+                    "[Steamwebapi] HTTP %s: límite diario alcanzado o plan restringido. En pausa 24 horas.", status_code
                 )
                 self.steamwebapi_warned = True
         elif status_code > 0 and status_code != 200:
-            print(f"[Steamwebapi] HTTP {status_code} para '{market_hash_name}'")
+            log.warning("[Steamwebapi] HTTP %s para '%s'", status_code, market_hash_name)
 
         if market_hash_name in self.steamwebapi_cache:
             return self.steamwebapi_cache[market_hash_name]["data"]
@@ -937,12 +933,13 @@ class APIManager:
         'fresh' indica si el precio de valoración procede de una respuesta reciente
         (False cuando se conserva el valor guardado).
         """
-        unique_skins = list({name.strip() for name in exact_skin_names if name and name.strip()})
+        # En el orden recibido: si un mercado limita las consultas, importa cuáles van primero
+        unique_skins = list(dict.fromkeys(name.strip() for name in exact_skin_names if name and name.strip()))
         if not unique_skins:
             return {}
 
         self.csfloat_rate_limited = False
-        steam_rate_limited = False
+        self.steam_rate_limited = False
 
         with ThreadPoolExecutor(max_workers=2) as cat_executor:
             f_sp = cat_executor.submit(self.get_skinport_prices)
@@ -954,102 +951,120 @@ class APIManager:
 
         results: Dict[str, dict] = {}
         fallbacks = db_fallbacks or {}
-
         for exact_name in unique_skins:
-            fb = fallbacks.get(exact_name, {})
-            fb_csfloat = fb.get("last_csfloat")
-            fb_steam = fb.get("last_steam")
-            fb_skinport = fb.get("last_skinport")
-            fb_external = fb.get("last_external") or {}
-            pending = dict(fb.get("pending") or {})
-            live_external = False
-
-            # 1. CSFloat
-            p_csfloat_raw = self.get_csfloat_price(exact_name)
-            p_csfloat, pending["csfloat"] = filter_anomaly(
-                p_csfloat_raw, fb_csfloat, exact_name, "CSFloat", pending.get("csfloat")
-            )
-            csfloat_fresh = pending["csfloat"] is None and self._is_entry_fresh(self.csfloat_cache, exact_name)
-            if p_csfloat is None or p_csfloat <= 0:
-                p_csfloat = fb_csfloat
-
-            # 2. Skinport directo
-            sp_data = skinport_catalog.get(exact_name) or {}
-            p_skinport_direct = sp_data.get("precio_skinport")
-            effective_sp = p_skinport_direct if (p_skinport_direct and p_skinport_direct > 0) else fb_skinport
-
-            external_prices: Dict[str, float] = {}
-            if effective_sp and effective_sp > 0:
-                external_prices["Skinport"] = round(effective_sp, 2)
-                live_external = bool(p_skinport_direct) and skinport_live
-
-            # 3. Waxpeer directo
-            wax_price = waxpeer_catalog.get(exact_name)
-            if wax_price and wax_price > 0:
-                external_prices["Waxpeer"] = round(wax_price, 2)
-                live_external = live_external or waxpeer_live
-
-            # 4. Steam Community Market oficial (o sugerido Skinport)
-            if not steam_rate_limited:
-                p_steam_raw, rate_limited = self.get_steam_price(exact_name)
-                if rate_limited:
-                    steam_rate_limited = True
-                p_steam_candidate = p_steam_raw or sp_data.get("precio_steam")
-            else:
-                p_steam_candidate = sp_data.get("precio_steam") or self.steam_cache.get(exact_name, {}).get("price")
-            steam_live = self._is_entry_fresh(self.steam_cache, exact_name) or bool(
-                sp_data.get("precio_steam") and skinport_live
-            )
-
-            # 5. Respaldo steamwebapi.com únicamente si falta precio Steam y no está bloqueado
-            if (
-                (p_steam_candidate is None or p_steam_candidate <= 0)
-                and (time.time() >= self.steamwebapi_blocked_until)
-                and self.steamwebapi_key
-            ):
-                sw_data = self.get_steamwebapi_data(exact_name)
-                sw_steam = sw_data.get("steam_price")
-                if sw_steam and sw_steam > 0:
-                    p_steam_candidate = sw_steam
-                    steam_live = True
-                for m_k, m_v in sw_data.get("external_prices", {}).items():
-                    if not is_excluded_marketplace(m_k) and m_k not in external_prices and m_v > 0:
-                        external_prices[m_k] = round(m_v, 2)
-                        live_external = True
-
-            p_steam, pending["steam"] = filter_anomaly(
-                p_steam_candidate, fb_steam, exact_name, "Steam", pending.get("steam")
-            )
-            steam_fresh = pending["steam"] is None and steam_live
-            if p_steam is None or p_steam <= 0:
-                p_steam = fb_steam
-
-            # 6. Conservar mercados externos previos guardados en SQLite
-            for m_name, m_val in fb_external.items():
-                if not is_excluded_marketplace(m_name) and m_name not in external_prices and m_val and m_val > 0:
-                    external_prices[m_name] = round(m_val, 2)
-
-            external_prices = {
-                k: v for k, v in external_prices.items()
-                if not is_excluded_marketplace(k) and v is not None and v > 0
-            }
-
-            # 7. Precio de valoración
-            p_real, source = pick_skin_price(p_csfloat, p_steam, external_prices, effective_sp)
-            fresh = {"csfloat": csfloat_fresh, "steam": steam_fresh, "external": live_external}.get(source, False)
-
-            results[exact_name] = {
-                "precio_csfloat": round(p_csfloat, 2) if p_csfloat is not None else None,
-                "precio_steam": round(p_steam, 2) if p_steam is not None else None,
-                "precio_skinport": (
-                    round(external_prices.get("Skinport", effective_sp), 2)
-                    if (external_prices.get("Skinport") or effective_sp)
-                    else None
-                ),
-                "external_prices": external_prices,
-                "precio_real": round(p_real, 2),
-                "pending": {k: v for k, v in pending.items() if v},
-                "fresh": fresh,
-            }
-
+            try:
+                results[exact_name] = self._unified_skin_price(
+                    exact_name,
+                    fallbacks.get(exact_name, {}),
+                    skinport_catalog.get(exact_name) or {},
+                    waxpeer_catalog.get(exact_name),
+                    skinport_live,
+                    waxpeer_live,
+                )
+            except Exception:
+                # Un fallo con una skin no debe dejar sin precio a las demás
+                log.exception("[Skins] Error al consultar '%s'", exact_name)
         return results
+
+    def _unified_skin_price(
+        self,
+        exact_name: str,
+        fb: dict,
+        sp_data: dict,
+        wax_price: Optional[float],
+        skinport_live: bool,
+        waxpeer_live: bool,
+    ) -> dict:
+        """Precios de una skin en cada mercado. fb contiene los guardados en la cartera."""
+        fb_csfloat = fb.get("last_csfloat")
+        fb_steam = fb.get("last_steam")
+        fb_skinport = fb.get("last_skinport")
+        fb_external = fb.get("last_external") or {}
+        pending = dict(fb.get("pending") or {})
+        live_external = False
+
+        # 1. CSFloat
+        p_csfloat_raw = self.get_csfloat_price(exact_name)
+        p_csfloat, pending["csfloat"] = filter_anomaly(
+            p_csfloat_raw, fb_csfloat, exact_name, "CSFloat", pending.get("csfloat")
+        )
+        csfloat_fresh = pending["csfloat"] is None and self._is_entry_fresh(self.csfloat_cache, exact_name)
+        if p_csfloat is None or p_csfloat <= 0:
+            p_csfloat = fb_csfloat
+
+        # 2. Skinport directo
+        p_skinport_direct = sp_data.get("precio_skinport")
+        effective_sp = p_skinport_direct if (p_skinport_direct and p_skinport_direct > 0) else fb_skinport
+
+        external_prices: Dict[str, float] = {}
+        if effective_sp and effective_sp > 0:
+            external_prices["Skinport"] = round(effective_sp, 2)
+            live_external = bool(p_skinport_direct) and skinport_live
+
+        # 3. Waxpeer directo
+        if wax_price and wax_price > 0:
+            external_prices["Waxpeer"] = round(wax_price, 2)
+            live_external = live_external or waxpeer_live
+
+        # 4. Steam Community Market oficial (o sugerido Skinport)
+        if not self.steam_rate_limited:
+            p_steam_raw, rate_limited = self.get_steam_price(exact_name)
+            if rate_limited:
+                self.steam_rate_limited = True
+            p_steam_candidate = p_steam_raw or sp_data.get("precio_steam")
+        else:
+            p_steam_candidate = sp_data.get("precio_steam") or self.steam_cache.get(exact_name, {}).get("price")
+        steam_live = self._is_entry_fresh(self.steam_cache, exact_name) or bool(
+            sp_data.get("precio_steam") and skinport_live
+        )
+
+        # 5. Respaldo steamwebapi.com únicamente si falta precio Steam y no está bloqueado
+        if (
+            (p_steam_candidate is None or p_steam_candidate <= 0)
+            and (time.time() >= self.steamwebapi_blocked_until)
+            and self.steamwebapi_key
+        ):
+            sw_data = self.get_steamwebapi_data(exact_name)
+            sw_steam = sw_data.get("steam_price")
+            if sw_steam and sw_steam > 0:
+                p_steam_candidate = sw_steam
+                steam_live = True
+            for m_k, m_v in sw_data.get("external_prices", {}).items():
+                if not is_excluded_marketplace(m_k) and m_k not in external_prices and m_v > 0:
+                    external_prices[m_k] = round(m_v, 2)
+                    live_external = True
+
+        p_steam, pending["steam"] = filter_anomaly(
+            p_steam_candidate, fb_steam, exact_name, "Steam", pending.get("steam")
+        )
+        steam_fresh = pending["steam"] is None and steam_live
+        if p_steam is None or p_steam <= 0:
+            p_steam = fb_steam
+
+        # 6. Conservar mercados externos previos guardados en SQLite
+        for m_name, m_val in fb_external.items():
+            if not is_excluded_marketplace(m_name) and m_name not in external_prices and m_val and m_val > 0:
+                external_prices[m_name] = round(m_val, 2)
+
+        external_prices = {
+            k: v for k, v in external_prices.items()
+            if not is_excluded_marketplace(k) and v is not None and v > 0
+        }
+
+        # 7. Precio de valoración
+        p_real, source = pick_skin_price(p_csfloat, p_steam, external_prices, effective_sp)
+        fresh = {"csfloat": csfloat_fresh, "steam": steam_fresh, "external": live_external}.get(source, False)
+
+        return {
+            "precio_csfloat": round(p_csfloat, 2) if p_csfloat is not None else None,
+            "precio_steam": round(p_steam, 2) if p_steam is not None else None,
+            "precio_skinport": (
+                round(external_prices.get("Skinport", effective_sp), 2)
+                if (external_prices.get("Skinport") or effective_sp)
+                else None
+            ),
+            "external_prices": external_prices,
+            "precio_real": round(p_real, 2),
+            "pending": {k: v for k, v in pending.items() if v},
+            "fresh": fresh,
+        }

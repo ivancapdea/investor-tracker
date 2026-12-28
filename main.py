@@ -14,7 +14,8 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
-from database import daily_backup, init_db, SessionLocal
+from database import DB_PATH, daily_backup, init_db, SessionLocal
+from registro import log, start_logging, stop_logging
 from security import DEV_ORIGIN_REGEX, TOKEN_HEADER, require_access
 from services import news
 from services.alerts import check_alerts
@@ -54,12 +55,14 @@ async def periodic_refresh_loop():
                 start_refresh("skins", force=True)
             if turn % CRYPTO_REFRESHES_PER_NEWS_REFRESH == 0:
                 news.start_refresh()
-        except Exception as e:
-            print(f"[Scheduler] Error en actualización periódica automática: {e}")
+        except Exception:
+            log.exception("[Scheduler] Error en la actualización periódica")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Junto a la base: la demo y los tests no escriben en el registro de la aplicación
+    start_logging(DB_PATH.with_name("servidor.log"))
     init_db()
     daily_backup()
     backfill_buy_fx_rates()
@@ -76,6 +79,7 @@ async def lifespan(app: FastAPI):
             await refresh_task
         except asyncio.CancelledError:
             pass
+        stop_logging()
 
 
 app = FastAPI(

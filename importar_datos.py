@@ -96,7 +96,9 @@ def read_csv(path: Path) -> tuple[list[dict], list[dict]]:
 def replace_positions(skins: list[dict], cryptos: list[dict]) -> None:
     """Sustituye las posiciones en una única transacción: o se aplica todo o nada."""
     init_db()
-    backup_database("pre_importacion")
+    backup = backup_database("pre_importacion")
+    if backup:
+        print(f"Copia de seguridad creada: {backup.name}")
     with SessionLocal.begin() as session:
         session.query(CryptoInvestment).delete()
         session.query(SkinInvestment).delete()

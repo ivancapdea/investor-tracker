@@ -31,6 +31,7 @@ from api_manager import (
     get_usd_to_eur_rate,
     pick_skin_price,
 )
+from registro import log
 
 # Majors cuyas cápsulas y paquetes se venden en Steam con el año en el nombre
 MAJOR_YEARS = {"Stockholm": 2021, "Antwerp": 2022, "Rio": 2022, "Paris": 2023, "Copenhagen": 2024, "Shanghai": 2024}
@@ -222,7 +223,7 @@ def refresh_crypto_prices(force: bool = False, ids: Optional[list[int]] = None):
 
             prices, ok = api_client.get_crypto_prices([t["cg_id"] for t in targets.values()])
             if not ok:
-                print("[Crypto Refresh] CoinGecko no disponible: se conservan precios e identificadores.")
+                log.warning("[Crypto Refresh] CoinGecko no disponible: se conservan precios e identificadores.")
                 return
 
             # Solo se busca un ID alternativo si CoinGecko respondió bien y la posición nunca
@@ -251,7 +252,7 @@ def refresh_crypto_prices(force: bool = False, ids: Optional[list[int]] = None):
                     if (row.symbol, row.coin_id, row.coingecko_id) != target["original"]:
                         continue
                     if not price:
-                        print(f"[Crypto Refresh] '{target['symbol']}' (ID: {target['cg_id']}) sin cotización.")
+                        log.warning("[Crypto Refresh] '%s' (ID: %s) sin cotización.", target["symbol"], target["cg_id"])
                         continue
                     row.coingecko_id = target["cg_id"]
                     row.last_price_usd = price["usd"]
@@ -262,9 +263,9 @@ def refresh_crypto_prices(force: bool = False, ids: Optional[list[int]] = None):
                     history.append(_crypto_history_row(row, now_dt.strftime("%Y-%m-%d")))
                     updated += 1
                 _save_price_history(session, history)
-            print(f"[Crypto Refresh] {updated} de {len(targets)} posiciones actualizadas.")
-        except Exception as e:
-            print(f"[Crypto Refresh] Error al actualizar precios: {e}")
+            log.info("[Crypto Refresh] %s de %s posiciones actualizadas.", updated, len(targets))
+        except Exception:
+            log.exception("[Crypto Refresh] Error al actualizar precios")
 
 
 def _crypto_history_row(c: CryptoInvestment, day: str) -> PriceHistory:
@@ -394,7 +395,9 @@ def _update_skin_prices(force: bool, ids: Optional[list[int]]):
     with SessionLocal() as session:
         names: dict[int, str] = {}
         fallbacks: dict[str, dict] = {}
-        for s in _rows_to_refresh(session, "skins", force, ids):
+        rows = _rows_to_refresh(session, "skins", force, ids)
+        # Primero las que llevan más tiempo sin precio: un mercado puede cortar las consultas a medias
+        for s in sorted(rows, key=lambda s: s.prices_updated_at or datetime.min):
             names[s.id] = resolve_exact_market_hash_name(s)
             fallbacks[names[s.id]] = {
                 "last_csfloat": s.last_csfloat_price,
@@ -429,7 +432,7 @@ def _update_skin_prices(force: bool, ids: Optional[list[int]]):
                 history.append(_skin_history_row(row, now_dt.strftime("%Y-%m-%d")))
                 updated += 1
         _save_price_history(session, history)
-    print(f"[Skins Refresh] {updated} de {len(names)} skins con precio confirmado.")
+    log.info("[Skins Refresh] %s de %s skins con precio confirmado.", updated, len(names))
 
 
 def refresh_skin_prices(force: bool = False, ids: Optional[list[int]] = None):
@@ -440,8 +443,8 @@ def refresh_skin_prices(force: bool = False, ids: Optional[list[int]] = None):
         else:
             with _refresh_locks["skins"]:
                 _update_skin_prices(force, None)
-    except Exception as e:
-        print(f"[Skins Refresh] Error al actualizar precios: {e}")
+    except Exception:
+        log.exception("[Skins Refresh] Error al actualizar precios")
 
 
 # ------------------------------------------------------------------------------
@@ -461,13 +464,13 @@ def backfill_buy_fx_rates() -> None:
         setting = session.get(AppSetting, "usd_eur_rate")
         rate = float(setting.value) if setting else fetch_fresh_usd_to_eur_rate()
         if not rate or rate <= 0:
-            print("[FX Rate] Sin cambio real disponible: el coste histórico se fijará en el próximo arranque.")
+            log.warning("[FX Rate] Sin cambio real disponible: el coste histórico se fijará en el próximo arranque.")
             return
         for c in missing:
             c.buy_fx_rate = rate
             c.buy_fx_estimated = True
         session.commit()
-        print(f"[FX Rate] Coste en EUR fijado para {len(missing)} posiciones con cambio estimado {rate}.")
+        log.info("[FX Rate] Coste en EUR fijado para %s posiciones con un cambio estimado.", len(missing))
 
 
 def crypto_buy_price_eur(c: CryptoInvestment, fx_rate: float) -> float:
@@ -716,9 +719,9 @@ def record_daily_snapshot(db=None):
                 )
                 session.add(snapshot)
             session.commit()
-        except Exception as e:
+        except Exception:
             session.rollback()
-            print(f"[Snapshot] Error al registrar snapshot diario: {e}")
+            log.exception("[Snapshot] Error al registrar el snapshot diario")
         finally:
             if own_session:
                 session.close()

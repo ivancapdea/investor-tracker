@@ -17,126 +17,19 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import quote
 
-_tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-os.environ["INVESTOR_DB_PATH"] = str(Path(_tmp.name) / "test.db")
+from tests.base import FOLDER, MODELS, AppTestCase  # primero: elige la base de datos temporal
 
-from anyio.from_thread import start_blocking_portal  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import event  # noqa: E402
+from fastapi.testclient import TestClient
+from sqlalchemy import event
 
-import api_manager  # noqa: E402
-import database  # noqa: E402
-import importar_datos  # noqa: E402
-import main  # noqa: E402
-from database import AlertEvent, AppSetting, CryptoInvestment, PortfolioSnapshot, PriceAlert, PriceHistory, RealizedTrade, SessionLocal, SkinInvestment, StablecoinBalance  # noqa: E402
-from routers import investments  # noqa: E402
-from routers.investments import API_VERSION  # noqa: E402
-from services import alerts, news, notifications, portfolio_service as ps, price_series  # noqa: E402
-
-assert Path(_tmp.name) in database.DB_PATH.parents
-
-MODELS = (CryptoInvestment, SkinInvestment, RealizedTrade, PortfolioSnapshot, PriceHistory, StablecoinBalance, PriceAlert,
-          AlertEvent, AppSetting)
-
-
-class FakeNetwork:
-    """Respuestas de las APIs externas. Por defecto, sin conexión."""
-
-    def __init__(self):
-        self.coins, self.search, self.csfloat, self.urls = None, [], None, []
-        self.markets = None
-        self.series = {}  # {fuente: función(url, params) -> JSON o None}, para el histórico
-
-    def get(self, client, url, source, context="", headers=None, params=None, timeout=10):
-        self.urls.append((source, url))
-        if source in self.series:
-            data = self.series[source](url, params or {})
-            return (200, data, {}) if data is not None else (400, None, {})
-        if source == "CoinGecko" and isinstance(self.coins, int):
-            return self.coins, None, {}
-        if source == "CoinGecko" and self.coins is not None:
-            wanted = params["ids"].split(",")
-            return 200, {k: v for k, v in self.coins.items() if k in wanted}, {}
-        if source == "CoinGecko Markets" and self.markets is not None:
-            return (self.markets, None, {}) if isinstance(self.markets, int) else (200, self.markets, {})
-        if source == "CoinGecko Search":
-            return 200, {"coins": self.search}, {}
-        if source == "CSFloat" and self.csfloat is not None:
-            return 200, {"data": [{"price": self.csfloat}]}, {}
-        return 0, None, None
-
-
-class AppTestCase(unittest.TestCase):
-    fx_history = {"2024-01-02": 0.80}
-
-    def fx_rates(self, days):
-        return {day: self.fx_history[day] for day in days if day in self.fx_history}
-
-    def setUp(self):
-        database.init_db()
-        with SessionLocal.begin() as s:
-            for model in MODELS:
-                s.query(model).delete()
-            s.add(AppSetting(key="usd_eur_rate", value="0.9", updated_at=datetime.utcnow()))
-        self.net = FakeNetwork()
-        ps.api_client = api_manager.APIManager()
-        for kind in ("crypto", "skins"):
-            ps._last_full_start[kind] = 0.0
-        self.toasts = []
-        patches = [
-            mock.patch("services.alerts.notify_windows", lambda *text: self.toasts.append(text)),
-            mock.patch.object(api_manager.APIManager, "_safe_json_get", lambda c, *a, **k: self.net.get(c, *a, **k)),
-            mock.patch.object(api_manager, "fetch_fresh_usd_to_eur_rate", lambda: None),
-            mock.patch("routers.investments.get_usd_to_eur_rates_on", self.fx_rates),
-            mock.patch("services.news_feeds.http_get", side_effect=ConnectionError("sin conexión")),
-            mock.patch.object(api_manager.time, "sleep", lambda s: None),
-            mock.patch("builtins.print"),
-        ]
-        for p in patches:
-            p.start()
-            self.addCleanup(p.stop)
-        self.addCleanup(self.wait_idle)
-        self.client = TestClient(main.app, base_url="http://localhost:8000", client=("127.0.0.1", 5000))
-        # Un solo bucle de asyncio por test: abrir uno en cada petición puede colgarse en Windows
-        self.client.portal = self.enterContext(start_blocking_portal())
-
-    def wait_idle(self):
-        deadline = time.monotonic() + 10
-        while ps.is_refreshing() or news.is_refreshing():
-            if time.monotonic() > deadline:
-                self.fail("El refresco no terminó")
-            threading.Event().wait(0.005)
-        with ps.snapshot_lock:
-            pass
-
-    def add(self, model, **values):
-        with SessionLocal.begin() as s:
-            row = model(**values)
-            s.add(row)
-            s.flush()
-            return row.id
-
-    def crypto(self, **values):
-        base = dict(coin_id="btc", symbol="BTC", amount=1, buy_price=100, buy_fx_rate=0.9)
-        return self.add(CryptoInvestment, **{**base, **values})
-
-    def skin(self, **values):
-        return self.add(SkinInvestment, **{**dict(market_hash_name="Caja", amount=1, buy_price=10), **values})
-
-    def get(self, model, item_id):
-        with SessionLocal() as s:
-            return s.get(model, item_id)
-
-    def post(self, **body):
-        r = self.client.post("/api/inversiones", json=body)
-        self.wait_idle()
-        return r
-
-    def portfolio(self):
-        r = self.client.get("/api/inversiones")
-        self.assertEqual(r.status_code, 200)
-        self.wait_idle()
-        return r.json()
+import api_manager
+import database
+import importar_datos
+import main
+from database import AlertEvent, AppSetting, CryptoInvestment, PortfolioSnapshot, PriceAlert, PriceHistory, RealizedTrade, SessionLocal, SkinInvestment, StablecoinBalance
+from routers import investments
+from routers.investments import API_VERSION
+from services import alerts, news, notifications, portfolio_service as ps, price_series
 
 
 class CostTests(AppTestCase):
@@ -1202,7 +1095,8 @@ class UndoTests(AppTestCase):
     def test_req06_ni_tras_reemplazar_la_cartera(self):
         item = self.skin(amount=4)
         trade = self.sell("skin", item, 1)
-        importar_datos.replace_positions([dict(market_hash_name="Caja", amount=3, buy_price=10)], [])
+        with mock.patch("builtins.print"):
+            importar_datos.replace_positions([dict(market_hash_name="Caja", amount=3, buy_price=10)], [])
         self.assertEqual(self.lots("skin")[0].id, item)
         self.assertEqual(self.undo(trade)["result"], "recreated")
         self.assertEqual(self.amounts(), [(3, 0), (1, 0)])
@@ -1746,7 +1640,7 @@ class DailyBackupTests(AppTestCase):
 
     def test_una_copia_fallida_no_cuenta_ni_detiene_la_app(self):
         self.old("20200101")
-        broken = Path(_tmp.name) / "rota.db"
+        broken = FOLDER / "rota.db"
         broken.write_text("esto no es una base de datos" * 100, encoding="utf-8")
         with mock.patch.object(database, "DB_PATH", broken):
             database.daily_backup()
@@ -1946,14 +1840,18 @@ class PriceSeriesTests(AppTestCase):
 
 
 class ImporterTests(AppTestCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch("builtins.print"))
+
     def test_sin_csv_no_borra_la_cartera(self):
         self.skin()
-        self.assertEqual(importar_datos.main([str(Path(_tmp.name) / "no.csv"), "--reemplazar"]), 1)
+        self.assertEqual(importar_datos.main([str(FOLDER / "no.csv"), "--reemplazar"]), 1)
         self.assertEqual(len(self.portfolio()["skins"]), 1)
 
     def test_simula_por_defecto_y_reemplaza_si_se_pide(self):
         self.skin()
-        path = Path(_tmp.name) / "datos.csv"
+        path = FOLDER / "datos.csv"
         path.write_text('a,b,Item,d,Cant,Precio\n,,Nueva,,3,"1.234,50 €"\n', encoding="utf-8")
         self.assertEqual(importar_datos.main([str(path)]), 0)
         self.assertEqual(self.portfolio()["skins"][0]["market_hash_name"], "Caja")
@@ -1977,8 +1875,7 @@ class MigrationTests(unittest.TestCase):
             con.commit()
             con.close()
             engine = database.create_engine(f"sqlite:///{path.as_posix()}")
-            with mock.patch.multiple(database, engine=engine, DB_PATH=path, BACKUP_DIR=Path(folder) / "backups"), \
-                    mock.patch("builtins.print"):
+            with mock.patch.multiple(database, engine=engine, DB_PATH=path, BACKUP_DIR=Path(folder) / "backups"):
                 database.init_db()
                 database.init_db()
             with engine.connect() as c:
@@ -1998,8 +1895,7 @@ class MigrationTests(unittest.TestCase):
                 with engine.connect() as c:
                     return {t: [dict(r) for r in c.execute(database.text(f"select * from {t}")).mappings()] for t in added}
 
-            with mock.patch.multiple(database, engine=engine, DB_PATH=path, BACKUP_DIR=Path(folder) / "backups"), \
-                    mock.patch("builtins.print"):
+            with mock.patch.multiple(database, engine=engine, DB_PATH=path, BACKUP_DIR=Path(folder) / "backups"):
                 database.Base.metadata.create_all(engine)
                 with engine.begin() as c:
                     for table, column in added.items():

@@ -8,6 +8,7 @@ echo.
 
 set "APP_DIR=%~dp0"
 cd /d "%APP_DIR%"
+set "PYTHONUTF8=1"
 
 :: Usar el entorno virtual si tiene las dependencias; si no, el Python del sistema
 set "PY=python"

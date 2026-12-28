@@ -1,5 +1,5 @@
 """Noticias: canales RSS, actualización, caché y respuesta de la API, sin salir del equipo."""
-from tests.test_app import AppTestCase  # Primero: fija la base temporal
+from tests.base import AppTestCase  # Primero: fija la base temporal
 
 import gzip
 import hashlib
@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 
 import main
 from database import StablecoinBalance
+from registro import LOG_NAME
 from services import news, news_feeds
 from services.news_feeds import (
     SOURCES, Reply, clean_text, clean_url, download, parse_date, parse_feed, parse_summaries)
@@ -1080,19 +1081,18 @@ class NewsPortfolioTests(NewsTestCase):
             self.restart()
             self.cache.unlink(missing_ok=True)
             self.feeds.calls.clear()
-            print.reset_mock()
             self.now = NOW
             if has_portfolio:
                 self.crypto(coin_id="dogecoin", symbol="DOGE", amount=98765.4321)
                 self.skin(buy_price=76543.21)
                 self.add(StablecoinBalance, symbol="USDT", amount=54321.98)
-            self.load()
-            self.advance(minutes=15)
-            self.reply(ECONOMIA, ConnectionError("x"))
-            data = self.load()
-            log = sorted(str(call) for call in print.call_args_list)
+            with self.assertLogs(LOG_NAME) as logs:
+                self.load()
+                self.advance(minutes=15)
+                self.reply(ECONOMIA, ConnectionError("x"))
+                data = self.load()
             requested = sorted((url, sorted(headers.items())) for url, headers, _ in self.feeds.calls)
-            results.append((requested, self.cache.read_bytes(), log))
+            results.append((requested, self.cache.read_bytes(), sorted(logs.output)))
             self.publish(ECONOMIA)
         self.assertEqual(results[0], results[1])
         self.assertEqual(len(results[0][0]), 2 * len(SOURCES))

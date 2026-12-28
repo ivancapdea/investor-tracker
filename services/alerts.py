@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 
 from api_manager import get_usd_to_eur_rate
 from database import AlertEvent, AppSetting, PriceAlert, SessionLocal
+from registro import log
 from services.notifications import notify_windows
 from services.portfolio_service import build_active_positions, load_skin_references
 
@@ -164,8 +165,8 @@ def check_alerts() -> None:
             session.query(AlertEvent).filter(AlertEvent.created_at < expired).delete()
             messages = [describe(e) for e in events]
             session.commit()
-    except Exception as e:
-        print(f"[Alertas] Error al comprobar las alertas: {e}")
+    except Exception:
+        log.exception("[Alertas] Error al comprobar las alertas")
         return
     if messages and settings["windows_enabled"]:
         if len(messages) == 1:

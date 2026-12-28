@@ -21,6 +21,7 @@ config.local.json
 backups/
 cache/
 *.log
+*.log.*
 
 # Exportaciones de la app: contienen la cartera y el repositorio es público
 *.csv

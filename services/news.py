@@ -11,6 +11,7 @@ from typing import Literal, Mapping
 from pydantic import AwareDatetime, BaseModel
 
 from database import DB_PATH, CryptoInvestment, SkinInvestment, StablecoinBalance
+from registro import log
 from services.news_feeds import SOURCES, NewsItem, Source, download, parse_date, parse_feed, parse_summaries
 from services.news_rules import RULES, Candidate, Portfolio, keep_unannounced, pick_featured, score
 from services.news_terms import EVENTS
@@ -73,7 +74,7 @@ def _write_cache(feeds: dict[str, FeedState]) -> None:
         partial.write_text(NewsCache(version=1, feeds=feeds).model_dump_json(), encoding="utf-8")
         partial.replace(CACHE_PATH)
     except OSError as e:
-        print(f"[Noticias] No se pudieron guardar: {e}")
+        log.warning("[Noticias] No se pudieron guardar: %s", type(e).__name__)
 
 
 # ------------------------------------------------------------------------------
@@ -125,7 +126,7 @@ def _refresh(source: Source, previous: FeedState) -> None:
     try:
         state = _fetch(source, previous)
     except Exception as e:
-        print(f"[Noticias] {source.name} no responde bien: {type(e).__name__}: {e}")
+        log.warning("[Noticias] %s no responde bien: %s: %s", source.name, type(e).__name__, e)
     finally:
         _finish(source, state)
 
@@ -135,7 +136,7 @@ def _fetch(source: Source, previous: FeedState) -> FeedState:
     reply = download(source, previous.etag, previous.last_modified)
     now = _now()
     if reply.status not in (200, 304):
-        print(f"[Noticias] {source.name} responde con el código {reply.status}")
+        log.warning("[Noticias] %s responde con el código %s", source.name, reply.status)
         retry_after = _read_retry_after(reply.headers, now) if reply.status in (429, 503) else None
         return previous.model_copy(update={"outcome": "down", "retry_after": retry_after})
 
