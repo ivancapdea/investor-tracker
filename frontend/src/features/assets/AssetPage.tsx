@@ -128,7 +128,7 @@ export function AssetPage<Item extends AssetItem>({
 
   const buyDates = lots.flatMap(({ item }) => (item.buy_date ? [item.buy_date] : []));
   const { history, errorMessage, retry } = usePriceHistory(ref, buyDates.at(-1) ?? null);
-  const [highlightedId, setHighlightedId] = useState<number | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
   const livePrice = isCrypto && hasPrice && !isStale ? detail.marketPriceEur : null;
   // Precio bruto o neto, igual que los importes

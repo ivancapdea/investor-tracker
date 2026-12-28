@@ -1,11 +1,10 @@
 """Importes y cantidades exactos: qué se guarda, cómo se redondea y qué pasa por la API."""
-import json
 import unittest
 from decimal import Decimal as D
 
-from tests.base import AppTestCase, SessionLocal, database  # primero: elige la base de datos temporal
+from tests.base import AppTestCase, SessionLocal, database, ledger, private_session  # primero: elige la base de datos temporal
 
-from database import CryptoInvestment, PriceAlert, RealizedTrade, SkinInvestment, StablecoinBalance
+from database import PriceAlert, Quote, StablecoinBalance
 from dominio.decimales import as_text, exact, json_number, same_when_sent, shown
 
 LONG = "1234.123456789012345678"  # 22 cifras: no caben en un float
@@ -42,29 +41,29 @@ class StorageTests(AppTestCase):
         floats = {f"{t.name}.{c.name}" for t in database.Base.metadata.tables.values() for c in t.columns
                   if isinstance(c.type, database.Float)}
         # El desgaste de una skin y la variación en % de un aviso no son ni dinero ni cantidad
-        self.assertEqual(floats, {"skin_investments.float_value", "alert_events.change_pct"})
+        self.assertEqual(floats, {"movements.float_value", "alert_events.change_pct"})
 
     def test_se_guarda_como_texto_y_se_lee_exacto(self):
         lot = self.crypto(amount=D(LONG), buy_price=1e-7)
         with SessionLocal() as s:
-            [row] = s.execute(database.text("select amount, typeof(amount), buy_price from crypto_investments"))
+            [row] = s.execute(database.text("select quantity, typeof(quantity), unit_price from movements"))
         self.assertEqual(tuple(row), (LONG, "text", "0.0000001"))
-        self.assertEqual(self.get(CryptoInvestment, lot).amount, D(LONG))
+        self.assertEqual(self.lot(lot).amount, D(LONG))
 
     def test_el_valor_es_exacto_desde_que_se_asigna(self):
-        lot = CryptoInvestment(amount=0.1, fee_eur=None)
-        lot.amount += D("0.2")
-        self.assertEqual((lot.amount, lot.fee_eur), (D("0.3"), None))
+        quote = Quote(price_eur=0.1, price_usd=None)
+        quote.price_eur += D("0.2")
+        self.assertEqual((quote.price_eur, quote.price_usd), (D("0.3"), None))
 
     def test_vender_en_partes_no_deja_restos(self):
         lot = self.crypto(amount=0.3, fee_eur=1)
         for amount in (0.1, 0.1):
             self.client.post(f"/api/inversiones/crypto/{lot}/vender", json={"amount_sold": amount, "sell_price": 1})
-        self.assertEqual(self.get(CryptoInvestment, lot).amount, D("0.1"))
+        self.assertEqual(self.lot(lot).amount, D("0.1"))
         r = self.client.post(f"/api/inversiones/crypto/{lot}/vender", json={"amount_sold": 0.1, "sell_price": 1})
         self.assertEqual(r.json()["remaining_amount"], 0)
-        with SessionLocal() as s:
-            self.assertEqual(sum(exact(json.loads(t.undo_json)["fee_eur"]) for t in s.query(RealizedTrade)), 1)
+        with private_session() as s:
+            self.assertEqual(sum(sale.buy_fee for sale in ledger.load_lot(s, lot).sales), 1)
 
     def test_la_api_devuelve_numeros(self):
         self.crypto(amount=0.1, buy_price=100)
@@ -81,19 +80,19 @@ class StorageTests(AppTestCase):
         self.crypto(amount=0.5)
         self.add(StablecoinBalance, symbol="USDT", amount=D(LONG))
         copy = self.client.get("/api/export/json").json()
-        self.assertEqual([c["amount"] for c in copy["crypto_investments"]], [LONG, 0.5])
+        self.assertEqual([c["quantity"] for c in copy["movements"]], [LONG, 0.5])
         self.assertEqual(self.client.post("/api/import/json", json=copy).status_code, 200)
-        with SessionLocal() as s:
-            self.assertEqual([c.amount for c in s.query(CryptoInvestment)], [D(LONG), D("0.5")])
+        with private_session() as s:
+            self.assertEqual([lot.amount for lot in ledger.load_lots(s)], [D(LONG), D("0.5")])
             self.assertEqual(s.query(StablecoinBalance).one().amount, D(LONG))
 
     def test_deshacer_devuelve_lo_vendido_exacto(self):
         lot = self.crypto(amount=D(LONG), buy_price=D(LONG), fee_eur=1)
         self.client.post(f"/api/inversiones/crypto/{lot}/vender", json={"amount_sold": 0.7, "sell_price": 1})
         trade = self.portfolio()["realized_trades"][0]
-        r = self.client.post(f"/api/realized-trades/{trade['id']}/deshacer", json={"sale_ref": trade["sale_ref"]})
-        self.assertEqual(r.json()["result"], "merged")
-        after = self.get(CryptoInvestment, lot)
+        r = self.client.post(f"/api/realized-trades/{trade['id']}/deshacer")
+        self.assertEqual(r.json()["id"], lot)
+        after = self.lot(lot)
         self.assertEqual((after.amount, after.fee_eur), (D(LONG), 1))
 
     def test_las_alertas_se_ordenan_por_precio_y_no_como_texto(self):
@@ -117,23 +116,24 @@ class RoundingTests(AppTestCase):
         lot = self.skin(amount=5, buy_price=1, fee_eur=0.00005)
         for _ in range(4):  # cada venta gana 0,00399: redondeadas al guardar sumarían 0
             self.assertEqual(self.sell("skin", lot, 1, 1.004).status_code, 200)
-        with SessionLocal() as s:
-            [trade, *_] = s.query(RealizedTrade)
-        self.assertEqual((trade.pnl_eur, trade.fees_eur), (D("0.00399"), D("0.00001")))
-        self.assertEqual(trade.pnl_percentage, exact(D("0.00399") / D("1.00001") * 100))
+        with private_session() as s:
+            sale = ledger.load_lot(s, lot).sales[0]
+        result = sale.result(D(1))
+        self.assertEqual((result.pnl, result.fees), (D("0.00399"), D("0.00001")))
+        self.assertEqual(result.pnl_percentage, D("0.00399") / D("1.00001") * 100)
         self.assertAlmostEqual(sum(t["pnl_eur"] for t in self.portfolio()["realized_trades"]), 0.01596, 12)
         self.assertEqual(self.client.get("/api/resumen").json()["total_realized_pnl_eur"], 0.02)
 
     def test_la_pagina_recibe_las_posiciones_sin_redondear(self):
         for _ in range(3):
-            self.skin(buy_price=0.004, last_csfloat_price=0.01, fee_eur=0.0004)
+            self.skin(buy_price=0.004, csfloat_price=0.01, fee_eur=0.0004)
         skins = self.portfolio()["skins"]
         self.assertAlmostEqual(sum(s["total_invested_eur"] for s in skins), 0.0132, 12)
         self.assertAlmostEqual(sum(s["pnl_eur"] for s in skins), 0.0168, 12)
 
     def test_el_csv_va_redondeado(self):
-        self.crypto(amount=D(1) / 3, buy_price=100, buy_fx_rate=1, last_price_usd=200, last_price_eur=D(400) / 3)
-        self.skin(buy_price=0.125, fee_eur=0.0049, last_csfloat_price=0.13)
+        self.crypto(amount=D(1) / 3, buy_price=100, buy_fx_rate=1, price_usd=200, price_eur=D(400) / 3)
+        self.skin(buy_price=0.125, fee_eur=0.0049, csfloat_price=0.13)
         self.add(StablecoinBalance, symbol="USDT", amount=D("0.33"))
         lines = self.client.get("/api/export/csv").text.splitlines()
         self.assertIn(",33.33,133.3333333333,44.44,11.11,33.33", lines[1])
@@ -145,15 +145,15 @@ class RoundingTests(AppTestCase):
         lot = self.crypto(amount=1)
         self.assertEqual(self.sell("crypto", lot, 1 + 1e-10, 1).status_code, 400)
         self.assertEqual(self.sell("crypto", lot, 1 - 1e-9, 1).json()["remaining_amount"], 1e-9)
-        self.assertEqual(self.get(CryptoInvestment, lot).amount, D("1e-9"))
+        self.assertEqual(self.lot(lot).amount, D("1e-9"))
 
     def test_vender_y_deshacer_una_parte_minima_de_una_cantidad_enorme(self):
         lot = self.crypto(amount=10**12)
         self.assertEqual(self.sell("crypto", lot, 1e-18, 1).status_code, 200)
-        self.assertEqual(self.get(CryptoInvestment, lot).amount, D("999999999999.999999999999999999"))
+        self.assertEqual(self.lot(lot).amount, D("999999999999.999999999999999999"))
         trade = self.portfolio()["realized_trades"][0]
-        self.client.post(f"/api/realized-trades/{trade['id']}/deshacer", json={"sale_ref": trade["sale_ref"]})
-        self.assertEqual(self.get(CryptoInvestment, lot).amount, 10**12)
+        self.client.post(f"/api/realized-trades/{trade['id']}/deshacer")
+        self.assertEqual(self.lot(lot).amount, 10**12)
 
     def test_vender_todo_lo_que_muestra_la_pagina_cierra_la_posicion(self):
         for held in (LONG, "0.123456789012345678", "0.123456789012345612"):
@@ -161,9 +161,9 @@ class RoundingTests(AppTestCase):
                 lot = self.crypto(amount=D(held))
                 shown_amount = self.portfolio()["cryptos"][0]["amount"]
                 self.assertEqual(self.sell("crypto", lot, shown_amount, 1).json()["remaining_amount"], 0)
-                self.assertIsNone(self.get(CryptoInvestment, lot))
-                with SessionLocal() as s:
-                    self.assertEqual(s.query(RealizedTrade).order_by(RealizedTrade.id.desc()).first().amount_sold, D(held))
+                self.assertIsNone(self.lot(lot))
+                with private_session() as s:
+                    self.assertEqual(ledger.load_lot(s, lot).sales[0].amount, D(held))
 
 
 if __name__ == "__main__":

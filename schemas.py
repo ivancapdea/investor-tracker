@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal, Optional, Union
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Discriminator, Field, Tag, field_validator, model_validator
 
 from dominio.decimales import LARGEST, exact
 
@@ -47,6 +47,10 @@ class NuevaInversion(BaseModel):
 Version = Annotated[str, Field(description="version del registro en GET /api/inversiones")]
 
 
+# Sin ella, un cambio que modifica el beneficio de ventas ya registradas se rechaza con code "confirm_sales_change"
+Confirmacion = Annotated[bool, Field(description="Guardar aunque cambie el beneficio de las ventas de la compra")]
+
+
 class EditarInversion(BaseModel):
     """
     Esquema de entrada para actualizar una posición existente.
@@ -54,7 +58,7 @@ class EditarInversion(BaseModel):
     """
 
     version: Version
-    amount: Cantidad = Field(..., description="Cantidad")
+    amount: Cantidad = Field(..., description="Cantidad que queda, sin lo vendido")
     buy_price: Importe = Field(..., description="Precio unitario de compra (USD para crypto, EUR para skins)")
     symbol: Optional[str] = Field(None, description="Ticker de la moneda (ej: 'BTC', 'ETH')")
     coin_id: Optional[str] = Field(None, description="Identificador CoinGecko (ej: 'bitcoin')")
@@ -62,11 +66,12 @@ class EditarInversion(BaseModel):
     wear: Optional[str] = Field(None, description="Exterior/desgaste (ej: 'Field-Tested')")
     float_value: Optional[FloatSkin] = Field(None, description="Float del arma (opcional)")
     buy_date: Optional[FechaPasada] = Field(None, description="Fecha de compra")
-    fee_eur: Optional[Importe] = Field(None, description="Comisión total de la compra en EUR")
+    fee_eur: Optional[Importe] = Field(None, description="Comisión de compra de lo que queda, en EUR")
+    confirm_sales_change: Confirmacion = False
 
 
 class FechaCompra(BaseModel):
-    id: int
+    id: str
     version: Version
     buy_date: FechaPasada
 
@@ -75,6 +80,7 @@ class FechasCompra(BaseModel):
     """Fechas de compra de varias posiciones de cripto a la vez."""
 
     fechas: list[FechaCompra] = Field(..., min_length=1, max_length=1000)
+    confirm_sales_change: Confirmacion = False
 
 
 class SaldoEstable(BaseModel):
@@ -122,10 +128,6 @@ class RegistrarVenta(BaseModel):
     sell_price: Importe = Field(..., description="Precio unitario de venta (USD para crypto, EUR para skins)")
     sold_on: Optional[FechaPasada] = Field(None, description="Fecha de la venta (hoy si se omite)")
     fee_eur: Importe = Field(Decimal(0), description="Comisión de la venta en EUR")
-
-
-class DeshacerVenta(BaseModel):
-    sale_ref: str = Field(..., description="sale_ref de la venta en GET /api/inversiones")
 
 
 # ------------------------------------------------------------------------------
@@ -180,7 +182,6 @@ class SkinBackup(_SkinPurchase):
 
 
 class StablecoinBackup(_BackupRow):
-    id: int
     symbol: str
     amount: Cantidad
     location: Optional[str] = None
@@ -230,7 +231,6 @@ TradeBackup = Annotated[Union[CryptoTradeBackup, SkinTradeBackup], Field(discrim
 
 
 class SnapshotBackup(_BackupRow):
-    id: int
     date: date
     total_value_eur: Numero
     min_value_eur: Optional[Numero] = None
@@ -252,14 +252,93 @@ class PriceHistoryBackup(_BackupRow):
     source: str
 
 
-class CopiaSeguridad(_BackupRow):
+class CopiaAntigua(_BackupRow):
+    """Formato 1: una lista de compras y otra de ventas. Hasta la versión 13 de la API."""
+
     usd_eur_rate: Optional[Cantidad] = None
     crypto_investments: list[CryptoBackup]
     skin_investments: list[SkinBackup]
     realized_trades: list[TradeBackup]
     portfolio_snapshots: list[SnapshotBackup]
-    # Ausentes en copias antiguas. Las monedas estables son patrimonio y se sustituyen siempre;
-    # el histórico de precios y las alertas actuales se conservan
+    # Ausentes en las más antiguas. Las monedas estables son patrimonio y se sustituyen siempre;
+    # las alertas actuales se conservan
     stablecoin_balances: Optional[list[StablecoinBackup]] = None
     price_history: Optional[list[PriceHistoryBackup]] = None
     price_alerts: Optional[list[PriceAlertBackup]] = None
+
+
+class MovimientoCopia(_BackupRow):
+    """Véase Movement en dominio/libro.py, que comprueba además que los movimientos encajen entre sí."""
+
+    id: str = Field(min_length=1)
+    kind: Literal["purchase", "sale", "correction", "void"]
+    lot_id: str
+    target_id: Optional[str] = None
+    group_id: Optional[str] = None
+    asset_type: Literal["crypto", "skin"]
+    recorded_at: datetime
+    operation_on: Optional[date] = None
+    operation_at: Optional[datetime] = None
+    coin_id: Optional[str] = None
+    symbol: Optional[str] = None
+    market_hash_name: Optional[str] = None
+    wear: Optional[str] = None
+    float_value: Optional[float] = None
+    quantity: Optional[Cantidad] = None
+    unit_price: Optional[Importe] = None
+    currency: Optional[Literal["USD", "EUR"]] = None
+    fee_eur: Importe = Decimal(0)
+    fx_rate: Optional[Cantidad] = None
+    fx_source: Optional[Literal["historical", "current", "estimated", "migration"]] = None
+    origin: str = "user"
+    external_id: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _has_its_data(self):
+        if self.kind == "void":
+            return self
+        if self.quantity is None or self.unit_price is None or self.currency is None:
+            raise ValueError("Falta la cantidad, el precio o la moneda.")
+        if self.asset_type == "skin" and (self.quantity != int(self.quantity) or self.currency != "EUR"):
+            raise ValueError("Las skins van en unidades enteras y en euros.")
+        # La compra, o una corrección suya
+        if self.lot_id in (self.id, self.target_id):
+            named = self.coin_id and self.symbol if self.asset_type == "crypto" else self.market_hash_name
+            if not named:
+                raise ValueError("Falta el nombre del activo.")
+        return self
+
+
+class CotizacionCopia(_BackupRow):
+    asset_type: Literal["crypto", "skin"]
+    asset_key: str
+    updated_at: Optional[datetime] = None
+    coingecko_id: Optional[str] = None
+    price_usd: Optional[Numero] = None
+    price_eur: Optional[Numero] = None
+    price_changes: dict[str, float] = {}
+    csfloat_price: Optional[Numero] = None
+    steam_price: Optional[Numero] = None
+    skinport_price: Optional[Numero] = None
+    external_prices: dict[str, Numero] = {}
+    price_dates: dict[str, datetime] = {}
+
+
+class CopiaSeguridad(_BackupRow):
+    format: Literal[2]
+    movements: list[MovimientoCopia]
+    quotes: list[CotizacionCopia]
+    portfolio_snapshots: list[SnapshotBackup]
+    stablecoin_balances: list[StablecoinBackup]
+    price_history: list[PriceHistoryBackup]
+    price_alerts: list[PriceAlertBackup]
+
+
+Copia = Annotated[
+    Union[Annotated[CopiaAntigua, Tag("1")], Annotated[CopiaSeguridad, Tag("2")]],
+    Discriminator(
+        lambda copy: str(copy.get("format", 1)) if isinstance(copy, dict) else None,
+        custom_error_type="backup_format",
+        custom_error_message="El archivo no es una copia de esta aplicación o es de una versión posterior.",
+    ),
+]

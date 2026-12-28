@@ -2,27 +2,28 @@
 
 from datetime import date
 from decimal import Decimal
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from api_manager import get_usd_to_eur_rate, get_usd_to_eur_rates_on, is_usd_to_eur_rate_recent
-from database import CryptoInvestment, SkinInvestment, Versioned
+from database import Versioned
+from dominio.activos import asset_key
 from dominio.decimales import exact
 from dominio.errores import Conflict, NotFound
+from dominio.libro import Lot
+from services.ledger import held, load_lot
 from services.portfolio_service import start_refresh
 
-MODELS = {"crypto": CryptoInvestment, "skin": SkinInvestment}
 
-
-def get_purchase(session, kind: str, item_id: int, version: str) -> CryptoInvestment | SkinInvestment:
+def get_purchase(session, kind: str, lot_id: str, version: str) -> Lot:
     """La compra, si sigue como la mostraba la página. Para modificarla, dentro de write_session."""
-    record = session.get(MODELS[kind], item_id)
-    if not record:
-        raise NotFound(f"Inversión {kind} con ID {item_id} no encontrada.")
-    check_version(record, version, "Esta compra")
-    return record
+    lot = load_lot(session, lot_id)
+    if not lot or lot.asset_type != kind or not held([lot]):
+        raise NotFound(f"Inversión {kind} con ID {lot_id} no encontrada.")
+    check_version(lot, version, "Esta compra")
+    return lot
 
 
-def check_version(record: Versioned, version: str, name: str) -> None:
+def check_version(record: Lot | Versioned, version: str, name: str) -> None:
     if record.version != version:
         raise Conflict(
             f"{name} ha cambiado desde que se cargó la página y no se ha modificado. "
@@ -30,9 +31,20 @@ def check_version(record: Versioned, version: str, name: str) -> None:
         )
 
 
-def refresh_price(kind: str, item_id: int) -> None:
+def refresh_price(lot: Lot) -> None:
     """Consulta el precio en segundo plano: guardar no depende de las APIs externas."""
-    start_refresh("crypto" if kind == "crypto" else "skins", ids=[item_id], force=True)
+    start_refresh("crypto" if lot.asset_type == "crypto" else "skins", keys=[asset_key(lot)], force=True)
+
+
+class Fx(NamedTuple):
+    """Cambio USD->EUR de una operación y de dónde sale: 'historical', 'current' o 'estimated'."""
+
+    rate: Decimal
+    source: str
+
+    @property
+    def estimated(self) -> bool:
+        return self.source == "estimated"
 
 
 def past_fx_rates(days) -> dict[str, Decimal]:
@@ -41,18 +53,19 @@ def past_fx_rates(days) -> dict[str, Decimal]:
     return {day: exact(rate) for day, rate in rates.items()}
 
 
-def fx_rate_for(session, day: Optional[date], rates: Optional[dict[str, Decimal]] = None) -> tuple[Decimal, bool]:
-    """Cambio USD->EUR para una fecha, de rates si ya se consultó. Retorna (tasa, es_estimada)."""
+def fx_rate_for(session, day: Optional[date], rates: Optional[dict[str, Decimal]] = None) -> Fx:
+    """Cambio USD->EUR para una fecha, de rates si ya se consultó."""
     if day is not None and day < date.today():
         rate = (past_fx_rates([day]) if rates is None else rates).get(day.isoformat())
         if rate:
-            return rate, False
+            return Fx(rate, "historical")
     # Sin fecha, o sin el cambio de esa fecha, solo queda el último conocido
     rate = get_usd_to_eur_rate(session)
-    return rate, day is None or day < date.today() or not is_usd_to_eur_rate_recent(session)
+    estimated = day is None or day < date.today() or not is_usd_to_eur_rate_recent(session)
+    return Fx(rate, "estimated" if estimated else "current")
 
 
-def fx_warning(estimated: bool, day: Optional[date]) -> Optional[str]:
-    if estimated and day is not None:
+def fx_warning(fx: Fx, day: Optional[date]) -> Optional[str]:
+    if fx.estimated and day is not None:
         return "No se pudo consultar el cambio USD/EUR de esa fecha: se ha usado uno aproximado."
     return None

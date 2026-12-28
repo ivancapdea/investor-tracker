@@ -1,6 +1,7 @@
 import io
 import csv
 import json
+from dataclasses import asdict
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Literal
@@ -8,20 +9,14 @@ from typing import Literal
 from fastapi import APIRouter, Response
 from sqlalchemy import text
 
-from database import (
-    SessionLocal,
-    CryptoInvestment,
-    SkinInvestment,
-    StablecoinBalance,
-    RealizedTrade,
-    PortfolioSnapshot,
-    PriceAlert,
-    PriceHistory,
-)
+from database import PortfolioSnapshot, PriceAlert, PriceHistory, StablecoinBalance, portfolio_session
 from api_manager import get_usd_to_eur_rate
+from dominio.activos import asset_key
 from dominio.decimales import json_number, shown
 from dominio.ventas import amount_received
-from services.portfolio_service import build_active_positions, build_stablecoins
+from routers.cartera import CurrentPortfolio
+from services.ledger import load_lots, load_movements, load_quotes
+from services.portfolio_service import build_active_positions, build_closed_sales, build_stablecoins, history_key
 
 router = APIRouter(prefix="/api/export", tags=["Exports"])
 
@@ -32,68 +27,50 @@ def _text(value: str | None) -> str:
     return f"'{value}" if value.startswith(("=", "+", "-", "@", "\t", "\r")) else value
 
 
+def _plain(value):
+    return value.isoformat() if isinstance(value, datetime) else value
+
+
 @router.get("/json")
-def export_backup_json():
-    session = SessionLocal()
+def export_backup_json(portfolio: CurrentPortfolio):
+    session = portfolio_session(portfolio)
     try:
-        fx_rate = get_usd_to_eur_rate(session)
-        # Todas las tablas del mismo instante. Después del cambio, que puede esperar a la red
+        # Todas las tablas del mismo instante
         session.execute(text("BEGIN"))
-        cryptos = session.query(CryptoInvestment).all()
-        skins = session.query(SkinInvestment).all()
-        trades = (
-            session.query(RealizedTrade)
-            .order_by(RealizedTrade.sold_at.desc(), RealizedTrade.id.desc())
-            .all()
-        )
+        lots = load_lots(session)
+        quotes = load_quotes(session, dict.fromkeys(asset_key(lot) for lot in lots))
+        # Los precios son comunes a todas las carteras: solo los de esta
+        assets = {(lot.asset_type, history_key(lot, quotes[asset_key(lot)])) for lot in lots}
         snapshots = session.query(PortfolioSnapshot).order_by(PortfolioSnapshot.date.asc()).all()
 
         today_str = datetime.utcnow().strftime("%Y-%m-%d")
         payload = {
             "exported_at": datetime.utcnow().replace(tzinfo=timezone.utc).isoformat(),
-            "usd_eur_rate": shown(fx_rate, 6),
-            "crypto_investments": [
-                {
-                    "id": c.id,
-                    "coin_id": c.coin_id,
-                    "symbol": c.symbol,
-                    "coingecko_id": c.coingecko_id,
-                    "amount": c.amount,
-                    "buy_price": c.buy_price,
-                    "paid_price_eur": c.paid_price_eur,
-                    "buy_fx_rate": c.buy_fx_rate,
-                    "buy_fx_estimated": c.buy_fx_estimated,
-                    "buy_date": c.buy_date,
-                    "fee_eur": c.fee_eur,
-                    "lot_uid": c.lot_uid,
-                    "last_price_usd": c.last_price_usd,
-                    "last_price_eur": c.last_price_eur,
-                    "prices_updated_at": c.prices_updated_at.isoformat() if c.prices_updated_at else None,
-                }
-                for c in cryptos
+            "format": 2,
+            # En el orden en que se guardaron, también los de la papelera. Sin los campos vacíos
+            "movements": [
+                {name: _plain(value) for name, value in asdict(m).items() if value is not None} for m in load_movements(session)
             ],
-            "skin_investments": [
+            "quotes": [
                 {
-                    "id": s.id,
-                    "market_hash_name": s.market_hash_name,
-                    "wear": s.wear,
-                    "float_value": s.float_value,
-                    "amount": s.amount,
-                    "buy_price": s.buy_price,
-                    "buy_date": s.buy_date,
-                    "fee_eur": s.fee_eur,
-                    "lot_uid": s.lot_uid,
-                    "last_csfloat_price": s.last_csfloat_price,
-                    "last_steam_price": s.last_steam_price,
-                    "last_skinport_price": s.last_skinport_price,
-                    "external_prices": s.external_prices,
-                    "price_dates": {market: day.isoformat() for market, day in s.price_dates.items()},
-                    "prices_updated_at": s.prices_updated_at.isoformat() if s.prices_updated_at else None,
+                    "asset_type": q.asset_type,
+                    "asset_key": q.asset_key,
+                    "updated_at": _plain(q.updated_at),
+                    "coingecko_id": q.coingecko_id,
+                    "price_usd": q.price_usd,
+                    "price_eur": q.price_eur,
+                    "price_changes": json.loads(q.price_changes_json or "{}"),
+                    "csfloat_price": q.csfloat_price,
+                    "steam_price": q.steam_price,
+                    "skinport_price": q.skinport_price,
+                    "external_prices": q.external_prices,
+                    "price_dates": {market: day.isoformat() for market, day in q.price_dates.items()},
                 }
-                for s in skins
+                for q in quotes.values()
+                if q.updated_at or q.coingecko_id
             ],
             "stablecoin_balances": [
-                {"id": b.id, "symbol": b.symbol, "amount": b.amount, "location": b.location}
+                {"symbol": b.symbol, "amount": b.amount, "location": b.location}
                 for b in session.query(StablecoinBalance).order_by(StablecoinBalance.id)
             ],
             "price_alerts": [
@@ -106,27 +83,8 @@ def export_backup_json():
                 }
                 for a in session.query(PriceAlert).order_by(PriceAlert.id)
             ],
-            "realized_trades": [
-                {
-                    "id": t.id,
-                    "asset_type": t.asset_type,
-                    "asset_name": t.asset_name,
-                    "detail": t.detail,
-                    "amount_sold": t.amount_sold,
-                    "buy_price_eur": t.buy_price_eur,
-                    "sell_price_eur": t.sell_price_eur,
-                    "pnl_eur": t.pnl_eur,
-                    "pnl_percentage": t.pnl_percentage,
-                    "buy_date": t.buy_date,
-                    "fees_eur": t.fees_eur,
-                    "sold_at": t.sold_at.isoformat() if t.sold_at else None,
-                    "undo": json.loads(t.undo_json) if t.undo_json else None,
-                }
-                for t in trades
-            ],
             "portfolio_snapshots": [
                 {
-                    "id": snap.id,
                     "date": snap.date,
                     "total_value_eur": snap.total_value_eur,
                     "min_value_eur": snap.min_value_eur,
@@ -150,6 +108,7 @@ def export_backup_json():
                     "source": p.source,
                 }
                 for p in session.query(PriceHistory).order_by(PriceHistory.day, PriceHistory.asset_key)
+                if (p.asset_type, p.asset_key) in assets
             ],
         }
 
@@ -168,8 +127,8 @@ def export_backup_json():
 
 
 @router.get("/csv")
-def export_csv(scope: Literal["active", "trades"] = "active"):
-    session = SessionLocal()
+def export_csv(portfolio: CurrentPortfolio, scope: Literal["active", "trades"] = "active"):
+    session = portfolio_session(portfolio)
     try:
         today_str = datetime.utcnow().strftime("%Y-%m-%d")
         output = io.StringIO()
@@ -259,11 +218,7 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
 
             filename = f"cartera_activa_{today_str}.csv"
         else:
-            trades = (
-                session.query(RealizedTrade)
-                .order_by(RealizedTrade.sold_at.desc(), RealizedTrade.id.desc())
-                .all()
-            )
+            trades = build_closed_sales(session, get_usd_to_eur_rate(session))
             writer.writerow([
                 "ID",
                 "Fecha",
@@ -282,19 +237,19 @@ def export_csv(scope: Literal["active", "trades"] = "active"):
 
             for t in trades:
                 write([
-                    t.id,
-                    t.sold_at.isoformat() if t.sold_at else "",
-                    t.asset_type,
-                    _text(t.asset_name),
-                    _text(t.detail),
-                    t.amount_sold,
-                    shown(t.buy_price_eur, 10),
-                    shown(t.sell_price_eur, 10),
-                    shown(amount_received(t.sell_price_eur, t.amount_sold)),
-                    shown(t.fees_eur or 0, 4),
-                    t.buy_date or "",
-                    shown(t.pnl_eur),
-                    shown(t.pnl_percentage),
+                    t["id"],
+                    t["sold_at"].isoformat() if t["sold_at"] else "",
+                    t["asset_type"],
+                    _text(t["asset_name"]),
+                    _text(t["detail"]),
+                    t["amount_sold"],
+                    shown(t["buy_price_eur"], 10),
+                    shown(t["sell_price_eur"], 10),
+                    shown(amount_received(t["sell_price_eur"], t["amount_sold"])),
+                    shown(t["fees_eur"], 4),
+                    t["buy_date"] or "",
+                    shown(t["pnl_eur"]),
+                    shown(t["pnl_percentage"]),
                 ])
 
             filename = f"operaciones_cerradas_{today_str}.csv"

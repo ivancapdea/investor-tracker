@@ -38,7 +38,7 @@ const ABOVE = '#10b981'; // emerald-500
 const BELOW = '#f43f5e'; // rose-500
 
 export interface ChartPurchase {
-  id: number;
+  id: string;
   day: string;
   amount: number;
   priceEur: number;
@@ -57,7 +57,7 @@ interface PriceHistoryChartProps {
   purchases: ChartPurchase[];
   /** Compras sin fecha: no se pueden marcar. */
   undatedCount: number;
-  highlightedId: number | null;
+  highlightedId: string | null;
   sourceNote: string;
   isAnonymized: boolean;
 }

@@ -10,13 +10,12 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from api_manager import get_usd_to_eur_rate
-from database import AlertEvent, AppSetting, PriceAlert, SessionLocal
+from database import AlertEvent, Portfolio, PriceAlert, portfolio_ids, portfolio_of, portfolio_session
 from dominio.decimales import Number, exact, shown
 from registro import log
 from services.notifications import notify_windows
 from services.portfolio_service import build_active_positions, load_skin_references
 
-SETTINGS_KEY = "alert_settings"
 DEFAULT_SETTINGS = {"moves_enabled": True, "crypto_pct": 10.0, "skin_pct": 15.0, "windows_enabled": True}
 # Un porcentaje grande sobre céntimos no merece un aviso: cambio mínimo en el valor de la cartera
 MIN_MOVE_EUR = Decimal(1)
@@ -30,12 +29,12 @@ _check_lock = threading.Lock()
 
 
 def load_settings(session) -> dict:
-    row = session.get(AppSetting, SETTINGS_KEY)
-    return {**DEFAULT_SETTINGS, **(json.loads(row.value) if row else {})}
+    saved = session.get(Portfolio, portfolio_of(session)).alert_settings_json
+    return {**DEFAULT_SETTINGS, **(json.loads(saved) if saved else {})}
 
 
 def save_settings(session, settings: dict) -> None:
-    session.merge(AppSetting(key=SETTINGS_KEY, value=json.dumps(settings), updated_at=datetime.utcnow()))
+    session.get(Portfolio, portfolio_of(session)).alert_settings_json = json.dumps(settings)
 
 
 def load_assets(session) -> dict[tuple[str, str], dict]:
@@ -153,9 +152,14 @@ def describe(event: AlertEvent) -> tuple[str, str]:
 
 
 def check_alerts() -> None:
-    """Guarda los avisos nuevos y los muestra en una sola notificación."""
+    """Guarda los avisos nuevos de cada cartera y los muestra en una sola notificación por cartera."""
+    for portfolio_id in portfolio_ids():
+        _check_portfolio(portfolio_id)
+
+
+def _check_portfolio(portfolio_id: int) -> None:
     try:
-        with _check_lock, SessionLocal() as session:
+        with _check_lock, portfolio_session(portfolio_id) as session:
             assets = load_assets(session)
             settings = load_settings(session)
             events = _reached_targets(session, assets) + _sharp_moves(session, assets, settings)

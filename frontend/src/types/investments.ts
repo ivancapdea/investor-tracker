@@ -7,12 +7,12 @@ export type PriceChanges = Partial<
 
 /** Registro que se puede modificar. */
 interface Versioned {
-  id: number;
   /** Cambia al editarlo o venderlo. Se devuelve al modificarlo: si no es la actual, el servidor lo rechaza (409). */
   version: string;
 }
 
 export interface CryptoInvestment extends Versioned {
+  id: string;
   /** Identifica el activo en las alertas: es la misma en todas sus compras. */
   asset_key: string;
   coin_id: string;
@@ -43,6 +43,7 @@ export interface CryptoInvestment extends Versioned {
 export type SkinPriceSource = 'csfloat' | 'steam' | 'external' | 'none';
 
 export interface SkinInvestment extends Versioned {
+  id: string;
   asset_key: string;
   market_hash_name: string;
   wear: string | null;
@@ -82,6 +83,7 @@ export interface SaldoEstablePayload {
 }
 
 export interface StablecoinBalance extends SaldoEstablePayload, Versioned {
+  id: number;
   price_eur: number;
   value_eur: number;
 }
@@ -94,6 +96,7 @@ export interface InversionesResponse {
   skins: SkinInvestment[];
   stablecoins: StablecoinBalance[];
   realized_trades?: RealizedTrade[];
+  trash: TrashedPurchase[];
   usd_eur_rate?: number;
   /** Día (UTC) con el que se comparan hoy las skins; null si aún no hay histórico. */
   previous_day: string | null;
@@ -180,7 +183,7 @@ export interface DayChange {
 }
 
 export interface RealizedTrade {
-  id: number;
+  id: string;
   asset_type: 'crypto' | 'skin';
   asset_name: string;
   detail: string | null;
@@ -192,18 +195,19 @@ export interface RealizedTrade {
   sold_at: string | null;
   buy_date: string | null;
   fees_eur: number;
-  /** Identifica la venta: su id puede reutilizarse. Se devuelve tal cual al deshacerla o borrarla. */
-  sale_ref: string;
-  /** False si se registró sin los datos de su compra. */
-  can_undo: boolean;
 }
 
-export interface DeshacerVentaResponse {
-  message: string;
-  /** Sumada a su compra, compra recreada o compra aparte porque la original se había editado. */
-  result: 'merged' | 'recreated' | 'separate';
-  id: number;
-  tipo: 'crypto' | 'skin';
+/** Compra eliminada que todavía se puede restaurar. */
+export interface TrashedPurchase {
+  id: string;
+  asset_type: 'crypto' | 'skin';
+  asset_name: string;
+  amount: number;
+  buy_price_eur: number;
+  buy_date: string | null;
+  deleted_at: string;
+  /** Cuándo se eliminará sola definitivamente. */
+  purge_at: string;
 }
 
 export interface AssetTypeSummary {
@@ -260,7 +264,7 @@ export type NuevaInversionPayload = NuevaCryptoPayload | NuevaSkinPayload;
 export interface NuevaInversionResponse {
   message: string;
   warning?: string | null;
-  id: number;
+  id: string;
   tipo: 'crypto' | 'skin';
 }
 
@@ -275,6 +279,8 @@ export interface EditarInversionPayload {
   float_value?: number | null;
   buy_date?: string | null;
   fee_eur?: number;
+  /** El usuario ha visto que cambia el beneficio de ventas ya registradas. */
+  confirm_sales_change?: boolean;
 }
 
 export interface FechasCompraResponse {
@@ -295,7 +301,7 @@ export interface RegistrarVentaPayload {
 export interface RegistrarVentaResponse {
   message: string;
   warning?: string | null;
-  trade_id: number;
+  trade_id: string;
   pnl_eur: number;
   pnl_percentage: number;
   remaining_amount: number;

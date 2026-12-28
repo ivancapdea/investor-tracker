@@ -11,10 +11,14 @@ import argparse
 import csv
 import re
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from api_manager import VERIFIED_CG_MAP
-from database import init_db, backup_database, SessionLocal, CryptoInvestment, SkinInvestment
+from database import DEFAULT_PORTFOLIO, backup_database, init_db, write_session
+from dominio.decimales import exact
+from dominio.libro import Lot, Movement, void
+from services.ledger import held, load_lots, record, stamp
 
 CSV_NAME = "Copia_de_CSGO_Investments_STEAM_MARKET.csv"
 DEFAULT_CSV = Path(__file__).resolve().parent / "exclude" / CSV_NAME
@@ -99,11 +103,27 @@ def replace_positions(skins: list[dict], cryptos: list[dict]) -> None:
     backup = backup_database("pre_importacion")
     if backup:
         print(f"Copia de seguridad creada: {backup.name}")
-    with SessionLocal.begin() as session:
-        session.query(CryptoInvestment).delete()
-        session.query(SkinInvestment).delete()
-        session.add_all([SkinInvestment(**s) for s in skins])
-        session.add_all([CryptoInvestment(**c) for c in cryptos])
+    with write_session(DEFAULT_PORTFOLIO) as session:
+        for lot in held(load_lots(session)):
+            record(session, _remove(lot))
+        for kind, positions in (("skin", skins), ("crypto", cryptos)):
+            for position in positions:
+                record(session, _purchase(kind, position))
+
+
+def _remove(lot: Lot) -> Movement:
+    """Quita lo que queda de una compra: a la papelera o, si tiene ventas, se deja en lo vendido para conservarlas."""
+    if not lot.sales:
+        return void(lot.data, **stamp())
+    return replace(lot.data, **stamp(), kind="correction", target_id=lot.id, origin="user", external_id=None,
+                   quantity=lot.data.quantity - lot.amount, fee_eur=lot.data.fee_eur - lot.fee_eur)
+
+
+def _purchase(kind: str, position: dict) -> Movement:
+    new = stamp()
+    names = {name: value for name, value in position.items() if name not in ("amount", "buy_price")}
+    return Movement(**new, **names, kind="purchase", lot_id=new["id"], asset_type=kind, quantity=exact(position["amount"]),
+                    unit_price=exact(position["buy_price"]), currency="EUR" if kind == "skin" else "USD")
 
 
 def main(argv=None) -> int:

@@ -30,7 +30,7 @@ import { useDelayedClose } from '../utils/useDelayedClose';
 import type { RegistrarVentaPayload } from '../types/investments';
 
 export interface SellableItem {
-  id: number;
+  id: string;
   version: string;
   tipo: 'crypto' | 'skin';
   name: string; // Ticker (ej: 'BTC') o market_hash_name

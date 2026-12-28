@@ -12,11 +12,12 @@ from alembic import command
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import Boolean, create_engine, Column, Integer, String, Float, Text, DateTime, TypeDecorator, event, inspect, text
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy import Boolean, CheckConstraint, create_engine, Column, Index, Integer, String, Float, Text, DateTime, TypeDecorator, UniqueConstraint, event, inspect, text
+from sqlalchemy.orm import Session, declarative_base, sessionmaker, with_loader_criteria
+from sqlalchemy.sql import visitors
 
-from dominio.compras import CONDITIONS
 from dominio.decimales import as_text, exact
+from dominio.libro import KINDS, RESERVED_KINDS
 from registro import log
 
 # Ruta absoluta: la base usada no depende de la carpeta desde la que se arranque la app.
@@ -77,74 +78,167 @@ def _exact_on_set(model, name, attribute):
         event.listen(attribute, "set", lambda row, value, old, initiator: None if value is None else exact(value), retval=True)
 
 
+# La única cartera que enseña la aplicación. Las demás solo existen en los datos
+DEFAULT_PORTFOLIO = 1
+
+
+class Private:
+    """Dato de una cartera. Solo se puede usar en una sesión de portfolio_session o write_session."""
+
+    portfolio_id = Column(Integer, nullable=False)
+
+
+# Sesión para los datos comunes: cotizaciones, histórico de precios y cambio USD/EUR
 SessionLocal = sessionmaker(bind=engine)
 
 
+def portfolio_session(portfolio_id: int) -> Session:
+    """Sesión que solo ve y solo guarda datos de esa cartera."""
+    return SessionLocal(info={"portfolio_id": portfolio_id})
+
+
 @contextmanager
-def write_session():
+def write_session(portfolio_id: int | None):
     """
-    Sesión que bloquea las demás escrituras antes de leer: lo leído sigue siendo cierto al guardar.
-    Dentro no se consulta la red ni se llama a get_usd_to_eur_rate, que confirma la sesión que recibe.
+    Sesión que bloquea las demás escrituras antes de leer: lo leído sigue siendo cierto al guardar. Sin cartera, para
+    los datos comunes. Dentro no se consulta la red ni se llama a get_usd_to_eur_rate, que confirma la sesión que recibe.
     """
-    with SessionLocal.begin() as session:
+    with portfolio_session(portfolio_id) as session, session.begin():
         session.execute(text("BEGIN IMMEDIATE"))
         yield session
 
 
-class CryptoInvestment(Versioned, Base):
-    __tablename__ = 'crypto_investments'
-    USER_FIELDS = (*CONDITIONS["crypto"], "amount", "fee_eur")
-    
+def portfolio_ids() -> list[int]:
+    with SessionLocal() as session:
+        return [id for (id,) in session.query(Portfolio.id).order_by(Portfolio.id)]
+
+
+def portfolio_of(session: Session) -> int:
+    """Cartera de la sesión."""
+    portfolio_id = session.info.get("portfolio_id")
+    if portfolio_id is None:
+        raise RuntimeError("Datos privados fuera de la sesión de una cartera: usa portfolio_session o write_session.")
+    return portfolio_id
+
+
+@event.listens_for(SessionLocal, "do_orm_execute")
+def _only_this_portfolio(state):
+    """Añade el filtro a cada consulta: así ninguna puede olvidarlo."""
+    # Por tabla y no por modelo: en query.count() el modelo solo aparece dentro de una subconsulta
+    private = {model.__table__ for model in Private.__subclasses__()}
+    if any(element in private for element in visitors.iterate(state.statement)):
+        portfolio_id = portfolio_of(state.session)
+        state.statement = state.statement.options(
+            with_loader_criteria(Private, lambda model: model.portfolio_id == portfolio_id, include_aliases=True)
+        )
+
+
+@event.listens_for(SessionLocal, "before_flush")
+def _in_this_portfolio(session, context, instances):
+    for record in session.new:
+        if isinstance(record, Private):
+            portfolio_id = portfolio_of(session)
+            if record.portfolio_id not in (None, portfolio_id):
+                raise RuntimeError("Un registro de una cartera no se puede guardar en otra.")
+            record.portfolio_id = portfolio_id
+
+
+_LEDGER_TRIGGERS = {
+    f"movements_no_{action}": f"CREATE TRIGGER movements_no_{action} BEFORE {action.upper()} ON movements "
+    "BEGIN SELECT RAISE(ABORT, 'El libro no se cambia: se corrige con otro movimiento'); END"
+    for action in ("update", "delete")
+}
+
+
+@contextmanager
+def unlocked_ledger(session: Session):
+    """
+    Permite borrar movimientos: solo para vaciar la papelera y para restaurar una copia. Dentro de write_session: la
+    protección se quita y vuelve en la misma transacción, así que un fallo tampoco la deja quitada.
+    """
+    if not session.connection().connection.driver_connection.in_transaction:
+        raise RuntimeError("unlocked_ledger necesita una sesión de write_session.")
+    for name in _LEDGER_TRIGGERS:
+        session.execute(text(f"DROP TRIGGER {name}"))
+    yield
+    session.flush()
+    for sql in _LEDGER_TRIGGERS.values():
+        session.execute(text(sql))
+
+
+class Portfolio(Base):
+    """Cartera. De momento la aplicación solo usa DEFAULT_PORTFOLIO."""
+    __tablename__ = 'portfolios'
+
     id = Column(Integer, primary_key=True, autoincrement=True)
-    coin_id = Column(String, nullable=False) # ej: 'bitcoin', 'ethereum'
-    symbol = Column(String, nullable=False)  # ej: 'BTC', 'ETH'
-    amount = Column(Exact, nullable=False)
-    buy_price = Column(Exact, nullable=False)  # precio unitario en USD
-    # Precio unitario pagado si la compra se registró en EUR: no depende del cambio ni de la fecha
-    paid_price_eur = Column(Exact, nullable=True)
-    # Cambio USD->EUR del día de la compra: fija el coste en EUR para que no varíe con el dólar
-    buy_fx_rate = Column(Exact, nullable=True)
-    # True si el cambio no corresponde a una fecha de compra conocida
-    buy_fx_estimated = Column(Boolean, nullable=True)
-    buy_date = Column(String, nullable=True)   # 'YYYY-MM-DD'
-    fee_eur = Column(Exact, nullable=True)     # comisión total de compra en EUR
-    # Une la compra a sus ventas, para deshacerlas. Vacío hasta la primera
-    lot_uid = Column(String, nullable=True)
-    # Columnas persistentes para almacenar las últimas cotizaciones válidas
-    last_price_usd = Column(Exact, nullable=True)
-    last_price_eur = Column(Exact, nullable=True)
-    prices_updated_at = Column(DateTime, nullable=True)
+    name = Column(String, nullable=False)
+    alert_settings_json = Column(Text, nullable=True)  # vacío: los de services/alerts.py
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class MovementRow(Private, Base):
+    """
+    Movimiento del libro: véase dominio/libro.py. La base rechaza cambiarlo o borrarlo; se lee y se escribe con
+    services/ledger.py.
+    """
+    __tablename__ = 'movements'
+    __table_args__ = (
+        CheckConstraint(f"kind IN {KINDS + RESERVED_KINDS}"),
+        UniqueConstraint("portfolio_id", "id", name="uq_movements_id"),
+        UniqueConstraint("portfolio_id", "origin", "external_id", name="uq_movements_external"),
+        Index("ix_movements_lot", "portfolio_id", "lot_id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    seq = Column(Integer, primary_key=True, autoincrement=True)  # orden en que se guardaron
+    id = Column(String, nullable=False)
+    kind = Column(String, nullable=False)
+    lot_id = Column(String, nullable=False)
+    target_id = Column(String, nullable=True)
+    group_id = Column(String, nullable=True)
+    operation_on = Column(String, nullable=True)
+    operation_at = Column(DateTime, nullable=True)
+    recorded_at = Column(DateTime, nullable=False)
+    asset_type = Column(String, nullable=False)
+    coin_id = Column(String, nullable=True)
+    symbol = Column(String, nullable=True)
+    market_hash_name = Column(String, nullable=True)
+    wear = Column(String, nullable=True)
+    float_value = Column(Float, nullable=True)
+    quantity = Column(Exact, nullable=True)
+    unit_price = Column(Exact, nullable=True)
+    currency = Column(String, nullable=True)
+    fee_eur = Column(Exact, nullable=False)
+    fx_rate = Column(Exact, nullable=True)
+    fx_source = Column(String, nullable=True)
+    origin = Column(String, nullable=False)
+    external_id = Column(String, nullable=True)
+
+
+class Quote(Base):
+    """Última cotización conocida de un artículo, común a todas las carteras. La clave es la de dominio/activos.py."""
+    __tablename__ = 'quotes'
+
+    asset_type = Column(String, primary_key=True)
+    asset_key = Column(String, primary_key=True)
+    # Última vez que un mercado confirmó el precio, en UTC
+    updated_at = Column(DateTime, nullable=True)
+    # Criptomonedas. El ID de CoinGecko ya verificado (ej: 'aster-2', 'sonic-3')
+    coingecko_id = Column(String, nullable=True)
+    price_usd = Column(Exact, nullable=True)
+    price_eur = Column(Exact, nullable=True)
     # Variación del precio en EUR según CoinGecko, en %: {"1d": 1.2, "7d": -3.4, "30d": 5.6}
     price_changes_json = Column(Text, nullable=True)
-    # ID resuelto y verificado de CoinGecko (ej: 'aster-2', 'verasity', 'sonic-3')
-    coingecko_id = Column(String, nullable=True)
-
-class SkinInvestment(Versioned, Base):
-    __tablename__ = 'skin_investments'
-    USER_FIELDS = (*CONDITIONS["skin"], "amount", "fee_eur")
-    
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    market_hash_name = Column(String, nullable=False) # ej: 'AK-47 | Redline' o 'Revolution Case'
-    wear = Column(String, nullable=True)              # ej: 'Field-Tested'
-    float_value = Column(Float, nullable=True)        # ej: 0.154
-    amount = Column(Integer, nullable=False, default=1)
-    buy_price = Column(Exact, nullable=False)  # precio unitario en EUR
-    buy_date = Column(String, nullable=True)   # 'YYYY-MM-DD'
-    fee_eur = Column(Exact, nullable=True)     # comisión total de compra en EUR
-    # Une la compra a sus ventas, para deshacerlas. Vacío hasta la primera
-    lot_uid = Column(String, nullable=True)
-    # Columnas persistentes para almacenar las últimas cotizaciones válidas
-    last_csfloat_price = Column(Exact, nullable=True)
-    last_steam_price = Column(Exact, nullable=True)
-    last_skinport_price = Column(Exact, nullable=True)
+    # Skins, en EUR
+    csfloat_price = Column(Exact, nullable=True)
+    steam_price = Column(Exact, nullable=True)
+    skinport_price = Column(Exact, nullable=True)
     # Precios de marketplaces secundarios en formato JSON (ej: {"Skinport": 4.55, "Buff163": 4.20})
     external_prices_json = Column(Text, nullable=True)
     # Lecturas dudosas que aún no se usan: {mercado: {precio, momento de la primera}}
     pending_prices_json = Column(Text, nullable=True)
     # Última vez que respondió cada mercado, en UTC: {"csfloat": "2026-01-31T10:00:00", "Skinport": ...}
     price_dates_json = Column(Text, nullable=True)
-    # Fecha y hora de la última actualización exitosa de precios
-    prices_updated_at = Column(DateTime, nullable=True)
 
     @property
     def external_prices(self) -> dict[str, Decimal]:
@@ -168,9 +262,9 @@ class SkinInvestment(Versioned, Base):
     @property
     def market_prices(self) -> dict[str, Decimal]:
         """Último precio en cada mercado: "csfloat", "steam" y los externos por su nombre."""
-        prices = {"csfloat": self.last_csfloat_price, "steam": self.last_steam_price, **self.external_prices}
-        if self.last_skinport_price:
-            prices["Skinport"] = self.last_skinport_price
+        prices = {"csfloat": self.csfloat_price, "steam": self.steam_price, **self.external_prices}
+        if self.skinport_price:
+            prices["Skinport"] = self.skinport_price
         return {market: price for market, price in prices.items() if price and price > 0}
 
     @property
@@ -178,24 +272,8 @@ class SkinInvestment(Versioned, Base):
         """Última vez que respondió cada mercado. Falta en los precios guardados antes de anotarla."""
         return {market: datetime.fromisoformat(day) for market, day in json.loads(self.price_dates_json or "{}").items()}
 
-    @property
-    def full_market_hash_name(self) -> str:
-        """
-        Devuelve el market_hash_name exacto concatenado con su desgaste si existe.
-        Ejemplos:
-          - 'AWP | Asiimov' con wear 'Field-Tested' -> 'AWP | Asiimov (Field-Tested)'
-          - 'Revolution Case' sin wear -> 'Revolution Case'
-        """
-        name = self.market_hash_name.strip()
-        if self.wear and self.wear.strip():
-            w = self.wear.strip()
-            # Evitar duplicar si el nombre ya incluye el desgaste
-            has_wear_already = any(ext in name for ext in ["(Factory New)", "(Minimal Wear)", "(Field-Tested)", "(Well-Worn)", "(Battle-Scarred)"])
-            if not has_wear_already:
-                return f"{name} ({w})"
-        return name
 
-class StablecoinBalance(Versioned, Base):
+class StablecoinBalance(Private, Versioned, Base):
     """Saldo de una moneda estable. No es una inversión: cuenta por su valor, sin ganancia ni pérdida."""
     __tablename__ = 'stablecoin_balances'
     USER_FIELDS = ("symbol", "amount", "location")
@@ -205,24 +283,6 @@ class StablecoinBalance(Versioned, Base):
     amount = Column(Exact, nullable=False)
     location = Column(String, nullable=True)   # dónde está guardada (ej: 'KuCoin')
 
-class RealizedTrade(Base):
-    __tablename__ = 'realized_trades'
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    asset_type = Column(String, nullable=False) # 'crypto' o 'skin'
-    asset_name = Column(String, nullable=False) # symbol (ej: 'BTC') o full_market_hash_name (ej: 'Revolution Case')
-    detail = Column(String, nullable=True)      # coin_id en crypto o wear en skins
-    amount_sold = Column(Exact, nullable=False)
-    buy_price_eur = Column(Exact, nullable=False)  # coste unitario en EUR
-    sell_price_eur = Column(Exact, nullable=False) # precio unitario de venta en EUR
-    pnl_eur = Column(Exact, nullable=False)        # beneficio o pérdida neta en EUR
-    pnl_percentage = Column(Exact, nullable=False)
-    sold_at = Column(DateTime, default=datetime.utcnow)
-    buy_date = Column(String, nullable=True)       # 'YYYY-MM-DD'
-    fees_eur = Column(Exact, nullable=True)        # comisiones de compra y venta ya descontadas del PnL
-    # Lo que la venta quitó de la compra y las condiciones de esta. Vacío: no se puede deshacer
-    undo_json = Column(Text, nullable=True)
-
 class AppSetting(Base):
     __tablename__ = 'app_settings'
 
@@ -231,11 +291,12 @@ class AppSetting(Base):
     updated_at = Column(DateTime, default=datetime.utcnow)
 
 
-class PortfolioSnapshot(Base):
+class PortfolioSnapshot(Private, Base):
     __tablename__ = 'portfolio_snapshots'
+    __table_args__ = (Index("ix_portfolio_snapshots_date", "portfolio_id", "date", unique=True),)
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    date = Column(String, unique=True, index=True, nullable=False)  # formato ISO 'YYYY-MM-DD'
+    date = Column(String, nullable=False)  # formato ISO 'YYYY-MM-DD'
     total_value_eur = Column(Exact, nullable=False)                 # valoración bruta total en EUR
     min_value_eur = Column(Exact, nullable=True)                    # mínimo intradía en EUR
     max_value_eur = Column(Exact, nullable=True)                    # máximo intradía en EUR
@@ -257,7 +318,7 @@ class PriceHistory(Base):
     steam_price_eur = Column(Exact, nullable=True)     # solo skins
     source = Column(String, nullable=False)            # 'coingecko', 'csfloat', 'steam', 'external'...
 
-class PriceAlert(Base):
+class PriceAlert(Private, Base):
     """Precio al que el usuario quiere que se le avise. Se borra al alcanzarse."""
     __tablename__ = 'price_alerts'
 
@@ -268,7 +329,7 @@ class PriceAlert(Base):
     direction = Column(String, nullable=False)         # 'up': al subir hasta el precio; 'down': al bajar
     target_eur = Column(Exact, nullable=False)
 
-class AlertEvent(Base):
+class AlertEvent(Private, Base):
     """Aviso ya emitido: una alerta alcanzada ('target') o un movimiento brusco ('move')."""
     __tablename__ = 'alert_events'
 

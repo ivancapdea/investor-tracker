@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
@@ -24,16 +25,33 @@ from fastapi.testclient import TestClient  # noqa: E402
 import api_manager  # noqa: E402
 import database  # noqa: E402
 import main  # noqa: E402
-from database import AlertEvent, AppSetting, CryptoInvestment, PortfolioSnapshot, PriceAlert, PriceHistory, RealizedTrade, SessionLocal, SkinInvestment, StablecoinBalance  # noqa: E402
+from database import (  # noqa: E402
+    DEFAULT_PORTFOLIO, AlertEvent, AppSetting, MovementRow, Portfolio, PortfolioSnapshot, PriceAlert, PriceHistory, Quote, SessionLocal,
+    StablecoinBalance, portfolio_session, unlocked_ledger, write_session,
+)
+from dominio.activos import asset_key  # noqa: E402
+from dominio.decimales import exact  # noqa: E402
+from dominio.libro import Movement, void  # noqa: E402
 from registro import log  # noqa: E402
-from services import news, portfolio_service as ps  # noqa: E402
+from services import ledger, news, portfolio_service as ps  # noqa: E402
 
 assert FOLDER in database.DB_PATH.parents
 
 log.addHandler(logging.NullHandler())  # los avisos esperados no ensucian la salida de los tests
 
-MODELS = (CryptoInvestment, SkinInvestment, RealizedTrade, PortfolioSnapshot, PriceHistory, StablecoinBalance, PriceAlert,
-          AlertEvent, AppSetting)
+MODELS = (MovementRow, Quote, PortfolioSnapshot, PriceHistory, StablecoinBalance, PriceAlert, AlertEvent, AppSetting)
+QUOTE_FIELDS = {c.name for c in Quote.__table__.columns}
+
+
+def private_session():
+    """La cartera que usa la aplicación."""
+    return portfolio_session(DEFAULT_PORTFOLIO)
+
+
+def clear_tables(*models, portfolio_id=DEFAULT_PORTFOLIO):
+    with write_session(portfolio_id) as s, unlocked_ledger(s):
+        for model in models:
+            s.query(model).delete()
 
 
 class FakeNetwork:
@@ -72,27 +90,26 @@ class PageClient(TestClient):
     """Si un test no indica la versión de lo que cambia, envía la actual, como una página recién cargada."""
 
     fill_version = True
-    TARGET = re.compile(r"/api/(?:inversiones/(crypto|skin)|(estables))/(\d+)(?:/vender)?")
-    MODELS = {"crypto": CryptoInvestment, "skin": SkinInvestment, "estables": StablecoinBalance}
+    TARGET = re.compile(r"/api/(?:inversiones/(crypto|skin)|(estables))/(\w+)(?:/vender)?")
 
     def request(self, method, url, **kwargs):
         body = kwargs.get("json")
         target = self.TARGET.fullmatch(str(url))
         if self.fill_version and target:
-            version = self._version(self.MODELS[target[1] or target[2]], int(target[3]))
+            version = self._version(target[3], stable=bool(target[2]))
             if method == "DELETE":
                 url = f"{url}?version={version}"
             else:
                 kwargs["json"] = {"version": version, **body}
         elif self.fill_version and url == "/api/inversiones/fechas-compra":
-            dates = [{"version": self._version(CryptoInvestment, d["id"]), **d} for d in body["fechas"]]
-            kwargs["json"] = {"fechas": dates}
+            dates = [{"version": self._version(d["id"]), **d} for d in body["fechas"]]
+            kwargs["json"] = {**body, "fechas": dates}
         return super().request(method, url, **kwargs)
 
     @staticmethod
-    def _version(model, item_id):
-        with SessionLocal() as s:
-            row = s.get(model, item_id)
+    def _version(item_id, stable=False):
+        with private_session() as s:
+            row = s.get(StablecoinBalance, int(item_id)) if stable else ledger.load_lot(s, item_id)
             return row.version if row else "ninguna"
 
 
@@ -104,9 +121,10 @@ class AppTestCase(unittest.TestCase):
 
     def setUp(self):
         database.init_db()
+        clear_tables(*MODELS)
         with SessionLocal.begin() as s:
-            for model in MODELS:
-                s.query(model).delete()
+            s.query(Portfolio).filter(Portfolio.id != DEFAULT_PORTFOLIO).delete()
+            s.query(Portfolio).update({"alert_settings_json": None})
             s.add(AppSetting(key="usd_eur_rate", value="0.9", updated_at=datetime.utcnow()))
         self.net = FakeNetwork()
         ps.api_client = api_manager.APIManager()
@@ -145,7 +163,7 @@ class AppTestCase(unittest.TestCase):
             pass
 
     def add(self, model, **values):
-        with SessionLocal.begin() as s:
+        with write_session(DEFAULT_PORTFOLIO) as s:
             row = model(**values)
             s.add(row)
             s.flush()
@@ -153,13 +171,59 @@ class AppTestCase(unittest.TestCase):
 
     def crypto(self, **values):
         base = dict(coin_id="btc", symbol="BTC", amount=1, buy_price=100, buy_fx_rate=0.9)
-        return self.add(CryptoInvestment, **{**base, **values})
+        return self._buy("crypto", {**base, **values})
 
     def skin(self, **values):
-        return self.add(SkinInvestment, **{**dict(market_hash_name="Caja", amount=1, buy_price=10), **values})
+        return self._buy("skin", {**dict(market_hash_name="Caja", amount=1, buy_price=10), **values})
+
+    def _buy(self, kind, values, portfolio_id=DEFAULT_PORTFOLIO):
+        """Registra una compra sin pasar por la API. Los campos de Quote son la cotización de su artículo."""
+        quote = {name: values.pop(name) for name in QUOTE_FIELDS & set(values)}
+        paid, rate, estimated = (values.pop(name, None) for name in ("paid_price_eur", "buy_fx_rate", "buy_fx_estimated"))
+        in_eur = kind == "skin" or paid is not None
+        new = ledger.stamp()
+        purchase = Movement(
+            **new, kind="purchase", lot_id=new["id"], asset_type=kind, quantity=exact(values.pop("amount")), currency="EUR" if in_eur else "USD",
+            unit_price=exact(paid if paid is not None else values.pop("buy_price")), fee_eur=exact(values.pop("fee_eur", 0)),
+            operation_on=values.pop("buy_date", None), fx_rate=rate and exact(rate),
+            fx_source=None if not rate else "estimated" if estimated else "historical",
+            **{name: value for name, value in values.items() if name != "buy_price"},
+        )
+        with write_session(portfolio_id) as s:
+            lot = ledger.record(s, purchase)
+            if quote:
+                s.merge(Quote(**asset_key(lot)._asdict(), **quote))
+        return lot.id
+
+    def set_quote(self, item_id, **values):
+        """Cambia la cotización del artículo de una compra."""
+        with write_session(DEFAULT_PORTFOLIO) as s:
+            s.merge(Quote(**asset_key(ledger.load_lot(s, item_id))._asdict(), **values))
+
+    def discard(self, item_id):
+        """Manda una compra a la papelera sin pasar por la API."""
+        with write_session(DEFAULT_PORTFOLIO) as s:
+            ledger.record(s, void(ledger.load_lot(s, item_id).data, **ledger.stamp()))
+
+    def correct(self, item_id, **values):
+        """Corrige una compra sin pasar por la API."""
+        with write_session(DEFAULT_PORTFOLIO) as s:
+            data = ledger.load_lot(s, item_id).data
+            ledger.record(s, replace(data, **ledger.stamp(), kind="correction", target_id=item_id, **values))
+
+    def lot(self, item_id):
+        """La compra, o None si no quedan unidades en la cartera."""
+        with private_session() as s:
+            lot = ledger.load_lot(s, item_id)
+            return lot if lot and ledger.held([lot]) else None
+
+    def quote(self, item_id):
+        with private_session() as s:
+            key = asset_key(ledger.load_lot(s, item_id))
+            return ledger.load_quotes(s, [key])[key]
 
     def get(self, model, item_id):
-        with SessionLocal() as s:
+        with private_session() as s:
             return s.get(model, item_id)
 
     def post(self, **body):

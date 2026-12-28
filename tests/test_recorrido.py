@@ -6,8 +6,6 @@ from datetime import date
 
 from tests.base import AppTestCase  # primero: elige la base de datos temporal
 
-from database import CryptoInvestment, SkinInvestment
-
 AK = "AK-47 | Redline (Field-Tested)"
 
 
@@ -98,28 +96,28 @@ class JourneyTests(AppTestCase):
         self.assertEqual(pick(data["cryptos"][0], "amount", "fee_eur", "total_invested_eur", "total_value_eur"),
                          {"amount": 1.5, "fee_eur": 3, "total_invested_eur": 123, "total_value_eur": 202.5})
         fields = ("asset_type", "asset_name", "detail", "amount_sold", "buy_price_eur", "sell_price_eur", "pnl_eur",
-                  "buy_date", "fees_eur", "can_undo")
+                  "buy_date", "fees_eur")
         self.assertEqual([tuple(pick(t, *fields).values()) for t in data["realized_trades"]], [
-            ("crypto", "BTC", "btc", 0.5, 80, 144, 30, "2024-01-02", 2, True),
-            ("skin", AK, "Field-Tested", 4, 10, 9, -6.5, "2024-01-02", 2.5, True),
+            ("crypto", "BTC", "btc", 0.5, 80, 144, 30, "2024-01-02", 2),
+            ("skin", AK, "Field-Tested", 4, 10, 9, -6.5, "2024-01-02", 2.5),
         ])
         self.assertEqual(self.summary()["total_realized_pnl_eur"], 23.5)
         csv = self.client.get("/api/export/csv?scope=trades").text
         self.assertIn(",crypto,BTC,btc,0.5,80.0,144.0,72.0,2.0,2024-01-02,30.0,73.17", csv)
-        self.assertIn(f",skin,{AK},Field-Tested,4.0,10.0,9.0,36.0,2.5,2024-01-02,-6.5,-15.48", csv)
+        self.assertIn(f",skin,{AK},Field-Tested,4,10.0,9.0,36.0,2.5,2024-01-02,-6.5,-15.48", csv)
 
         results = []
         for trade in data["realized_trades"]:
-            r = self.client.post(f"/api/realized-trades/{trade['id']}/deshacer", json={"sale_ref": trade["sale_ref"]})
-            results.append((r.json()["result"], r.json()["message"]))
+            r = self.client.post(f"/api/realized-trades/{trade['id']}/deshacer")
+            results.append((r.json()["id"], r.json()["message"]))
             self.wait_idle()
         self.assertEqual(results, [
-            ("merged", "Venta deshecha: 0,5 u. de BTC, de vuelta en su compra."),
-            ("recreated", f"Venta deshecha: compra de {AK} creada de nuevo, con 4 u."),
+            (self.btc["id"], "Venta deshecha: 0,5 u. de BTC, de vuelta en su compra."),
+            (self.ak["id"], f"Venta deshecha: 4 u. de {AK}, de vuelta en su compra."),
         ])
         after = self.portfolio(), self.summary()
         self.assertEqual(after[1], before[1])
-        ignored = {"id", "version", "prices_updated_at"}
+        ignored = {"version", "prices_updated_at"}
         for kind in ("cryptos", "skins", "stablecoins", "realized_trades"):
             strip = [[{k: v for k, v in row.items() if k not in ignored} for row in p[0][kind]] for p in (before, after)]
             self.assertEqual(strip[0], strip[1])
@@ -178,16 +176,16 @@ class JourneyTests(AppTestCase):
              "La cantidad a vender (5) supera la posición disponible (4)."),
             ("POST", f"{crypto}/vender", {**sale, "sold_on": "2024-01-01"}, 400,
              "La fecha de venta no puede ser anterior a la de compra (2024-01-02)."),
-            ("PUT", "/api/inversiones/fechas-compra", {"fechas": [{"id": 999, "buy_date": "2024-01-02"}]}, 404,
+            ("PUT", "/api/inversiones/fechas-compra", {"fechas": [{"id": "999", "buy_date": "2024-01-02"}]}, 404,
              "Alguna de las compras ya no existe. Recarga la página e inténtalo de nuevo."),
             ("DELETE", "/api/realized-trades/999", None, 404,
              "Operación con ID 999 no encontrada. Puede que ya se haya deshecho o borrado."),
         ]
-        before = [self.get(CryptoInvestment, self.btc["id"]).amount, self.get(SkinInvestment, self.ak["id"]).amount]
+        before = [self.lot(self.btc["id"]).amount, self.lot(self.ak["id"]).amount]
         for method, url, body, status, detail in cases:
             with self.subTest(method=method, url=url, body=body):
                 r = self.client.request(method, url, json=body)
                 self.assertEqual((r.status_code, r.json()["detail"]), (status, detail))
         self.assertEqual(self.client.post(f"{crypto}/vender", json={**sale, "sold_on": future}).status_code, 422)
-        after = [self.get(CryptoInvestment, self.btc["id"]).amount, self.get(SkinInvestment, self.ak["id"]).amount]
+        after = [self.lot(self.btc["id"]).amount, self.lot(self.ak["id"]).amount]
         self.assertEqual(before, after)

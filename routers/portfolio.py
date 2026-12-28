@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
-from database import SessionLocal, PortfolioSnapshot
+from database import PortfolioSnapshot, portfolio_session
+from routers.cartera import CurrentPortfolio
 from api_manager import get_usd_to_eur_rate
 from dominio.decimales import shown
 from services.portfolio_service import (
@@ -14,8 +15,8 @@ router = APIRouter(prefix="/api", tags=["Portfolio"])
 
 
 @router.get("/resumen")
-def get_resumen(force: bool = False):
-    with SessionLocal() as session:
+def get_resumen(portfolio: CurrentPortfolio, force: bool = False):
+    with portfolio_session(portfolio) as session:
         ensure_fresh_prices(session, force=force)
         summary = build_summary(session, get_usd_to_eur_rate(session))
         # Durante un refresco hay precios a medias: el snapshot se guarda al terminar
@@ -25,8 +26,8 @@ def get_resumen(force: bool = False):
 
 
 @router.get("/snapshots")
-def get_snapshots(limit: int = 365):
-    session = SessionLocal()
+def get_snapshots(portfolio: CurrentPortfolio, limit: int = 365):
+    session = portfolio_session(portfolio)
     try:
         safe_limit = max(1, min(limit, 3650))
         rows = (

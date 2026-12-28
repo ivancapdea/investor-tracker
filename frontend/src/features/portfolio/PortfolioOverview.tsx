@@ -310,15 +310,9 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   const maskClass = privacyClass(isAnonymized);
 
   const handleUndoTrade = (t: RealizedTrade) => {
-    if (!t.can_undo) {
-      alert(
-        'Esta venta se registró antes de que la app pudiera deshacerlas. Si fue un error, añade las unidades a mano y borra la venta del historial.'
-      );
-      return;
-    }
     if (
       window.confirm(
-        `¿Deshacer la venta de "${t.asset_name}"${saleDay(t)} (${formatAmount(t.amount_sold)} u.)? Las unidades volverán a la cartera y la ganancia o pérdida de esta venta dejará de contar. Si ya lo corregiste a mano (añadiste la compra otra vez o aumentaste la cantidad), quita antes esas unidades: si no, contarán dos veces.`
+        `¿Deshacer la venta de "${t.asset_name}"${saleDay(t)} (${formatAmount(t.amount_sold)} u.)? Las unidades volverán a su compra y la ganancia o pérdida de esta venta dejará de contar. Si ya lo corregiste a mano (añadiste la compra otra vez o aumentaste la cantidad), quita antes esas unidades: si no, contarán dos veces.`
       )
     ) {
       onUndoTrade(t);
@@ -328,7 +322,7 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   const handleDeleteTrade = (t: RealizedTrade) => {
     if (
       window.confirm(
-        `¿Borrar del historial la venta de "${t.asset_name}"${saleDay(t)} (${formatAmount(t.amount_sold)} u.)? Las unidades no volverán a la cartera y su ganancia o pérdida dejará de contar.${t.can_undo ? ' Después no podrás deshacerla.' : ''}`
+        `¿Borrar del historial la venta de "${t.asset_name}"${saleDay(t)} (${formatAmount(t.amount_sold)} u.)? Las unidades no volverán a la cartera y su ganancia o pérdida dejará de contar. Después no podrás deshacerla.`
       )
     ) {
       onDeleteTrade(t);
@@ -602,17 +596,12 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
 
                         <td className="py-3 px-3">
                           <div className="flex justify-end gap-2">
-                            {/* Sin datos para deshacerla sigue activo: al pulsarlo explica por qué */}
                             <button
                               type="button"
                               onClick={() => handleUndoTrade(t)}
                               disabled={isTradeBusy}
-                              className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                                t.can_undo
-                                  ? 'text-zinc-300 hover:text-emerald-400 hover:bg-emerald-950/40'
-                                  : 'text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800'
-                              }`}
-                              aria-label={`Deshacer la venta de ${t.asset_name}${saleDay(t)}${t.can_undo ? '' : ': ver por qué no se puede'}`}
+                              className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-medium text-zinc-300 hover:text-emerald-400 hover:bg-emerald-950/40 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                              aria-label={`Deshacer la venta de ${t.asset_name}${saleDay(t)}`}
                             >
                               <Undo2 className="w-3.5 h-3.5" />
                               <span>Deshacer</span>

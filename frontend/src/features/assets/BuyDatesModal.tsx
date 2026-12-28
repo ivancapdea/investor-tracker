@@ -11,6 +11,7 @@ import {
   privacyClass,
   todayIso,
 } from '../../utils/formatters';
+import { saveConfirmingSales } from '../../utils/salesChange';
 
 interface BuyDatesModalProps {
   cryptos: CryptoInvestment[];
@@ -73,7 +74,12 @@ export const BuyDatesModal: React.FC<BuyDatesModalProps> = ({
     setResult(null);
     setIsSubmitting(true);
     try {
-      const res = await saveBuyDates(ready.map((c) => ({ id: c.id, version: c.version, buy_date: dateOf(c) })));
+      const fechas = ready.map((c) => ({ id: c.id, version: c.version, buy_date: dateOf(c) }));
+      const res = await saveConfirmingSales(
+        (confirmed) => saveBuyDates(fechas, confirmed),
+        isAnonymized
+      );
+      if (!res) return;
       await onSaved();
       setResult({ message: res.message, warning: res.warning, costChange: res.cost_change_eur });
     } catch (err: unknown) {

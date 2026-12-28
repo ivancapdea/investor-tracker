@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { CalendarDays, Coins } from 'lucide-react';
-import type { CryptoInvestment, StablecoinBalance, ValuationMode } from '../../types/investments';
+import type {
+  CryptoInvestment,
+  StablecoinBalance,
+  TrashedPurchase,
+  ValuationMode,
+} from '../../types/investments';
 import { AssetTable, type AssetRow } from '../../components/AssetTable';
 import {
   formatMaskedPrice,
@@ -9,12 +14,14 @@ import {
   lacksBuyDate,
   privacyClass,
 } from '../../utils/formatters';
+import { TrashButton } from '../trash/TrashButton';
 import { BuyDatesModal } from './BuyDatesModal';
 import { StablecoinStrip } from './StablecoinStrip';
 
 interface CryptoListProps {
   cryptos: CryptoInvestment[];
   stablecoins: StablecoinBalance[];
+  trash: TrashedPurchase[];
   isAnonymized: boolean;
   valuationMode: ValuationMode;
   onOpen: (crypto: CryptoInvestment) => void;
@@ -34,6 +41,7 @@ interface CryptoRow extends AssetRow<CryptoInvestment> {
 export const CryptoList: React.FC<CryptoListProps> = ({
   cryptos,
   stablecoins,
+  trash,
   isAnonymized,
   valuationMode,
   onRefresh,
@@ -89,17 +97,22 @@ export const CryptoList: React.FC<CryptoListProps> = ({
         }
         searchPlaceholder="Buscar por símbolo o ID..."
         actions={
-          withoutDate > 0 && (
-            <button
-              type="button"
-              onClick={() => setIsDatesOpen(true)}
-              title="El coste en euros de estas compras usa un cambio dólar/euro aproximado"
-              className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs font-medium text-amber-300 hover:bg-amber-500/20 whitespace-nowrap transition-colors cursor-pointer self-start sm:self-auto"
-            >
-              <CalendarDays className="w-3.5 h-3.5" />
-              {withoutDate === 1 ? '1 compra sin fecha' : `${withoutDate} compras sin fecha`}
-            </button>
-          )
+          <>
+            {trash.length > 0 && (
+              <TrashButton trash={trash} isAnonymized={isAnonymized} onChanged={onRefresh} />
+            )}
+            {withoutDate > 0 && (
+              <button
+                type="button"
+                onClick={() => setIsDatesOpen(true)}
+                title="El coste en euros de estas compras usa un cambio dólar/euro aproximado"
+                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs font-medium text-amber-300 hover:bg-amber-500/20 whitespace-nowrap transition-colors cursor-pointer self-start sm:self-auto"
+              >
+                <CalendarDays className="w-3.5 h-3.5" />
+                {withoutDate === 1 ? '1 compra sin fecha' : `${withoutDate} compras sin fecha`}
+              </button>
+            )}
+          </>
         }
         banner={
           <StablecoinStrip

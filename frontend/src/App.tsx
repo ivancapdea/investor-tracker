@@ -566,6 +566,7 @@ function App() {
               <CryptoList
                 cryptos={data.cryptos}
                 stablecoins={data.stablecoins}
+                trash={data.trash.filter((t) => t.asset_type === 'crypto')}
                 isAnonymized={isAnonymized}
                 valuationMode={valuationMode}
                 onOpen={(c) => openAsset({ type: 'crypto', key: c.asset_key })}
@@ -580,6 +581,7 @@ function App() {
             {listTab === 'skins' && (
               <SkinsList
                 skins={data.skins}
+                trash={data.trash.filter((t) => t.asset_type === 'skin')}
                 isAnonymized={isAnonymized}
                 valuationMode={valuationMode}
                 onOpen={(s) => openAsset({ type: 'skin', key: s.asset_key })}
@@ -587,6 +589,7 @@ function App() {
                 onSell={handleSellSkin}
                 onCreateAlert={handleCreateAlert}
                 onDelete={handleDeleteSkin}
+                onRefresh={handleRefresh}
               />
             )}
           </Activity>
@@ -615,6 +618,7 @@ function App() {
         <EditInvestmentModal
           key={`${editingItem.tipo}-${editingItem.id}`}
           item={editingItem}
+          isAnonymized={isAnonymized}
           onClose={() => setEditingItem(null)}
           onReload={() => handleRefresh()}
         />

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Box, Crosshair } from 'lucide-react';
-import type { SkinInvestment, ValuationMode } from '../../types/investments';
+import type { SkinInvestment, TrashedPurchase, ValuationMode } from '../../types/investments';
 import { AssetTable, type AssetRow } from '../../components/AssetTable';
 import { MarketplacesPopover } from '../../components/MarketplacesPopover';
 import {
@@ -12,10 +12,12 @@ import {
   getSkinValue,
   privacyClass,
 } from '../../utils/formatters';
+import { TrashButton } from '../trash/TrashButton';
 import { containerKind, describeSkins } from './assetDetail';
 
 interface SkinsListProps {
   skins: SkinInvestment[];
+  trash: TrashedPurchase[];
   isAnonymized: boolean;
   valuationMode: ValuationMode;
   onOpen: (skin: SkinInvestment) => void;
@@ -23,6 +25,7 @@ interface SkinsListProps {
   onSell: (skin: SkinInvestment) => void;
   onCreateAlert: (skin: SkinInvestment) => void;
   onDelete: (skin: SkinInvestment) => void;
+  onRefresh: () => Promise<void>;
 }
 
 interface SkinRow extends AssetRow<SkinInvestment> {
@@ -33,8 +36,10 @@ interface SkinRow extends AssetRow<SkinInvestment> {
 
 export const SkinsList: React.FC<SkinsListProps> = ({
   skins,
+  trash,
   isAnonymized,
   valuationMode,
+  onRefresh,
   ...tableProps
 }) => {
   const mask = privacyClass(isAnonymized);
@@ -82,6 +87,11 @@ export const SkinsList: React.FC<SkinsListProps> = ({
       groupKey={getFullSkinName}
       matches={(s, term) => getFullSkinName(s).toLowerCase().includes(term)}
       searchPlaceholder="Buscar por nombre o desgaste..."
+      actions={
+        trash.length > 0 && (
+          <TrashButton trash={trash} isAnonymized={isAnonymized} onChanged={onRefresh} />
+        )
+      }
       extraSummary={
         <>
           • Ref. Steam:{' '}

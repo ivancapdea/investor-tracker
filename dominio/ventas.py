@@ -1,28 +1,12 @@
-"""Venta de parte o de toda una compra."""
+"""Venta de parte o de toda una compra. Su resultado se calcula en libro.py."""
 
 from datetime import date
-from decimal import Decimal, localcontext
-from typing import NamedTuple, Optional
+from decimal import Decimal
+from typing import Optional
 
 from dominio.compras import whole_units
-from dominio.decimales import LOSSLESS, as_text, exact, same_when_sent
+from dominio.decimales import as_text, exact, same_when_sent
 from dominio.errores import Invalid
-from dominio.valoracion import percentage
-
-
-class Sale(NamedTuple):
-    """Resultado de una venta, en EUR, y lo que quita y deja en la compra."""
-
-    pnl: Decimal
-    pnl_percentage: Decimal
-    fees: Decimal  # de compra y de venta, ya descontadas del beneficio
-    taken_fee: Decimal
-    remaining_amount: Decimal | int
-    remaining_fee: Decimal
-
-    @property
-    def closes(self) -> bool:
-        return self.remaining_amount == 0
 
 
 def check_sale(
@@ -36,26 +20,6 @@ def check_sale(
     if sold_on and bought_on and sold_on.isoformat() < bought_on:
         raise Invalid(f"La fecha de venta no puede ser anterior a la de compra ({bought_on}).")
     return amount if kind == "crypto" else whole_units(amount)
-
-
-def sell(
-    *, held: Decimal | int, lot_fee: Decimal, unit_cost: Decimal, amount: Decimal | int, unit_price: Decimal, sell_fee: Decimal
-) -> Sale:
-    # La comisión de compra se reparte en proporción a las unidades vendidas. Con los decimales con que se
-    # guarda: así lo que se lleva la venta y lo que queda suman siempre el total
-    buy_fee = exact(lot_fee * amount / held)
-    cost = unit_cost * amount + buy_fee
-    pnl = unit_price * amount - sell_fee - cost
-    with localcontext(LOSSLESS):
-        remaining_amount, remaining_fee = held - amount, lot_fee - buy_fee
-    return Sale(
-        pnl=pnl,
-        pnl_percentage=percentage(pnl, cost),
-        fees=buy_fee + sell_fee,
-        taken_fee=buy_fee,
-        remaining_amount=remaining_amount,
-        remaining_fee=remaining_fee,
-    )
 
 
 def amount_received(unit_price: Decimal, amount: Decimal) -> Decimal:

@@ -10,11 +10,12 @@ from typing import Literal, Mapping
 
 from pydantic import AwareDatetime, BaseModel
 
-from database import DB_PATH, CryptoInvestment, SkinInvestment, StablecoinBalance
+from database import DB_PATH, StablecoinBalance
 from registro import log
 from services.news_feeds import SOURCES, NewsItem, Source, download, parse_date, parse_feed, parse_summaries
 from services.news_rules import RULES, Candidate, Portfolio, keep_unannounced, pick_featured, score
 from services.news_terms import EVENTS
+from services.ledger import load_holdings
 from services.portfolio_service import resolve_coingecko_id
 
 CACHE_PATH = DB_PATH.parent / "cache" / "noticias.json"
@@ -284,10 +285,11 @@ def _describe_source(source: Source, state: FeedState, count: int, now: datetime
 
 
 def _read_portfolio(session) -> Portfolio:
+    holdings = load_holdings(session)
     return RULES.portfolio(
-        coins=[(resolve_coingecko_id(c), c.symbol) for c in session.query(CryptoInvestment)],
+        coins=[(resolve_coingecko_id(lot, quote.coingecko_id), lot.symbol) for lot, quote in holdings if lot.asset_type == "crypto"],
         stablecoins=[symbol for symbol, in session.query(StablecoinBalance.symbol)],
-        has_skins=session.query(SkinInvestment.id).first() is not None,
+        has_skins=any(lot.asset_type == "skin" for lot, _ in holdings),
     )
 
 

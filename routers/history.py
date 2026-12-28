@@ -2,29 +2,25 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, status
 
-from database import CryptoInvestment, PriceHistory, SessionLocal, SkinInvestment
+from database import PriceHistory, portfolio_session
+from routers.cartera import CurrentPortfolio
 from services import portfolio_service, price_series
+from services.ledger import load_holdings
 
 router = APIRouter(prefix="/api", tags=["History"])
 
 
 @router.get("/historico")
-def get_history(asset_type: Literal["crypto", "skin"], asset_key: str):
+def get_history(portfolio: CurrentPortfolio, asset_type: Literal["crypto", "skin"], asset_key: str):
     """
     Precio diario en EUR de un activo de la cartera: [[día, precio], ...]. La primera consulta de
     cada activo tarda unos segundos, mientras se descarga.
     """
-    with SessionLocal() as session:
-        if asset_type == "crypto":
-            positions = [
-                c for c in session.query(CryptoInvestment)
-                if portfolio_service.resolve_coingecko_id(c) == asset_key
-            ]
-        else:
-            positions = [
-                s for s in session.query(SkinInvestment)
-                if portfolio_service.resolve_exact_market_hash_name(s) == asset_key
-            ]
+    with portfolio_session(portfolio) as session:
+        positions = [
+            h for h in load_holdings(session)
+            if h.lot.asset_type == asset_type and portfolio_service.history_key(*h) == asset_key
+        ]
         if not positions:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Ese activo no está en tu cartera.")
         own_prices = {
@@ -37,9 +33,9 @@ def get_history(asset_type: Literal["crypto", "skin"], asset_key: str):
     if asset_type == "crypto":
         prices, sources = price_series.load_prices(
             client, asset_type, asset_key,
-            symbol=positions[0].symbol.strip().upper(),
-            start=price_series.first_day([c.buy_date for c in positions if c.buy_date]),
-            current_price_eur=float(max(c.last_price_eur or 0 for c in positions)),
+            symbol=positions[0].lot.symbol.strip().upper(),
+            start=price_series.first_day([h.lot.buy_date for h in positions if h.lot.buy_date]),
+            current_price_eur=float(max(h.quote.price_eur or 0 for h in positions)),
         )
     else:
         prices, sources = price_series.load_prices(client, asset_type, asset_key)

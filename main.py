@@ -2,6 +2,7 @@ import os
 import asyncio
 import itertools
 from contextlib import asynccontextmanager
+from decimal import Decimal
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -14,8 +15,10 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
-from database import DB_PATH, daily_backup, init_db, SessionLocal
-from dominio.errores import Conflict, Invalid, MissingData, NotFound, OperationError
+from casos_de_uso.papelera import empty_old_trash
+from database import DB_PATH, daily_backup, init_db, portfolio_ids, portfolio_session
+from dominio.decimales import shown
+from dominio.errores import Conflict, Invalid, MissingData, NeedsConfirmation, NotFound, OperationError
 from registro import log, start_logging, stop_logging
 from security import DEV_ORIGIN_REGEX, TOKEN_HEADER, require_access
 from services import news
@@ -51,6 +54,7 @@ async def periodic_refresh_loop():
         await asyncio.sleep(CRYPTO_REFRESH_SECONDS)
         try:
             await asyncio.to_thread(daily_backup)
+            await asyncio.to_thread(empty_old_trash)
             start_refresh("crypto", force=True)
             if turn % CRYPTO_REFRESHES_PER_SKIN_REFRESH == 0:
                 start_refresh("skins", force=True)
@@ -66,10 +70,12 @@ async def lifespan(app: FastAPI):
     start_logging(DB_PATH.with_name("servidor.log"))
     init_db()
     daily_backup()
+    empty_old_trash()
     backfill_buy_fx_rates()
     seed_price_history()
-    with SessionLocal() as session:
-        ensure_fresh_prices(session)
+    for portfolio_id in portfolio_ids():
+        with portfolio_session(portfolio_id) as session:
+            ensure_fresh_prices(session)
 
     refresh_task = asyncio.create_task(periodic_refresh_loop())
     try:
@@ -113,12 +119,15 @@ async def invalid_request(request: Request, exc: RequestValidationError):
 
 
 # Código HTTP con el que se responde a cada motivo de rechazo
-REJECTION_STATUS = {Invalid: 400, NotFound: 404, Conflict: 409, MissingData: 422}
+REJECTION_STATUS = {Invalid: 400, NotFound: 404, Conflict: 409, NeedsConfirmation: 409, MissingData: 422}
 
 
 @app.exception_handler(OperationError)
 async def rejected_operation(request: Request, exc: OperationError):
-    return JSONResponse(status_code=REJECTION_STATUS[type(exc)], content={"detail": str(exc)})
+    content = {"detail": str(exc)}
+    if isinstance(exc, NeedsConfirmation):  # la página lo reconoce por code y pregunta con estos datos
+        content |= {"code": exc.code, **{k: float(shown(v)) if isinstance(v, Decimal) else v for k, v in exc.details.items()}}
+    return JSONResponse(status_code=REJECTION_STATUS[type(exc)], content=content)
 
 
 @app.get("/api/health", tags=["Sistema"])

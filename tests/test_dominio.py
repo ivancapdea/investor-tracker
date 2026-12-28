@@ -6,12 +6,12 @@ from decimal import Decimal as D
 from pathlib import Path
 
 from dominio.comisiones import after_fee
-from dominio.compras import same_purchase, unit_cost_eur, usd_price, whole_units
+from dominio.compras import unit_cost_eur, usd_price, whole_units
 from dominio.decimales import exact
 from dominio.errores import Invalid
 from dominio.precios import expired_markets, filter_anomaly, is_abrupt, pick_skin_price
 from dominio.valoracion import Valuation, percentage, total, value_position
-from dominio.ventas import amount_received, check_sale, sell
+from dominio.ventas import amount_received, check_sale
 
 NOW = datetime(2026, 1, 31, 12)
 
@@ -29,17 +29,6 @@ class PurchaseTests(unittest.TestCase):
         for amount in (D(0), D("0.5"), D("2.7"), D(-1)):
             with self.subTest(amount), self.assertRaises(Invalid):
                 whole_units(amount)
-
-    def test_misma_compra(self):
-        skin = {"market_hash_name": "Caja", "wear": None, "float_value": None, "buy_price": D(1) / 3, "buy_date": None}
-        self.assertTrue(same_purchase("skin", skin, {**skin, "wear": "", "buy_price": exact(1 / 3)}))
-        self.assertFalse(same_purchase("skin", skin, {**skin, "buy_price": D("0.3333333333")}))
-        self.assertFalse(same_purchase("skin", {**skin, "float_value": 0.0}, skin))
-        coin = {"coin_id": "btc", "symbol": "BTC", "buy_price": D(100), "paid_price_eur": None, "buy_fx_rate": D("0.9"),
-                "buy_fx_estimated": False, "buy_date": "2024-01-02"}
-        self.assertFalse(same_purchase("crypto", coin, {**coin, "buy_fx_rate": D("0.8")}))
-        # La app rellena sola el cambio que falta: no es una edición
-        self.assertTrue(same_purchase("crypto", coin, {**coin, "buy_fx_rate": None, "buy_fx_estimated": None}))
 
 
 class ValuationTests(unittest.TestCase):
@@ -61,17 +50,6 @@ class ValuationTests(unittest.TestCase):
 
 
 class SaleTests(unittest.TestCase):
-    def test_parcial_reparte_la_comision_de_compra(self):
-        s = sell(held=4, lot_fee=D(8), unit_cost=D(10), amount=1, unit_price=D(20), sell_fee=D(1))
-        self.assertEqual((s.pnl, s.pnl_percentage, s.fees), (7, D(7) / 12 * 100, 3))
-        self.assertEqual((s.taken_fee, s.remaining_amount, s.remaining_fee), (2, 3, 6))
-        self.assertFalse(s.closes)
-
-    def test_total_se_lleva_la_compra_entera(self):
-        s = sell(held=4, lot_fee=D(2), unit_cost=D(10), amount=4, unit_price=D(9), sell_fee=D("0.5"))
-        self.assertEqual((s.pnl, s.pnl_percentage, s.fees), (D("-6.5"), D("-6.5") / 42 * 100, D("2.5")))
-        self.assertEqual((s.closes, s.taken_fee, s.remaining_amount, s.remaining_fee), (True, 2, 0, 0))
-
     def test_no_se_vende_mas_de_lo_que_hay(self):
         self.assertEqual(check_sale("skin", D(2), 3), 2)
         for tipo, amount, held in (("crypto", 1 + D("1e-10"), D(1)), ("skin", D(2), 1), ("skin", D("0.5"), 1)):

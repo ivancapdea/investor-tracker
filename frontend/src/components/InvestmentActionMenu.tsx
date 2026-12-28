@@ -38,7 +38,7 @@ export const InvestmentActionMenu: React.FC<InvestmentActionMenuProps> = ({
     setOpen(false);
     if (
       window.confirm(
-        `¿Estás seguro de que deseas eliminar permanentemente la posición "${itemName}"?\n(Esta acción no registrará una venta ni computará en el PnL Realizado).`
+        `¿Eliminar la compra de "${itemName}"?\n\nDejará de contar en la cartera, como si no se hubiera hecho; no registra una venta. Podrás restaurarla desde la papelera durante 30 días.`
       )
     ) {
       onDelete();

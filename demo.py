@@ -35,12 +35,12 @@ try:
     import database
     import main
     import routers.alerts
-    from casos_de_uso.vender import undo_data
     from database import (
-        AlertEvent, AppSetting, CryptoInvestment, PortfolioSnapshot, PriceAlert, PriceHistory, RealizedTrade,
-        SessionLocal, SkinInvestment, StablecoinBalance,
+        DEFAULT_PORTFOLIO, AlertEvent, AppSetting, PortfolioSnapshot, PriceAlert, PriceHistory, StablecoinBalance, write_session,
     )
-    from services import alerts, news, news_feeds, portfolio_service, price_series
+    from dominio.decimales import exact
+    from dominio.libro import Movement
+    from services import alerts, ledger, news, news_feeds, portfolio_service, price_series
     from services.news_feeds import Source
 except ImportError as e:
     sys.exit(f"Falta una dependencia ({e.name}). Ejecuta instalar.bat y vuelve a intentarlo.")
@@ -151,25 +151,23 @@ LOTS = [
 STABLECOINS = {"USDC": 486.35, "EURC": 312.80}
 
 
-def position(lot: Lot) -> CryptoInvestment | SkinInvestment:
-    label, price = (COINS | SKINS)[lot.key][0], PRICES[lot.key][lot.day]
-    common = {"amount": lot.amount, "buy_date": f"{day_of(lot.day):%Y-%m-%d}", "fee_eur": lot.fee}
-    if lot.key in COINS:
-        return CryptoInvestment(coin_id=lot.key, coingecko_id=lot.key, symbol=label, buy_price=price / FX_RATE,
-                                buy_fx_rate=FX_RATE, buy_fx_estimated=False, **common)
-    return SkinInvestment(market_hash_name=lot.key.removesuffix(f" ({label})"), wear=label, buy_price=price, **common)
+def movements(lot: Lot) -> list[Movement]:
+    """La compra y, si se vendió, su venta."""
+    label, purchase_id = (COINS | SKINS)[lot.key][0], ledger.new_id()
 
+    def movement(kind: str, movement_id: str, day: int, **values) -> Movement:
+        if lot.key in COINS:
+            values |= dict(asset_type="crypto", currency="USD", unit_price=exact(PRICES[lot.key][day] / FX_RATE),
+                           fx_rate=exact(FX_RATE), fx_source="historical")
+        else:
+            values |= dict(asset_type="skin", currency="EUR", unit_price=exact(PRICES[lot.key][day]))
+        return Movement(id=movement_id, kind=kind, lot_id=purchase_id, recorded_at=day_of(day), operation_on=f"{day_of(day):%Y-%m-%d}",
+                        quantity=exact(lot.amount), **values)
 
-def trade(lot: Lot) -> RealizedTrade:
-    label = (COINS | SKINS)[lot.key][0]
-    kind, name, detail = ("crypto", label, lot.key) if lot.key in COINS else ("skin", lot.key, label)
-    return RealizedTrade(
-        asset_type=kind, asset_name=name, detail=detail, amount_sold=lot.amount,
-        buy_price_eur=PRICES[lot.key][lot.day], sell_price_eur=PRICES[lot.key][lot.sold_day],
-        pnl_eur=lot.pnl, pnl_percentage=round(lot.pnl / lot.cost * 100, 2), fees_eur=lot.fee,
-        buy_date=f"{day_of(lot.day):%Y-%m-%d}", sold_at=day_of(lot.sold_day),
-        undo_json=undo_data(position(lot), lot.amount, lot.fee),
-    )
+    name = {"coin_id": lot.key, "symbol": label} if lot.key in COINS else {
+        "market_hash_name": lot.key.removesuffix(f" ({label})"), "wear": label}
+    purchase = movement("purchase", purchase_id, lot.day, fee_eur=exact(lot.fee), **name)
+    return [purchase] if lot.sold_day == DAYS else [purchase, movement("sale", ledger.new_id(), lot.sold_day)]
 
 
 def snapshot(index: int) -> PortfolioSnapshot:
@@ -202,10 +200,11 @@ def fill_database() -> None:
     database.init_db()
     knife, sol = "Karambit | Doppler (Factory New)", PRICES["solana"]
     reached = next(i for i in range(105, DAYS) if sol[i] >= 150)
-    with SessionLocal.begin() as session:
+    with write_session(DEFAULT_PORTFOLIO) as session:
         session.add(AppSetting(key="usd_eur_rate", value=str(FX_RATE), updated_at=STARTED.replace(tzinfo=None)))
         session.add_all(StablecoinBalance(symbol=symbol, amount=amount) for symbol, amount in STABLECOINS.items())
-        session.add_all(position(lot) if lot.sold_day == DAYS else trade(lot) for lot in LOTS)
+        for lot in LOTS:
+            ledger.record(session, *movements(lot))
         session.add_all(price_history(key, i) for key in PRICES for i in range(DAYS))
         session.add_all(snapshot(i) for i in range(DAYS))
         session.add_all([

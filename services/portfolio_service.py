@@ -6,9 +6,9 @@ SQLite es la única caché de cotizaciones. Los refrescos se ejecutan en hilos p
 """
 
 import json
-import re
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Callable, Iterable, NamedTuple, Optional
@@ -16,14 +16,15 @@ from typing import Callable, Iterable, NamedTuple, Optional
 from sqlalchemy import func
 
 from database import (
-    SessionLocal,
     AppSetting,
-    CryptoInvestment,
-    SkinInvestment,
-    StablecoinBalance,
-    RealizedTrade,
     PortfolioSnapshot,
     PriceHistory,
+    Quote,
+    SessionLocal,
+    StablecoinBalance,
+    portfolio_ids,
+    portfolio_session,
+    write_session,
 )
 from api_manager import (
     APIManager,
@@ -31,22 +32,13 @@ from api_manager import (
     fetch_fresh_usd_to_eur_rate,
     get_usd_to_eur_rate,
 )
-from dominio.compras import unit_cost_eur
+from dominio.activos import AssetKey, asset_key, skin_name, written_skin_name
 from dominio.decimales import exact, shown
+from dominio.libro import Lot, Movement
 from dominio.precios import expired_markets, pick_skin_price
 from dominio.valoracion import Valuation, percentage, total, value_position
 from registro import log
-
-# Majors cuyas cápsulas y paquetes se venden en Steam con el año en el nombre
-MAJOR_YEARS = {"Stockholm": 2021, "Antwerp": 2022, "Rio": 2022, "Paris": 2023, "Copenhagen": 2024, "Shanghai": 2024}
-_MAJOR_ITEM = re.compile(
-    rf"({'|'.join(MAJOR_YEARS)}) (?:(Legends|Challengers|Contenders) (Capsule|Autograph)|(?!\d{{4}} )(.+) Package)"
-)
-_WEAPON_SKIN = re.compile(
-    r"^((?:StatTrak™ |Souvenir )?(?:AK-47|AUG|AWP|CZ75-Auto|Desert Eagle|Dual Berettas|FAMAS|Five-SeveN|G3SG1|Galil AR"
-    r"|Glock-18|M249|M4A1-S|M4A4|MAC-10|MAG-7|MP5-SD|MP7|MP9|Negev|Nova|P2000|P250|P90|PP-Bizon|R8 Revolver|SCAR-20"
-    r"|SG 553|SSG 08|Sawed-Off|Tec-9|UMP-45|USP-S|XM1014|Zeus x27)) (?!\|)(.+)"
-)
+from services.ledger import closed_sales, held, load_holdings, load_lots, load_quotes, record, sold_at, stamp
 
 # Antigüedad máxima de un precio antes de refrescarlo
 CACHE_TTL_SECONDS = {"crypto": 900, "skins": 3600}
@@ -62,7 +54,8 @@ SKIN_CHANGE_PERIODS = {"7d": (7, 3), "30d": (30, 7)}
 # Monedas estables ligadas al euro; el resto lo están al dólar
 EURO_STABLECOINS = {"EURC", "EURI"}
 
-_MODELS = {"crypto": CryptoInvestment, "skins": SkinInvestment}
+# Tipo de activo que actualiza cada refresco
+_ASSET_TYPE = {"crypto": "crypto", "skins": "skin"}
 
 snapshot_lock = threading.Lock()
 _refresh_locks = {"crypto": threading.Lock(), "skins": threading.Lock()}
@@ -89,15 +82,15 @@ def is_refreshing() -> bool:
         return any(_running.values())
 
 
-def start_refresh(kind: str, ids: Optional[Iterable[int]] = None, force: bool = False) -> bool:
+def start_refresh(kind: str, keys: Optional[Iterable[AssetKey]] = None, force: bool = False) -> bool:
     """
-    Lanza un refresco en segundo plano. Con ids actualiza solo esas posiciones; sin ids,
-    las caducadas (o todas si force=True). Retorna False si no hacía falta lanzar nada.
+    Lanza un refresco en segundo plano. Con keys actualiza solo esos artículos; sin keys, los caducados
+    (o todos si force=True). Retorna False si no hacía falta lanzar nada.
     """
-    ids = None if ids is None else list(ids)
+    keys = None if keys is None else list(keys)
     now = time.monotonic()
     with _state_lock:
-        if ids is None:
+        if keys is None:
             wait = FORCE_COOLDOWN_SECONDS if force else AUTO_RETRY_SECONDS[kind]
             last = _last_full_start[kind]
             if _full_running[kind] or (last and now - last < wait):
@@ -110,13 +103,13 @@ def start_refresh(kind: str, ids: Optional[Iterable[int]] = None, force: bool = 
 
     def run():
         try:
-            refresh(force=force, ids=ids)
+            refresh(force=force, keys=keys)
             for callback in after_refresh:
                 callback()
         finally:
             with _state_lock:
                 _running[kind] -= 1
-                if ids is None:
+                if keys is None:
                     _full_running[kind] = False
                 idle = not any(_running.values())
             if idle:
@@ -126,102 +119,101 @@ def start_refresh(kind: str, ids: Optional[Iterable[int]] = None, force: bool = 
     return True
 
 
-def _stale_filter(kind: str):
-    """Condición SQL de las posiciones sin precio o con precio caducado."""
-    model = _MODELS[kind]
+def _is_stale(kind: str, quote: Quote) -> bool:
+    """True si el precio falta o ha caducado."""
     limit = datetime.utcnow() - timedelta(seconds=CACHE_TTL_SECONDS[kind])
-    stale = model.prices_updated_at.is_(None) | (model.prices_updated_at < limit)
-    # Posiciones guardadas antes de que existiera la variación de 24 h
-    return stale | model.price_changes_json.is_(None) if kind == "crypto" else stale
+    # Sin variación: se guardó antes de que existiera la de 24 h
+    return quote.updated_at is None or quote.updated_at < limit or (kind == "crypto" and quote.price_changes_json is None)
 
 
 def has_stale_prices(session, kind: str) -> bool:
-    return session.query(_MODELS[kind].id).filter(_stale_filter(kind)).first() is not None
+    return any(_is_stale(kind, h.quote) for h in load_holdings(session) if h.lot.asset_type == _ASSET_TYPE[kind])
 
 
 def ensure_fresh_prices(session, force: bool = False) -> None:
     """Programa en segundo plano los refrescos necesarios. Nunca bloquea."""
-    for kind in _MODELS:
+    for kind in _ASSET_TYPE:
         if force or has_stale_prices(session, kind):
             start_refresh(kind, force=force)
 
 
-def _rows_to_refresh(session, kind: str, force: bool, ids: Optional[list[int]]):
-    model = _MODELS[kind]
-    query = session.query(model)
-    if ids is not None:
-        query = query.filter(model.id.in_(ids))
-    elif not force:
-        query = query.filter(_stale_filter(kind))
-    return query.all()
+def _held_assets(kind: str) -> set[AssetKey]:
+    """Artículos que hay en alguna cartera."""
+    found = set()
+    for portfolio_id in portfolio_ids():
+        with portfolio_session(portfolio_id) as session:
+            found |= {asset_key(lot) for lot in held(load_lots(session)) if lot.asset_type == _ASSET_TYPE[kind]}
+    return found
 
 
-def official_skin_name(name: str) -> str:
-    """Nombre del mercado de Steam a partir de uno abreviado: 'AWP Asiimov' -> 'AWP | Asiimov'."""
-    if name == "Weapon Case":
-        return "CS:GO Weapon Case"
-    name = name.replace("MA41-S", "M4A1-S")  # errata habitual
-    if match := _MAJOR_ITEM.fullmatch(name):
-        city, stage, kind, map_name = match.groups()
-        event = f"{city} {MAJOR_YEARS[city]}"
-        if map_name:
-            return f"{event} {map_name} Souvenir Package"
-        return f"{event} {stage} {'Sticker' if kind == 'Capsule' else 'Autograph'} Capsule"
-    return _WEAPON_SKIN.sub(r"\1 | \2", name)
+def _quotes_to_refresh(kind: str, force: bool, keys: Optional[list[AssetKey]]) -> dict[AssetKey, Quote]:
+    wanted = _held_assets(kind)
+    if keys is None:
+        _forget_unheld(kind, wanted)
+    else:
+        wanted &= set(keys)
+    with SessionLocal() as session:
+        quotes = load_quotes(session, sorted(wanted))
+    if keys is not None or force:
+        return quotes
+    return {key: quote for key, quote in quotes.items() if _is_stale(kind, quote)}
 
 
-def resolve_exact_market_hash_name(skin: SkinInvestment) -> str:
+def _forget_unheld(kind: str, wanted: set[AssetKey]) -> None:
     """
-    Construye el market_hash_name exacto y oficial para Steam y CSFloat: completa los nombres
-    abreviados y añade el desgaste si no está ya en el nombre.
+    Olvida el precio de lo que ya no está en ninguna cartera: si se vuelve a comprar, uno antiguo no debe servir de
+    referencia. De una moneda se conserva el ID verificado, para no confundirla después con otra.
     """
-    mapped_base = official_skin_name(skin.market_hash_name.strip())
-    clean_wear = skin.wear.strip() if skin.wear else None
-
-    has_wear_already = any(
-        ext in mapped_base
-        for ext in [
-            "(Factory New)",
-            "(Minimal Wear)",
-            "(Field-Tested)",
-            "(Well-Worn)",
-            "(Battle-Scarred)",
-        ]
-    )
-
-    if clean_wear and not has_wear_already:
-        return f"{mapped_base} ({clean_wear})"
-    return mapped_base
+    with write_session(None) as session:
+        for quote in session.query(Quote).filter(Quote.asset_type == _ASSET_TYPE[kind]):
+            if AssetKey(quote.asset_type, quote.asset_key) in wanted:
+                continue
+            if quote.coingecko_id:
+                quote.price_usd = quote.price_eur = quote.price_changes_json = quote.updated_at = None
+            else:
+                session.delete(quote)
 
 
-def resolve_coingecko_id(crypto: CryptoInvestment) -> str:
+def resolve_exact_market_hash_name(skin) -> str:
+    return skin_name(skin.market_hash_name, skin.wear)
+
+
+def resolve_coingecko_id(coin, verified_id: Optional[str] = None) -> str:
     """
-    ID de CoinGecko de una posición, por orden: el ya verificado, el que escribió el usuario
+    ID de CoinGecko de una moneda, por orden: el ya verificado, el que escribió el usuario
     (si no es simplemente el ticker) y el mapa de tickers conocidos.
     """
-    if crypto.coingecko_id and crypto.coingecko_id.strip():
-        return crypto.coingecko_id.strip()
-    symbol = crypto.symbol.strip().upper()
-    coin_id = crypto.coin_id.strip().lower()
+    if verified_id and verified_id.strip():
+        return verified_id.strip()
+    symbol = coin.symbol.strip().upper()
+    coin_id = coin.coin_id.strip().lower()
     if coin_id != symbol.lower():
         return VERIFIED_CG_MAP.get(coin_id.upper(), coin_id)
     return VERIFIED_CG_MAP.get(symbol, coin_id)
 
 
-def refresh_crypto_prices(force: bool = False, ids: Optional[list[int]] = None):
+class _Coin(NamedTuple):
+    symbol: str
+    coin_id: str
+
+
+def _coin_of(quote: Quote) -> _Coin:
+    symbol, _, coin_id = quote.asset_key.partition(":")
+    return _Coin(symbol, coin_id)
+
+
+def refresh_crypto_prices(force: bool = False, keys: Optional[list[AssetKey]] = None):
     """Actualiza en lote las cotizaciones de CoinGecko y las guarda en SQLite."""
     with _refresh_locks["crypto"]:
         try:
-            with SessionLocal() as session:
-                targets = {
-                    c.id: {
-                        "cg_id": resolve_coingecko_id(c),
-                        "symbol": c.symbol.strip().upper(),
-                        "original": (c.symbol, c.coin_id, c.coingecko_id),
-                        "verified": bool(c.coingecko_id),
-                    }
-                    for c in _rows_to_refresh(session, "crypto", force, ids)
+            targets = {
+                key: {
+                    "cg_id": resolve_coingecko_id(_coin_of(quote), quote.coingecko_id),
+                    "symbol": _coin_of(quote).symbol,
+                    "verified": bool(quote.coingecko_id),
                 }
+                for key, quote in _quotes_to_refresh("crypto", force, keys).items()
+            }
             if not targets:
                 return
 
@@ -230,7 +222,7 @@ def refresh_crypto_prices(force: bool = False, ids: Optional[list[int]] = None):
                 log.warning("[Crypto Refresh] CoinGecko no disponible: se conservan precios e identificadores.")
                 return
 
-            # Solo se busca un ID alternativo si CoinGecko respondió bien y la posición nunca
+            # Solo se busca un ID alternativo si CoinGecko respondió bien y la moneda nunca
             # tuvo un ID verificado. Un fallo temporal no debe cambiar una moneda por otra.
             discovered: dict[str, str] = {}
             for t in targets.values():
@@ -248,50 +240,43 @@ def refresh_crypto_prices(force: bool = False, ids: Optional[list[int]] = None):
             now_dt = datetime.utcnow()
             updated = 0
             history = []
-            with SessionLocal.begin() as session:
-                for row in session.query(CryptoInvestment).filter(CryptoInvestment.id.in_(targets)):
-                    target = targets[row.id]
+            with write_session(None) as session:
+                for key, quote in load_quotes(session, targets).items():
+                    target = targets[key]
                     price = prices.get(target["cg_id"])
-                    # La posición pudo editarse mientras se consultaba la API
-                    if (row.symbol, row.coin_id, row.coingecko_id) != target["original"]:
-                        continue
                     if not price:
                         log.warning("[Crypto Refresh] '%s' (ID: %s) sin cotización.", target["symbol"], target["cg_id"])
                         continue
-                    row.coingecko_id = target["cg_id"]
-                    row.last_price_usd = price["usd"]
-                    row.last_price_eur = price["eur"]
+                    quote.coingecko_id = target["cg_id"]
+                    quote.price_usd = price["usd"]
+                    quote.price_eur = price["eur"]
                     changes = {"1d": price["change_24h"], **long_changes.get(target["cg_id"], {})}
-                    row.price_changes_json = json.dumps({k: v for k, v in changes.items() if v is not None})
-                    row.prices_updated_at = now_dt
-                    history.append(_crypto_history_row(row, now_dt.strftime("%Y-%m-%d")))
+                    quote.price_changes_json = json.dumps({k: v for k, v in changes.items() if v is not None})
+                    quote.updated_at = now_dt
+                    session.add(quote)
+                    history.append(_crypto_history_row(quote, now_dt.strftime("%Y-%m-%d")))
                     updated += 1
                 _save_price_history(session, history)
-            log.info("[Crypto Refresh] %s de %s posiciones actualizadas.", updated, len(targets))
+            log.info("[Crypto Refresh] %s de %s monedas actualizadas.", updated, len(targets))
         except Exception:
             log.exception("[Crypto Refresh] Error al actualizar precios")
 
 
-def _crypto_history_row(c: CryptoInvestment, day: str) -> PriceHistory:
+def _crypto_history_row(quote: Quote, day: str) -> PriceHistory:
     return PriceHistory(
         asset_type="crypto",
-        asset_key=resolve_coingecko_id(c),
+        asset_key=resolve_coingecko_id(_coin_of(quote), quote.coingecko_id),
         day=day,
-        price_eur=c.last_price_eur,
-        price_usd=c.last_price_usd,
+        price_eur=quote.price_eur,
+        price_usd=quote.price_usd,
         source="coingecko",
     )
 
 
-def _skin_history_row(s: SkinInvestment, day: str) -> PriceHistory:
-    pos = _skin_position(s)
+def _skin_history_row(quote: Quote, day: str) -> PriceHistory:
+    price, source = _skin_price(quote)
     return PriceHistory(
-        asset_type="skin",
-        asset_key=resolve_exact_market_hash_name(s),
-        day=day,
-        price_eur=pos["price"],
-        steam_price_eur=s.last_steam_price,
-        source=pos["source"],
+        asset_type="skin", asset_key=quote.asset_key, day=day, price_eur=price, steam_price_eur=quote.steam_price, source=source
     )
 
 
@@ -307,12 +292,9 @@ def seed_price_history() -> None:
     with SessionLocal.begin() as session:
         if session.query(PriceHistory.day).first():
             return
-        rows = [
-            build(item, item.prices_updated_at.strftime("%Y-%m-%d"))
-            for model, build in ((CryptoInvestment, _crypto_history_row), (SkinInvestment, _skin_history_row))
-            for item in session.query(model).filter(model.prices_updated_at.isnot(None))
-        ]
-        _save_price_history(session, rows)
+        build = {"crypto": _crypto_history_row, "skin": _skin_history_row}
+        quotes = session.query(Quote).filter(Quote.updated_at.isnot(None))
+        _save_price_history(session, [build[q.asset_type](q, q.updated_at.strftime("%Y-%m-%d")) for q in quotes])
 
 
 class SkinReferences(NamedTuple):
@@ -363,26 +345,28 @@ def _pct_change(now: Optional[Decimal], before: Optional[Decimal]) -> Optional[f
     return float((now / before - 1) * 100) if now and before else None
 
 
-def _skin_changes(key: str, pos: dict, steam_price: Optional[Decimal], references: SkinReferences) -> dict:
+def _skin_changes(
+    key: str, price: Decimal, source: str, steam_price: Optional[Decimal], references: SkinReferences
+) -> dict:
     """Variación por período: {"1d": {"pct", "steam_pct"}}. Steam sirve para contrastar la de otro mercado."""
     changes = {}
     for period, rows in references.periods.items():
         before = rows.get(key)
         # Si el precio viene ahora de otro mercado, la diferencia no es una subida ni una bajada
-        if not before or before.source != pos["source"] or not pos["price"]:
+        if not before or before.source != source or not price:
             continue
-        steam_pct = None if pos["source"] == "steam" else _pct_change(steam_price, before.steam_price_eur)
-        changes[period] = {"pct": _pct_change(pos["price"], before.price_eur), "steam_pct": steam_pct}
+        steam_pct = None if source == "steam" else _pct_change(steam_price, before.steam_price_eur)
+        changes[period] = {"pct": _pct_change(price, before.price_eur), "steam_pct": steam_pct}
     return changes
 
 
-def _crypto_changes(c: CryptoInvestment) -> dict:
+def _crypto_changes(quote: Quote) -> dict:
     """Variación por período según CoinGecko. Se descarta si el precio lleva más de un día sin actualizarse."""
-    if not c.prices_updated_at or datetime.utcnow() - c.prices_updated_at > timedelta(days=1):
+    if not quote.updated_at or datetime.utcnow() - quote.updated_at > timedelta(days=1):
         return {}
     return {
         period: {"pct": pct, "steam_pct": None}
-        for period, pct in _load_json_dict(c.price_changes_json).items()
+        for period, pct in _load_json_dict(quote.price_changes_json).items()
         if pct > -100
     }
 
@@ -395,28 +379,14 @@ def _load_json_dict(raw: Optional[str]) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _known_skin_prices(lots: list[SkinInvestment]) -> dict:
-    """
-    Lo guardado de una skin entre todas sus compras: de cada mercado, el dato más reciente. Los precios, como float:
-    se contrastan con los que llegan de los mercados.
-    """
-    newest: dict[str, tuple] = {}
-    pending: dict[str, dict] = {}
-    for lot in lots:
-        dates = lot.price_dates
-        for market, price in lot.market_prices.items():
-            # Sin fecha es un precio guardado antes de anotarla: vale menos que cualquiera que la tenga
-            age = (market in dates, dates.get(market) or lot.prices_updated_at or datetime.min)
-            if market not in newest or age > newest[market][0]:
-                newest[market] = (age, price)
-        for market, reading in _load_json_dict(lot.pending_prices_json).items():
-            if market not in pending or reading["first_seen"] < pending[market]["first_seen"]:
-                pending[market] = reading
+def _known_skin_prices(quote: Quote) -> dict:
+    """Lo guardado de una skin. Los precios, como float: se contrastan con los que llegan de los mercados."""
+    prices = quote.market_prices
     return {
-        "prices": {market: float(price) for market, (_, price) in newest.items()},
-        "dates": {market: moment for market, ((has_date, moment), _) in newest.items() if has_date},
-        "pending": pending,
-        "updated_at": max((lot.prices_updated_at for lot in lots if lot.prices_updated_at), default=None),
+        "prices": {market: float(price) for market, price in prices.items()},
+        "dates": {market: day for market, day in quote.price_dates.items() if market in prices},
+        "pending": _load_json_dict(quote.pending_prices_json),
+        "updated_at": quote.updated_at,
     }
 
 
@@ -441,60 +411,44 @@ def _keep_newer(prices: dict, saved: dict) -> dict:
     }
 
 
-def _update_skin_prices(force: bool, ids: Optional[list[int]]):
-    with SessionLocal() as session:
-        # Primero las que llevan más tiempo sin precio: un mercado puede cortar las consultas a medias
-        rows = sorted(
-            _rows_to_refresh(session, "skins", force, ids), key=lambda s: s.prices_updated_at or datetime.min
-        )
-        # El precio es del artículo: se actualiza a la vez en todas sus compras
-        lots: dict[str, list[SkinInvestment]] = {resolve_exact_market_hash_name(s): [] for s in rows}
-        for s in session.query(SkinInvestment).all() if lots else []:
-            if (name := resolve_exact_market_hash_name(s)) in lots:
-                lots[name].append(s)
-        known = {name: _known_skin_prices(same) for name, same in lots.items()}
+def _update_skin_prices(force: bool, keys: Optional[list[AssetKey]]):
+    # Primero las que llevan más tiempo sin precio: un mercado puede cortar las consultas a medias
+    quotes = sorted(_quotes_to_refresh("skins", force, keys).values(), key=lambda q: q.updated_at or datetime.min)
+    known = {quote.asset_key: _known_skin_prices(quote) for quote in quotes}
     if not known:
         return
 
     prices = api_client.get_unified_skin_prices(list(known), known)
 
     now_dt = datetime.utcnow()
-    updated = total = 0
+    updated = 0
     history = []
-    with SessionLocal.begin() as session:
-        # La posición pudo editarse mientras se consultaban las APIs: cuenta su nombre actual
-        lots = {name: [] for name in prices}
-        for row in session.query(SkinInvestment).all():
-            if (name := resolve_exact_market_hash_name(row)) in lots:
-                lots[name].append(row)
-        saved = {name: _known_skin_prices(same) for name, same in lots.items()}
-        for name, row in ((name, row) for name, same in lots.items() for row in same):
-            data = _keep_newer(prices[name], saved[name])
-            total += 1
-            row.last_csfloat_price = data["precio_csfloat"] or row.last_csfloat_price
-            row.last_steam_price = data["precio_steam"] or row.last_steam_price
-            row.last_skinport_price = data["precio_skinport"] or row.last_skinport_price
+    with write_session(None) as session:
+        for (_, name), quote in load_quotes(session, [AssetKey("skin", name) for name in prices]).items():
+            data = _keep_newer(prices[name], _known_skin_prices(quote))
+            quote.csfloat_price = data["precio_csfloat"] or quote.csfloat_price
+            quote.steam_price = data["precio_steam"] or quote.steam_price
+            quote.skinport_price = data["precio_skinport"] or quote.skinport_price
             if data["external_prices"]:
-                row.external_prices_json = json.dumps(data["external_prices"])
-            row.pending_prices_json = json.dumps(data["pending"]) if data["pending"] else None
+                quote.external_prices_json = json.dumps(data["external_prices"])
+            quote.pending_prices_json = json.dumps(data["pending"]) if data["pending"] else None
             dates = {market: day.isoformat() for market, day in data["dates"].items()}
-            row.price_dates_json = json.dumps(dates) if dates else None
+            quote.price_dates_json = json.dumps(dates) if dates else None
+            session.add(quote)
             # Solo cuenta como actualizado si alguna API confirmó el precio de valoración
             if data["fresh"]:
-                row.prices_updated_at = now_dt
-                history.append(_skin_history_row(row, now_dt.strftime("%Y-%m-%d")))
+                quote.updated_at = now_dt
+                history.append(_skin_history_row(quote, now_dt.strftime("%Y-%m-%d")))
                 updated += 1
-            else:
-                row.prices_updated_at = saved[name]["updated_at"]
         _save_price_history(session, history)
-    log.info("[Skins Refresh] %s de %s skins con precio confirmado.", updated, total)
+    log.info("[Skins Refresh] %s de %s skins con precio confirmado.", updated, len(prices))
 
 
-def refresh_skin_prices(force: bool = False, ids: Optional[list[int]] = None):
-    """Actualiza precios de skins. Las altas y ediciones (ids) no esperan al refresco completo."""
+def refresh_skin_prices(force: bool = False, keys: Optional[list[AssetKey]] = None):
+    """Actualiza precios de skins. Las altas y ediciones (keys) no esperan al refresco completo."""
     try:
-        if ids is not None:
-            _update_skin_prices(force, ids)
+        if keys is not None:
+            _update_skin_prices(force, keys)
         else:
             with _refresh_locks["skins"]:
                 _update_skin_prices(force, None)
@@ -507,57 +461,48 @@ def refresh_skin_prices(force: bool = False, ids: Optional[list[int]] = None):
 # ------------------------------------------------------------------------------
 
 
+def fix_fx_rate(lot: Lot, rate: Decimal) -> Movement:
+    """Corrección que fija, como estimado, el cambio de una compra que no lo tiene: su coste deja de moverse con el dólar."""
+    return replace(lot.data, **stamp(), kind="correction", target_id=lot.id, origin="user", external_id=None,
+                   fx_rate=rate, fx_source="estimated")
+
+
 def backfill_buy_fx_rates() -> None:
-    """
-    Fija el cambio USD->EUR de las posiciones sin él, marcándolo como estimado. Desde ese momento
-    su coste en EUR deja de moverse con el dólar; al indicar la fecha de compra se usa el real.
-    """
-    with SessionLocal() as session:
-        missing = session.query(CryptoInvestment).filter(CryptoInvestment.buy_fx_rate.is_(None)).all()
+    """Fija el cambio USD->EUR de las compras sin él. Al indicar la fecha de compra se usa el real."""
+    for portfolio_id in portfolio_ids():
+        with portfolio_session(portfolio_id) as session:
+            missing = [lot for lot in held(load_lots(session)) if lot.asset_type == "crypto" and lot.buy_fx_rate is None]
+            setting = session.get(AppSetting, "usd_eur_rate")
         if not missing:
-            return
-        setting = session.get(AppSetting, "usd_eur_rate")
+            continue
         rate = setting.value if setting else fetch_fresh_usd_to_eur_rate()
         rate = exact(rate) if rate else None
         if not rate or rate <= 0:
             log.warning("[FX Rate] Sin cambio real disponible: el coste histórico se fijará en el próximo arranque.")
             return
-        for c in missing:
-            c.buy_fx_rate = rate
-            c.buy_fx_estimated = True
-        session.commit()
+        with write_session(portfolio_id) as session:
+            for lot in missing:
+                record(session, fix_fx_rate(lot, rate))
         log.info("[FX Rate] Coste en EUR fijado para %s posiciones con un cambio estimado.", len(missing))
 
 
-def crypto_buy_price_eur(c: CryptoInvestment, fx_rate: Decimal) -> Decimal:
-    """Coste unitario en EUR con el cambio del día de la compra."""
-    return unit_cost_eur(c.buy_price, c.buy_fx_rate, fx_rate)
+def _crypto_valuation(lot: Lot, quote: Quote, fx_rate: Decimal) -> tuple[Decimal, Decimal, Valuation]:
+    """Precio en USD, precio en EUR y valoración de una compra."""
+    price_usd = quote.price_usd or Decimal(0)
+    price_eur = quote.price_eur or price_usd * fx_rate
+    return price_usd, price_eur, value_position(price_eur, lot.cost_eur(fx_rate), lot.amount, lot.fee_eur)
 
 
-def _crypto_position(c: CryptoInvestment, fx_rate: Decimal) -> dict:
-    price_usd = c.last_price_usd or Decimal(0)
-    price_eur = c.last_price_eur or price_usd * fx_rate
-    buy_eur = crypto_buy_price_eur(c, fx_rate)
-    return {
-        "price_usd": price_usd,
-        "price_eur": price_eur,
-        "buy_eur": buy_eur,
-        "valuation": value_position(price_eur, buy_eur, c.amount, c.fee_eur or Decimal(0)),
-    }
-
-
-def _skin_position(s: SkinInvestment) -> dict:
-    external = s.external_prices
-    price, source = pick_skin_price(
-        s.last_csfloat_price, s.last_steam_price, external, s.last_skinport_price,
-        expired_markets(s.price_dates, datetime.utcnow()),
+def _skin_price(quote: Quote) -> tuple[Decimal, str]:
+    """Precio de valoración y mercado del que sale."""
+    return pick_skin_price(
+        quote.csfloat_price, quote.steam_price, quote.external_prices, quote.skinport_price,
+        expired_markets(quote.price_dates, datetime.utcnow()),
     )
-    return {
-        "external": external,
-        "price": price,
-        "source": source,
-        "valuation": value_position(price, s.buy_price, s.amount, s.fee_eur or Decimal(0)),
-    }
+
+
+def _skin_valuation(lot: Lot, quote: Quote, fx_rate: Decimal) -> Valuation:
+    return value_position(_skin_price(quote)[0], lot.cost_eur(fx_rate), lot.amount, lot.fee_eur)
 
 
 def iso_utc(value: Optional[datetime]) -> Optional[str]:
@@ -572,7 +517,7 @@ def _is_price_stale(kind: str, price: Decimal, updated_at: Optional[datetime]) -
     return updated_at is None or datetime.utcnow() - updated_at > PRICE_STALE_AFTER[kind]
 
 
-def build_active_positions(session, fx_rate: Decimal, references: SkinReferences = SkinReferences()):
+def build_active_positions(session, fx_rate: Decimal, references: SkinReferences = SkinReferences(), lots: Optional[list[Lot]] = None):
     """
     Serializa las posiciones activas. Compartido entre GET /api/inversiones y GET /api/export/csv.
     - price_changes: variación del precio de mercado por período.
@@ -583,84 +528,107 @@ def build_active_positions(session, fx_rate: Decimal, references: SkinReferences
     today = datetime.utcnow().strftime("%Y-%m-%d")
     previous_day = references.previous_day
 
-    crypto_list = []
-    for c in session.query(CryptoInvestment).all():
-        pos = _crypto_position(c, fx_rate)
-        valuation = pos["valuation"]
-        changes = _crypto_changes(c)
-        if c.buy_date and c.buy_date >= today:
-            previous_price = pos["buy_eur"]
-        else:
-            previous_price = pos["price_eur"] / (1 + exact(changes["1d"]["pct"]) / 100) if "1d" in changes else None
-        crypto_list.append({
-            "id": c.id,
-            "version": c.version,
-            "asset_key": resolve_coingecko_id(c),
-            "asset_name": c.symbol.strip().upper(),
-            "coin_id": c.coin_id,
-            "coingecko_id": c.coingecko_id,
-            "symbol": c.symbol,
-            "amount": c.amount,
-            "buy_price": c.buy_price,
-            "buy_price_eur": pos["buy_eur"],
-            "paid_price_eur": c.paid_price_eur,
-            "buy_fx_rate": c.buy_fx_rate,
-            "buy_fx_estimated": bool(c.buy_fx_estimated),
-            "buy_date": c.buy_date,
-            "fee_eur": c.fee_eur or Decimal(0),
-            "current_price_usd": pos["price_usd"],
-            "current_price_eur": pos["price_eur"],
-            "previous_price_eur": previous_price,
-            "price_changes": changes,
-            "prices_updated_at": iso_utc(c.prices_updated_at),
-            "price_stale": _is_price_stale("crypto", pos["price_eur"], c.prices_updated_at),
-            "total_invested_eur": valuation.invested,
-            "total_value_eur": valuation.value,
-            "pnl_eur": valuation.profit,
-            "pnl_percentage": valuation.profit_percentage,
-        })
+    crypto_list, skin_list = [], []
+    for lot, quote in load_holdings(session, lots):
+        buy_eur = lot.cost_eur(fx_rate)
+        common = {"id": lot.id, "version": lot.version, "amount": lot.amount, "buy_price_eur": buy_eur, "buy_date": lot.buy_date,
+                  "fee_eur": lot.fee_eur, "prices_updated_at": iso_utc(quote.updated_at)}
+        if lot.asset_type == "crypto":
+            price_usd, price_eur, valuation = _crypto_valuation(lot, quote, fx_rate)
+            changes = _crypto_changes(quote)
+            if lot.buy_date and lot.buy_date >= today:
+                previous_price = buy_eur
+            else:
+                previous_price = price_eur / (1 + exact(changes["1d"]["pct"]) / 100) if "1d" in changes else None
+            crypto_list.append({
+                **common,
+                "asset_key": history_key(lot, quote),
+                "asset_name": lot.symbol.strip().upper(),
+                "coin_id": lot.coin_id,
+                "coingecko_id": quote.coingecko_id,
+                "symbol": lot.symbol,
+                "buy_price": lot.buy_price_at(fx_rate),
+                "paid_price_eur": lot.paid_price_eur,
+                "buy_fx_rate": lot.buy_fx_rate,
+                "buy_fx_estimated": lot.buy_fx_estimated,
+                "current_price_usd": price_usd,
+                "current_price_eur": price_eur,
+                "previous_price_eur": previous_price,
+                "price_changes": changes,
+                "price_stale": _is_price_stale("crypto", price_eur, quote.updated_at),
+                **_figures(valuation),
+            })
+            continue
 
-    skin_list = []
-    for s in session.query(SkinInvestment).all():
-        pos = _skin_position(s)
-        valuation = pos["valuation"]
-        key = resolve_exact_market_hash_name(s)
-        if previous_day and s.buy_date and s.buy_date > previous_day:
-            previous_price = s.buy_price
+        key = history_key(lot, quote)
+        price, source = _skin_price(quote)
+        if previous_day and lot.buy_date and lot.buy_date > previous_day:
+            previous_price = buy_eur
         else:
             before = references.previous.get(key)
             # Si el precio viene ahora de otro mercado, la diferencia no es una subida ni una bajada
-            previous_price = before.price_eur if before and before.source == pos["source"] else None
+            previous_price = before.price_eur if before and before.source == source else None
         skin_list.append({
-            "id": s.id,
-            "version": s.version,
+            **common,
             "asset_key": key,
-            "asset_name": s.full_market_hash_name,
-            "market_hash_name": s.market_hash_name,
-            "wear": s.wear,
-            "float_value": s.float_value,
-            "amount": s.amount,
-            "buy_price_eur": s.buy_price,
-            "buy_date": s.buy_date,
-            "fee_eur": s.fee_eur or Decimal(0),
-            "precio_csfloat": s.last_csfloat_price,
-            "precio_steam": s.last_steam_price,
-            "precio_skinport": s.last_skinport_price,
-            "external_prices": pos["external"],
-            "price_steam_eur": s.last_steam_price or Decimal(0),
-            "price_real_eur": pos["price"],
-            "price_source": pos["source"],
+            "asset_name": written_skin_name(lot.market_hash_name, lot.wear),
+            "market_hash_name": lot.market_hash_name,
+            "wear": lot.wear,
+            "float_value": lot.float_value,
+            "precio_csfloat": quote.csfloat_price,
+            "precio_steam": quote.steam_price,
+            "precio_skinport": quote.skinport_price,
+            "external_prices": quote.external_prices,
+            "price_steam_eur": quote.steam_price or Decimal(0),
+            "price_real_eur": price,
+            "price_source": source,
             "previous_price_eur": previous_price,
-            "price_changes": _skin_changes(key, pos, s.last_steam_price, references),
-            "prices_updated_at": iso_utc(s.prices_updated_at),
-            "price_stale": _is_price_stale("skins", pos["price"], s.prices_updated_at),
-            "total_invested_eur": valuation.invested,
-            "total_value_eur": valuation.value,
-            "pnl_eur": valuation.profit,
-            "pnl_percentage": valuation.profit_percentage,
+            "price_changes": _skin_changes(key, price, source, quote.steam_price, references),
+            "price_stale": _is_price_stale("skins", price, quote.updated_at),
+            **_figures(_skin_valuation(lot, quote, fx_rate)),
         })
 
     return crypto_list, skin_list
+
+
+def _figures(valuation: Valuation) -> dict:
+    return {
+        "total_invested_eur": valuation.invested,
+        "total_value_eur": valuation.value,
+        "pnl_eur": valuation.profit,
+        "pnl_percentage": valuation.profit_percentage,
+    }
+
+
+def build_closed_sales(session, fx_rate: Decimal, lots: Optional[list[Lot]] = None) -> list[dict]:
+    """Ventas de la cartera, de la más reciente a la más antigua, con su resultado calculado desde el libro."""
+    trades = []
+    for lot, sale in closed_sales(load_lots(session) if lots is None else lots):
+        result = sale.result(fx_rate)
+        trades.append({
+            "id": sale.id,
+            "asset_type": lot.asset_type,
+            "asset_name": asset_name(lot),
+            "detail": lot.coin_id if lot.asset_type == "crypto" else lot.wear,
+            "amount_sold": sale.amount,
+            "buy_price_eur": result.unit_cost,
+            "sell_price_eur": result.unit_price,
+            "pnl_eur": result.pnl,
+            "pnl_percentage": result.pnl_percentage,
+            "buy_date": lot.buy_date,
+            "fees_eur": result.fees,
+            "sold_at": sold_at(sale),
+        })
+    return trades
+
+
+def history_key(lot: Lot, quote: Quote) -> str:
+    """Clave del artículo en el histórico de precios y en las alertas."""
+    return resolve_coingecko_id(lot, quote.coingecko_id) if lot.asset_type == "crypto" else resolve_exact_market_hash_name(lot)
+
+
+def asset_name(lot: Lot) -> str:
+    return lot.symbol if lot.asset_type == "crypto" else resolve_exact_market_hash_name(lot)
 
 
 def build_stablecoins(session, fx_rate: Decimal) -> list[dict]:
@@ -686,15 +654,16 @@ def compute_portfolio_metrics(session, fx_rate: Decimal) -> dict:
     al valor y a lo invertido en cripto: no generan PnL.
     """
     stable_value = sum((b["value_eur"] for b in build_stablecoins(session, fx_rate)), Decimal(0))
-    cryptos = total(_crypto_position(c, fx_rate)["valuation"] for c in session.query(CryptoInvestment))
+    lots = load_lots(session)
+    holdings = load_holdings(session, lots)
+    cryptos = total(_crypto_valuation(lot, quote, fx_rate)[2] for lot, quote in holdings if lot.asset_type == "crypto")
     crypto = total([cryptos, Valuation(stable_value, stable_value)])
-    skins = total(_skin_position(s)["valuation"] for s in session.query(SkinInvestment))
+    skins = total(_skin_valuation(lot, quote, fx_rate) for lot, quote in holdings if lot.asset_type == "skin")
     return {
         "crypto": crypto,
         "skins": skins,
         "total": total([crypto, skins]),
-        # En Python: SQLite sumaría los textos como float
-        "realized_pnl": sum((pnl for (pnl,) in session.query(RealizedTrade.pnl_eur)), Decimal(0)),
+        "realized_pnl": sum((sale.result(fx_rate).pnl for _, sale in closed_sales(lots)), Decimal(0)),
     }
 
 
@@ -725,19 +694,22 @@ def build_summary(session, fx_rate: Decimal) -> dict:
 
 def _was_emptied(session) -> bool:
     """True si no queda ninguna posición y antes las hubo."""
-    holdings = (CryptoInvestment, SkinInvestment, StablecoinBalance)
-    return not any(session.query(m.id).first() for m in holdings) and bool(session.query(PortfolioSnapshot.id).first())
+    empty = not held(load_lots(session)) and not session.query(StablecoinBalance.id).first()
+    return empty and bool(session.query(PortfolioSnapshot.id).first())
 
 
-def record_daily_snapshot(db=None):
+def record_daily_snapshot(session=None):
     """
-    Registra o actualiza el snapshot diario e intradía del patrimonio en SQLite (portfolio_snapshots).
-    Protegido con snapshot_lock para evitar escrituras concurrentes.
+    Registra o actualiza el snapshot diario e intradía del patrimonio en SQLite (portfolio_snapshots): el de la cartera
+    de la sesión o, sin ella, el de todas. Protegido con snapshot_lock para evitar escrituras concurrentes.
     Un valor 0 solo se guarda si la cartera se ha vaciado; con posiciones, es que falta su precio.
     """
+    if session is None:
+        for portfolio_id in portfolio_ids():
+            with portfolio_session(portfolio_id) as own:
+                record_daily_snapshot(own)
+        return
     with snapshot_lock:
-        own_session = db is None
-        session = SessionLocal() if own_session else db
         try:
             fx_rate = get_usd_to_eur_rate(session)
             metrics = compute_portfolio_metrics(session, fx_rate)
@@ -784,7 +756,4 @@ def record_daily_snapshot(db=None):
         except Exception:
             session.rollback()
             log.exception("[Snapshot] Error al registrar el snapshot diario")
-        finally:
-            if own_session:
-                session.close()
 

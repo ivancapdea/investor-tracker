@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, status
 
-from database import AlertEvent, PriceAlert, SessionLocal
+from database import AlertEvent, PriceAlert, portfolio_session, write_session
+from routers.cartera import CurrentPortfolio
 from schemas import AjustesAlertas, NuevaAlerta
 from services.alerts import load_assets, load_settings, save_settings
 from services.notifications import notify_windows
@@ -12,8 +13,8 @@ MAX_EVENTS = 50
 
 
 @router.get("")
-def get_alerts():
-    with SessionLocal() as session:
+def get_alerts(portfolio: CurrentPortfolio):
+    with portfolio_session(portfolio) as session:
         assets = load_assets(session)
         events = session.query(AlertEvent).order_by(AlertEvent.created_at.desc(), AlertEvent.id)
         return {
@@ -62,9 +63,9 @@ def get_alerts():
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-def post_alert(payload: NuevaAlerta):
+def post_alert(portfolio: CurrentPortfolio, payload: NuevaAlerta):
     """Avisará al subir o al bajar hasta el precio, según dónde esté ahora la cotización."""
-    with SessionLocal.begin() as session:
+    with portfolio_session(portfolio) as session:
         asset = load_assets(session).get((payload.asset_type, payload.asset_key))
         if not asset:
             raise HTTPException(
@@ -87,20 +88,20 @@ def post_alert(payload: NuevaAlerta):
             direction="up" if payload.target_eur > asset["price"] else "down",
         )
         session.add(alert)
-        session.flush()
+        session.commit()
         return {"message": f"Alerta de {alert.asset_name} creada.", "id": alert.id}
 
 
 @router.put("/ajustes")
-def put_settings(payload: AjustesAlertas):
-    with SessionLocal.begin() as session:
+def put_settings(portfolio: CurrentPortfolio, payload: AjustesAlertas):
+    with write_session(portfolio) as session:
         save_settings(session, payload.model_dump())
     return {"message": "Ajustes guardados."}
 
 
 @router.post("/leidos")
-def mark_events_read():
-    with SessionLocal.begin() as session:
+def mark_events_read(portfolio: CurrentPortfolio):
+    with write_session(portfolio) as session:
         session.query(AlertEvent).filter(AlertEvent.is_read.is_(False)).update({"is_read": True})
     return {"message": "Avisos leídos."}
 
@@ -116,8 +117,8 @@ def test_notification():
 
 
 @router.delete("/{alert_id}")
-def delete_alert(alert_id: int):
-    with SessionLocal.begin() as session:
+def delete_alert(portfolio: CurrentPortfolio, alert_id: int):
+    with write_session(portfolio) as session:
         alert = session.get(PriceAlert, alert_id)
         if not alert:
             raise HTTPException(

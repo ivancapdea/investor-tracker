@@ -11,11 +11,12 @@ import {
 } from 'lucide-react';
 import { getErrorMessage, updateInversion } from '../services/api';
 import { explainNumber, formatPrice, parseNumber, parseOptionalNumber, parseUnits, todayIso, toInputValue } from '../utils/formatters';
+import { saveConfirmingSales } from '../utils/salesChange';
 import { useDelayedClose } from '../utils/useDelayedClose';
 import type { EditarInversionPayload } from '../types/investments';
 
 export interface EditableItem {
-  id: number;
+  id: string;
   version: string;
   tipo: 'crypto' | 'skin';
   symbol?: string;
@@ -36,6 +37,7 @@ interface EditInvestmentModalProps {
   onClose: () => void;
   onReload: () => void;
   item: EditableItem;
+  isAnonymized: boolean;
 }
 
 const CS_WEARS = [
@@ -51,6 +53,7 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
   onClose,
   onReload,
   item,
+  isAnonymized,
 }) => {
   // El componente se monta de nuevo para cada posición, así que basta con los valores iniciales
   // Estados para Crypto
@@ -168,7 +171,12 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
   const sendUpdate = async (payload: EditarInversionPayload) => {
     setIsSubmitting(true);
     try {
-      const res = await updateInversion(item.tipo, item.id, payload);
+      const res = await saveConfirmingSales(
+        (confirmed) =>
+          updateInversion(item.tipo, item.id, { ...payload, confirm_sales_change: confirmed }),
+        isAnonymized
+      );
+      if (!res) return;
       setSuccessMessage(res.message || 'Posición actualizada correctamente.');
       onReload();
       delayedClose.schedule(onClose, res.warning);

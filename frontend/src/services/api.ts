@@ -2,7 +2,6 @@ import axios from 'axios';
 import type {
   AlertasResponse,
   AlertSettings,
-  DeshacerVentaResponse,
   InversionesResponse,
   NuevaAlertaPayload,
   NuevaInversionPayload,
@@ -25,7 +24,7 @@ export const API_BASE_URL =
   import.meta.env.VITE_API_URL ||
   (import.meta.env.PROD ? '' : `http://${window.location.hostname}:8000`);
 
-const REQUIRED_API_VERSION = 13;
+const REQUIRED_API_VERSION = 14;
 const RELOADED_FOR_KEY = 'investor_app_reloaded_for';
 // Guardar puede esperar a la consulta del cambio USD/EUR. Un corte prematuro mostraría un error
 // aunque la operación se haya registrado.
@@ -136,7 +135,7 @@ export async function createInversion(
  */
 export async function updateInversion(
   tipo: 'crypto' | 'skin',
-  id: number,
+  id: string,
   payload: EditarInversionPayload
 ): Promise<NuevaInversionResponse> {
   const response = await apiClient.put<NuevaInversionResponse>(
@@ -151,11 +150,12 @@ export async function updateInversion(
  * Pone fecha a varias compras de cripto; el servidor recalcula su coste en euros.
  */
 export async function saveBuyDates(
-  fechas: { id: number; version: string; buy_date: string }[]
+  fechas: { id: string; version: string; buy_date: string }[],
+  confirmSalesChange: boolean
 ): Promise<FechasCompraResponse> {
   const response = await apiClient.put<FechasCompraResponse>(
     '/api/inversiones/fechas-compra',
-    { fechas },
+    { fechas, confirm_sales_change: confirmSalesChange },
     { timeout: WRITE_TIMEOUT_MS }
   );
   return response.data;
@@ -208,25 +208,31 @@ export async function getNews(force = false): Promise<NoticiasResponse> {
 }
 
 /**
- * Elimina una inversión existente (sin registrar venta en realized_trades).
+ * Manda una compra a la papelera (sin registrar venta).
  */
 export async function deleteInversion(
   tipo: 'crypto' | 'skin',
-  { id, version }: { id: number; version: string }
-): Promise<{ message: string; id: number; tipo: string }> {
-  const response = await apiClient.delete<{ message: string; id: number; tipo: string }>(
-    `/api/inversiones/${tipo}/${id}`,
-    { params: { version } }
-  );
-  return response.data;
+  { id, version }: { id: string; version: string }
+): Promise<void> {
+  await apiClient.delete(`/api/inversiones/${tipo}/${id}`, { params: { version } });
+}
+
+/** Devuelve a la cartera una compra de la papelera. */
+export async function restorePurchase(id: string): Promise<void> {
+  await apiClient.post(`/api/papelera/${id}/restaurar`, null, { timeout: WRITE_TIMEOUT_MS });
+}
+
+/** Elimina definitivamente una compra de la papelera. */
+export async function purgePurchase(id: string): Promise<void> {
+  await apiClient.delete(`/api/papelera/${id}`);
 }
 
 /**
- * Registra una venta parcial o total de una inversión activa y genera un registro en realized_trades.
+ * Registra una venta parcial o total de una inversión activa y la añade a las operaciones cerradas.
  */
 export async function sellInversion(
   tipo: 'crypto' | 'skin',
-  id: number,
+  id: string,
   payload: RegistrarVentaPayload
 ): Promise<RegistrarVentaResponse> {
   const response = await apiClient.post<RegistrarVentaResponse>(
@@ -238,24 +244,22 @@ export async function sellInversion(
 }
 
 /**
- * Deshace una venta: la quita del historial y devuelve sus unidades a la cartera.
+ * Deshace una venta: la quita del historial y devuelve sus unidades a su compra.
  */
-export async function undoRealizedTrade(trade: RealizedTrade): Promise<DeshacerVentaResponse> {
-  const response = await apiClient.post<DeshacerVentaResponse>(
+export async function undoRealizedTrade(trade: RealizedTrade): Promise<{ message: string }> {
+  const response = await apiClient.post<{ message: string }>(
     `/api/realized-trades/${trade.id}/deshacer`,
-    { sale_ref: trade.sale_ref },
+    null,
     { timeout: WRITE_TIMEOUT_MS }
   );
   return response.data;
 }
 
 /**
- * Borra una venta del historial (realized_trades) sin devolver sus unidades a la cartera.
+ * Borra una venta del historial sin devolver sus unidades a la cartera.
  */
 export async function deleteRealizedTrade(trade: RealizedTrade): Promise<void> {
-  await apiClient.delete(`/api/realized-trades/${trade.id}`, {
-    params: { sale_ref: trade.sale_ref },
-  });
+  await apiClient.delete(`/api/realized-trades/${trade.id}`);
 }
 
 /**

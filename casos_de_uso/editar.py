@@ -1,17 +1,20 @@
-"""Corregir o borrar una compra, y poner fecha a varias."""
+"""Corregir una compra, y poner fecha a varias."""
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
-from typing import NamedTuple, Optional
+from typing import Iterable, NamedTuple, Optional
 
 from api_manager import get_usd_to_eur_rate
-from casos_de_uso.comun import fx_rate_for, fx_warning, get_purchase, past_fx_rates, refresh_price
-from database import CryptoInvestment, SessionLocal, SkinInvestment, write_session
-from dominio.compras import usd_price, whole_units
-from dominio.decimales import Number, same_when_sent
-from dominio.errores import Conflict, NotFound
-from schemas import EditarInversion, FechaCompra
-from services.portfolio_service import crypto_buy_price_eur, resolve_exact_market_hash_name
+from casos_de_uso.comun import Fx, fx_rate_for, fx_warning, get_purchase, past_fx_rates, refresh_price
+from database import portfolio_session, write_session
+from dominio.activos import asset_key
+from dominio.compras import whole_units
+from dominio.decimales import same_when_sent
+from dominio.errores import Conflict, NeedsConfirmation, NotFound
+from dominio.libro import Lot, Movement, SalesChange, sales_change, whole_purchase
+from schemas import EditarInversion, FechasCompra
+from services.ledger import held, load_lots, preview, record, stamp
 
 
 class DatesSaved(NamedTuple):
@@ -20,153 +23,137 @@ class DatesSaved(NamedTuple):
     cost_change_eur: Decimal
 
 
-def edit_purchase(kind: str, item_id: int, changes: EditarInversion) -> Optional[str]:
-    """Aplica los cambios. Retorna un aviso si no se pudo consultar el cambio de la nueva fecha."""
+def edit_purchase(portfolio_id: int, kind: str, lot_id: str, changes: EditarInversion) -> Optional[str]:
+    """
+    Aplica los cambios. Retorna un aviso si no se pudo consultar el cambio de la nueva fecha. Si cambia el beneficio de
+    sus ventas y changes no lo confirma, no guarda nada y lanza NeedsConfirmation.
+    """
     fx = None
-    if kind == "crypto" and changes.buy_date:
-        # Antes de bloquear la base: puede consultar la red
-        with SessionLocal() as session:
-            if _dates_differ(get_purchase(session, kind, item_id, changes.version), changes):
+    with portfolio_session(portfolio_id) as session:
+        current_fx = get_usd_to_eur_rate(session)
+        if kind == "crypto" and changes.buy_date:
+            # Antes de bloquear la base: puede consultar la red
+            if _dates_differ(get_purchase(session, kind, lot_id, changes.version), changes):
                 fx = fx_rate_for(session, changes.buy_date)
 
-    warning = None
-    with write_session() as session:
-        record = get_purchase(session, kind, item_id, changes.version)
-        if kind == "crypto":
-            record.amount = _resent(changes.amount, record.amount)
-            asset_changed, warning = _edit_crypto(record, changes, fx)
-        else:
-            record.amount = whole_units(changes.amount)
-            record.buy_price = _resent(changes.buy_price, record.buy_price)
-            asset_changed = _edit_skin(record, changes)
-        if "fee_eur" in changes.model_fields_set:
-            record.fee_eur = _resent(changes.fee_eur or Decimal(0), record.fee_eur)
-    if asset_changed:
-        refresh_price(kind, item_id)
+    with write_session(portfolio_id) as session:
+        before = get_purchase(session, kind, lot_id, changes.version)
+        edited, warning = _edited_coin(before, changes, fx, current_fx) if kind == "crypto" else (_edited_skin(before, changes), None)
+        edited = _edited_units(before, edited, changes)
+        if edited == before.data:
+            return warning
+        correction = _correction(edited)
+        if not changes.confirm_sales_change:
+            _confirm([sales_change(before, preview(session, correction), current_fx)])
+        after = record(session, correction)
+    if asset_key(after) != asset_key(before):
+        refresh_price(after)
     return warning
 
 
-def _resent(sent: Decimal, saved: Optional[Number]) -> Number:
-    """El valor guardado si la página devuelve el mismo que recibió, que puede tener menos cifras."""
-    return saved if saved is not None and same_when_sent(sent, saved) else sent
-
-
-def delete_purchase(kind: str, item_id: int, version: str) -> None:
-    with write_session() as session:
-        session.delete(get_purchase(session, kind, item_id, version))
-
-
-def set_buy_dates(changes: list[FechaCompra]) -> DatesSaved:
+def set_buy_dates(portfolio_id: int, changes: FechasCompra) -> DatesSaved:
     """Pone fecha a varias compras de cripto y recalcula su coste en EUR con el cambio de cada día."""
-    wanted = {change.id: change for change in changes}
+    wanted = {change.id: change for change in changes.fechas}
     days = {change.buy_date for change in wanted.values()}
     # Antes de bloquear la base: puede consultar la red
     rates = past_fx_rates(days)
-    with SessionLocal() as session:
+    with portfolio_session(portfolio_id) as session:
         fx = {day: fx_rate_for(session, day, rates) for day in days}
-        current_rate = get_usd_to_eur_rate(session)
+        current_fx = get_usd_to_eur_rate(session)
 
-    with write_session() as session:
-        records = session.query(CryptoInvestment).filter(CryptoInvestment.id.in_(wanted)).all()
-        if len(records) != len(wanted):
+    with write_session(portfolio_id) as session:
+        lots = [lot for lot in held(load_lots(session)) if lot.id in wanted and lot.asset_type == "crypto"]
+        if len(lots) != len(wanted):
             raise NotFound("Alguna de las compras ya no existe. Recarga la página e inténtalo de nuevo.")
-        if any(c.version != wanted[c.id].version for c in records):
+        if any(lot.version != wanted[lot.id].version for lot in lots):
             raise Conflict(
                 "Alguna de las compras ha cambiado desde que se cargó la página. "
                 "No se ha guardado ninguna fecha: revisa la lista e inténtalo de nuevo."
             )
-
-        def cost() -> Decimal:
-            return sum((crypto_buy_price_eur(c, current_rate) * c.amount for c in records), Decimal(0))
-
-        before = cost()
-        without_rate = 0
-        for c in records:
-            day = wanted[c.id].buy_date
-            if _set_buy_date(c, day, *fx[day]):
-                without_rate += 1
-        return DatesSaved(len(wanted), without_rate, cost() - before)
-
-
-def _set_buy_date(record: CryptoInvestment, day: date, fx_rate: Decimal, estimated: bool) -> Optional[str]:
-    """Guarda la fecha de compra y el cambio de ese día. Retorna un aviso si no se pudo consultar."""
-    warning = fx_warning(estimated, day)
-    # Sin cambio histórico disponible se mantiene el que ya tenía la posición
-    if not estimated or record.buy_fx_rate is None:
-        record.buy_fx_rate = fx_rate
-    else:
-        warning = "No se pudo consultar el cambio USD/EUR de esa fecha: se mantiene el anterior."
-    # Lo pagado en euros no cambia con la fecha: se ajusta su equivalente en dólares
-    if record.paid_price_eur is not None:
-        record.buy_price = usd_price(record.paid_price_eur, record.buy_fx_rate)
-    record.buy_fx_estimated = estimated
-    record.buy_date = day.isoformat()
-    return warning
+        corrections = [_correction(_dated(lot.data, wanted[lot.id].buy_date, fx[wanted[lot.id].buy_date])) for lot in lots]
+        dated = [preview(session, correction) for correction in corrections]
+        if not changes.confirm_sales_change:
+            _confirm(sales_change(before, after, current_fx) for before, after in zip(lots, dated))
+        for correction in corrections:
+            record(session, correction)
+    return DatesSaved(
+        count=len(lots),
+        without_rate=sum(lot.buy_fx_estimated for lot in dated),
+        cost_change_eur=sum(((after.cost_eur(current_fx) - before.cost_eur(current_fx)) * before.amount
+                             for before, after in zip(lots, dated)), Decimal(0)),
+    )
 
 
-def _dates_differ(record: CryptoInvestment, changes: EditarInversion) -> bool:
+def _confirm(changes: Iterable[Optional[SalesChange]]) -> None:
+    changes = [change for change in changes if change]
+    if not changes:
+        return
+    raise NeedsConfirmation(
+        "Este cambio modifica el beneficio de ventas ya registradas. No se ha guardado: hay que confirmarlo.",
+        code="confirm_sales_change",
+        sales=sum(c.count for c in changes),
+        pnl_before_eur=sum((c.before for c in changes), Decimal(0)),
+        pnl_after_eur=sum((c.after for c in changes), Decimal(0)),
+    )
+
+
+def _correction(edited: Movement) -> Movement:
+    return replace(edited, **stamp(), kind="correction", target_id=edited.id, origin="user", external_id=None)
+
+
+def _edited_units(lot: Lot, edited: Movement, changes: EditarInversion) -> Movement:
+    """El formulario enseña lo que queda de la compra; el libro guarda la compra entera."""
+    if lot.asset_type == "skin":
+        whole_units(changes.amount)
+    fee_eur = (changes.fee_eur or Decimal(0)) if "fee_eur" in changes.model_fields_set else lot.fee_eur
+    quantity, fee_eur = whole_purchase(lot, changes.amount, fee_eur)
+    return replace(edited, quantity=quantity, fee_eur=fee_eur)
+
+
+def _dated(data: Movement, day: date, fx: Fx) -> Movement:
+    """La compra con esa fecha y el cambio de ese día. Si no se pudo consultar, mantiene el que ya tenía."""
+    rate = data.fx_rate if fx.estimated and data.fx_rate else fx.rate
+    return replace(data, operation_on=day.isoformat(), fx_rate=rate, fx_source=fx.source)
+
+
+def _dates_differ(lot: Lot, changes: EditarInversion) -> bool:
     """True si hay que guardar la fecha: es otra o el cambio de ese día quedó pendiente."""
     new_date = changes.buy_date.isoformat() if changes.buy_date else None
-    return new_date != record.buy_date or (new_date is not None and bool(record.buy_fx_estimated))
+    return new_date != lot.buy_date or (new_date is not None and lot.buy_fx_estimated)
 
 
-def _edit_crypto(
-    record: CryptoInvestment, changes: EditarInversion, fx: Optional[tuple[Decimal, bool]]
-) -> tuple[bool, Optional[str]]:
-    """Aplica los cambios y retorna (cambió_el_activo, aviso). fx es el cambio de la nueva fecha, si la hay."""
-    asset_changed = False
-    symbol = (changes.symbol or "").strip().upper()
-    if symbol and symbol != record.symbol:
-        record.symbol = symbol
-        asset_changed = True
-    coin_id = (changes.coin_id or "").strip().lower()
-    if coin_id and coin_id != record.coin_id:
-        record.coin_id = coin_id
-        asset_changed = True
-
+def _edited_coin(lot: Lot, changes: EditarInversion, fx: Optional[Fx], current_fx: Decimal) -> tuple[Movement, Optional[str]]:
+    """La compra con los cambios y un aviso. fx es el cambio de la nueva fecha, si la hay."""
+    data = replace(
+        lot.data,
+        symbol=(changes.symbol or "").strip().upper() or lot.symbol,
+        coin_id=(changes.coin_id or "").strip().lower() or lot.coin_id,
+    )
     # El formulario reenvía el precio en USD aunque no se haya tocado
-    if not same_when_sent(changes.buy_price, record.buy_price):
-        record.buy_price = changes.buy_price
-        record.paid_price_eur = None
-
-    warning = None
-    if "buy_date" in changes.model_fields_set and _dates_differ(record, changes):
-        if changes.buy_date is None:
-            # Se conserva el último cambio, pero pasa a ser una estimación
-            record.buy_date = None
-            record.buy_fx_estimated = True
-        else:
-            warning = _set_buy_date(record, changes.buy_date, *fx)
-
-    if asset_changed:
-        record.coingecko_id = None
-        record.last_price_usd = None
-        record.last_price_eur = None
-        record.prices_updated_at = None
-    return asset_changed, warning
+    if not same_when_sent(changes.buy_price, lot.buy_price_at(current_fx)):
+        data = replace(data, unit_price=changes.buy_price, currency="USD")
+    if "buy_date" not in changes.model_fields_set or not _dates_differ(lot, changes):
+        return data, None
+    if changes.buy_date is None:
+        # Se conserva el último cambio, pero pasa a ser una estimación
+        return replace(data, operation_on=None, fx_source="estimated"), None
+    warning = fx_warning(fx, changes.buy_date)
+    if warning and data.fx_rate:
+        warning = "No se pudo consultar el cambio USD/EUR de esa fecha: se mantiene el anterior."
+    return _dated(data, changes.buy_date, fx), warning
 
 
-def _edit_skin(record: SkinInvestment, changes: EditarInversion) -> bool:
-    """Aplica los cambios y retorna si el artículo es otro."""
-    previous = resolve_exact_market_hash_name(record)
+def _edited_skin(lot: Lot, changes: EditarInversion) -> Movement:
     sent = changes.model_fields_set
-
+    data = lot.data
+    if not same_when_sent(changes.buy_price, lot.buy_price):
+        data = replace(data, unit_price=changes.buy_price)
     if changes.market_hash_name and changes.market_hash_name.strip():
-        record.market_hash_name = changes.market_hash_name.strip()
+        data = replace(data, market_hash_name=changes.market_hash_name.strip())
     if "wear" in sent:
-        record.wear = (changes.wear or "").strip() or None
+        data = replace(data, wear=(changes.wear or "").strip() or None)
     if "float_value" in sent:
-        record.float_value = changes.float_value
+        data = replace(data, float_value=changes.float_value)
     if "buy_date" in sent:
-        record.buy_date = changes.buy_date.isoformat() if changes.buy_date else None
-
-    if resolve_exact_market_hash_name(record) == previous:
-        return False
-    record.last_csfloat_price = None
-    record.last_steam_price = None
-    record.last_skinport_price = None
-    record.external_prices_json = None
-    record.pending_prices_json = None
-    record.price_dates_json = None
-    record.prices_updated_at = None
-    return True
+        data = replace(data, operation_on=changes.buy_date.isoformat() if changes.buy_date else None)
+    return data

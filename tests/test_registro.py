@@ -10,13 +10,13 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from tests.base import AppTestCase  # primero: elige la base de datos temporal
+from tests.base import AppTestCase, clear_tables, private_session  # primero: elige la base de datos temporal
 
 from sqlalchemy.exc import IntegrityError
 
 import api_manager
 import main
-from database import PortfolioSnapshot, SessionLocal, SkinInvestment
+from database import MovementRow, PortfolioSnapshot, Quote
 from registro import LOG_NAME, log, start_logging, stop_logging
 from services import portfolio_service as ps
 
@@ -27,7 +27,7 @@ CASE = "Revolution Case"
 class RefreshIsolationTests(AppTestCase):
     def test_empieza_por_las_que_llevan_mas_tiempo_sin_precio(self):
         for name, day in (("Reciente", 20), ("Antigua", 1), ("Media", 10)):
-            self.skin(market_hash_name=name, prices_updated_at=datetime(2020, 1, day))
+            self.skin(market_hash_name=name, updated_at=datetime(2020, 1, day))
         ps.refresh_skin_prices(force=True)
         asked = [url.split("market_hash_name=")[1].split("&")[0] for source, url in self.net.urls if source == "CSFloat"]
         self.assertEqual(asked, ["Antigua", "Media", "Reciente"])
@@ -42,12 +42,11 @@ class RefreshIsolationTests(AppTestCase):
 
     def refresh(self, order):
         """Actualiza las dos skins; el refresco las consulta en el orden indicado."""
-        with SessionLocal.begin() as s:
-            s.query(SkinInvestment).delete()
+        clear_tables(MovementRow, Quote)
         ids = {name: self.skin(market_hash_name=name) for name in order}
         ps.api_client = api_manager.APIManager()
         ps.refresh_skin_prices(force=True)
-        return {name: self.get(SkinInvestment, i).last_csfloat_price for name, i in ids.items()}
+        return {name: self.quote(i).csfloat_price for name, i in ids.items()}
 
     def test_un_nombre_con_estrella_no_impide_actualizar_las_skins(self):
         for status, order in itertools.product((500, 429), ((KNIFE, CASE), (CASE, KNIFE))):
@@ -114,7 +113,7 @@ class LogPrivacyTests(AppTestCase):
 
     def test_sin_importes_ni_cantidades(self):
         self.net.csfloat, self.net.steam = 123456, 500
-        self.skin(market_hash_name=KNIFE, amount=7, last_csfloat_price=98765.43)
+        self.skin(market_hash_name=KNIFE, amount=7, csfloat_price=98765.43)
         self.crypto(amount=31.4159, buy_price=27182.8)
         with self.assertLogs(LOG_NAME, "DEBUG") as logs:
             ps.refresh_skin_prices(force=True)
@@ -124,7 +123,7 @@ class LogPrivacyTests(AppTestCase):
             self.assertNotIn(secret, text)
 
     def test_un_error_de_la_base_no_incluye_los_datos(self):
-        with SessionLocal() as s, self.assertRaises(IntegrityError) as failure:
+        with private_session() as s, self.assertRaises(IntegrityError) as failure:
             s.add(PortfolioSnapshot(date=None, total_value_eur=98765.43, total_invested_eur=1, crypto_value_eur=1,
                                     skins_value_eur=1))
             s.flush()

@@ -19,3 +19,11 @@ class NotFound(OperationError):
 
 class Conflict(OperationError):
     """Existe, pero no está como esperaba quien lo pide."""
+
+
+class NeedsConfirmation(OperationError):
+    """Se puede hacer, pero cambia algo que el usuario debe ver antes. details: los datos para enseñárselo."""
+
+    def __init__(self, message: str, code: str, **details):
+        super().__init__(message)
+        self.code, self.details = code, details

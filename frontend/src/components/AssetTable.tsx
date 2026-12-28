@@ -18,7 +18,7 @@ import { StalePriceMark } from './StalePriceMark';
 
 /** Lo que la tabla necesita saber de cada posición guardada. */
 interface AssetItem {
-  id: number;
+  id: string;
   buy_date: string | null;
   price_stale: boolean;
   prices_updated_at: string | null;
@@ -183,7 +183,7 @@ export function AssetTable<Item extends AssetItem, Row extends AssetRow<Item>>({
 
   const groups = new Map<string, Item[]>();
   for (const item of visible) {
-    const key = isGrouped ? groupKey(item) : String(item.id);
+    const key = isGrouped ? groupKey(item) : item.id;
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
   const rows = [...groups].map(([key, lots]) => ({ key, row: buildRow(lots) }));

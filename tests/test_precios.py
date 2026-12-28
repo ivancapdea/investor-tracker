@@ -2,10 +2,11 @@
 import json
 from datetime import datetime, timedelta
 
-from tests.base import AppTestCase  # primero: elige la base de datos temporal
+from tests.base import AppTestCase, clear_tables, private_session  # primero: elige la base de datos temporal
 
 import api_manager
-from database import AlertEvent, PriceAlert, PriceHistory, SessionLocal, SkinInvestment
+from database import AlertEvent, MovementRow, PriceAlert, PriceHistory, Quote, SessionLocal
+from dominio.activos import AssetKey
 from services import alerts, portfolio_service as ps
 
 
@@ -24,7 +25,7 @@ class SkinPriceTestCase(AppTestCase):
     def forward(self, minutes):
         """Adelanta el reloj: las lecturas pendientes se anotaron hace ese tiempo."""
         with SessionLocal.begin() as s:
-            for row in s.query(SkinInvestment).filter(SkinInvestment.pending_prices_json.isnot(None)):
+            for row in s.query(Quote).filter(Quote.pending_prices_json.isnot(None)):
                 pending = json.loads(row.pending_prices_json)
                 for reading in pending.values():
                     reading["first_seen"] -= minutes * 60
@@ -41,33 +42,33 @@ class SkinPriceTestCase(AppTestCase):
 
 class AbsurdPriceTests(SkinPriceTestCase):
     def test_un_anuncio_absurdo_no_cambia_valor_historico_ni_alertas(self):
-        item = self.skin(last_csfloat_price=1, last_steam_price=1.2, prices_updated_at=datetime.utcnow())
+        item = self.skin(csfloat_price=1, steam_price=1.2, updated_at=datetime.utcnow())
         self.add(PriceAlert, asset_type="skin", asset_key="Caja", asset_name="Caja", direction="up", target_eur=50)
         for minutes in (0, 31, 600):  # repetirlo no lo confirma: sigue siendo el mismo anuncio
             self.read(csfloat=9000, steam=1.2, minutes=minutes)
             alerts.check_alerts()
             self.assertEqual(self.value(item), (1, "csfloat"))
         self.assertEqual(self.history(), [])
-        with SessionLocal() as s:
+        with private_session() as s:
             self.assertEqual(s.query(AlertEvent).count(), 0)
             self.assertEqual(s.query(PriceAlert).count(), 1)
 
     def test_una_subida_real_entra_si_otro_mercado_la_confirma(self):
-        item = self.skin(last_csfloat_price=1, last_steam_price=1.2)
+        item = self.skin(csfloat_price=1, steam_price=1.2)
         self.read(csfloat=9, steam=11)
         self.assertEqual(self.value(item), (9, "csfloat"))
         self.assertEqual(self.history(), [(9, "csfloat")])
-        self.assertIsNone(self.get(SkinInvestment, item).pending_prices_json)
+        self.assertIsNone(self.quote(item).pending_prices_json)
 
     def test_sin_otro_mercado_una_subida_se_confirma_al_repetirse(self):
-        item = self.skin(last_csfloat_price=1)
+        item = self.skin(csfloat_price=1)
         self.read(csfloat=9)
         self.assertEqual(self.value(item), (1, "csfloat"))
         self.read(csfloat=9.5, minutes=31)
         self.assertEqual(self.value(item), (9.5, "csfloat"))
 
     def test_una_caida_tampoco_se_confirma_contra_otro_mercado(self):
-        item = self.skin(last_csfloat_price=100, last_steam_price=120)
+        item = self.skin(csfloat_price=100, steam_price=120)
         for minutes in (0, 31):
             self.read(csfloat=0.9, steam=120, minutes=minutes)
             self.assertEqual(self.value(item), (100, "csfloat"))
@@ -79,7 +80,7 @@ class AbsurdPriceTests(SkinPriceTestCase):
         self.read(csfloat=9000, steam=1.2)
         self.assertEqual(self.value(item), (1.2, "steam"))
         self.assertEqual(self.history(), [(1.2, "steam")])
-        self.assertIsNone(self.get(SkinInvestment, item).last_csfloat_price)
+        self.assertIsNone(self.quote(item).csfloat_price)
 
     def test_la_primera_lectura_barata_se_descarta_si_dos_mercados_la_desmienten(self):
         item = self.skin()
@@ -92,17 +93,17 @@ class AbsurdPriceTests(SkinPriceTestCase):
         self.assertEqual(self.value(item), (9, "csfloat"))
 
     def test_los_demas_mercados_tambien_se_comprueban(self):
-        for market, reading in (("last_steam_price", {"steam": 9000}), ("last_skinport_price", {"skinport": 9000})):
-            with self.subTest(market), SessionLocal.begin() as s:
-                s.query(SkinInvestment).delete()
-            item = self.skin(last_steam_price=1.2, last_skinport_price=1, external_prices_json='{"Skinport": 1}')
-            before = getattr(self.get(SkinInvestment, item), market)
+        for market, reading in (("steam_price", {"steam": 9000}), ("skinport_price", {"skinport": 9000})):
+            with self.subTest(market):
+                clear_tables(MovementRow, Quote)
+            item = self.skin(steam_price=1.2, skinport_price=1, external_prices_json='{"Skinport": 1}')
+            before = getattr(self.quote(item), market)
             self.read(csfloat=1.1, **reading)
-            self.assertEqual(getattr(self.get(SkinInvestment, item), market), before)
+            self.assertEqual(getattr(self.quote(item), market), before)
 
 
     def test_una_lectura_guardada_en_memoria_no_se_confirma_a_si_misma(self):
-        item = self.skin(last_csfloat_price=10)
+        item = self.skin(csfloat_price=10)
         self.read(csfloat=1000)
         ps.api_client.csfloat_cache["Caja"]["timestamp"] -= 1860
         self.forward(31)
@@ -121,7 +122,7 @@ class ExpiredPriceTests(SkinPriceTestCase):
         now = datetime.utcnow()
         dates = {"csfloat": csfloat_days, "steam": steam_days}
         dates = {k: (now - timedelta(days=d)).isoformat() for k, d in dates.items() if d is not None}
-        return self.skin(**{"last_csfloat_price": 100, "last_steam_price": 50, "prices_updated_at": now,
+        return self.skin(**{"csfloat_price": 100, "steam_price": 50, "updated_at": now,
                             "price_dates_json": json.dumps(dates), **values})
 
     def test_un_precio_antiguo_de_csfloat_deja_paso_a_uno_actual(self):
@@ -129,7 +130,7 @@ class ExpiredPriceTests(SkinPriceTestCase):
         self.read(steam=50)
         self.assertEqual(self.value(item), (50, "steam"))
         self.assertEqual(self.history(), [(50, "steam")])
-        self.assertEqual(self.get(SkinInvestment, item).last_csfloat_price, 100)  # se conserva por si es el único
+        self.assertEqual(self.quote(item).csfloat_price, 100)  # se conserva por si es el único
 
     def test_el_plazo_es_de_siete_dias(self):
         self.assertEqual(self.value(self.dated(csfloat_days=6.9, steam_days=0)), (100, "csfloat"))
@@ -137,7 +138,7 @@ class ExpiredPriceTests(SkinPriceTestCase):
 
     def test_si_no_hay_otro_precio_reciente_se_mantiene(self):
         self.assertEqual(self.value(self.dated(csfloat_days=60, steam_days=30)), (100, "csfloat"))
-        self.assertEqual(self.value(self.dated(csfloat_days=60, last_steam_price=None)), (100, "csfloat"))
+        self.assertEqual(self.value(self.dated(csfloat_days=60, steam_price=None)), (100, "csfloat"))
 
     def test_una_respuesta_antigua_de_steamwebapi_no_es_un_precio_reciente(self):
         item = self.dated(csfloat_days=8, steam_days=8)
@@ -163,16 +164,16 @@ class ExpiredPriceTests(SkinPriceTestCase):
         self.assertEqual(self.value(item), (50, "steam"))
 
     def test_sin_fecha_el_plazo_empieza_con_el_primer_refresco(self):
-        item = self.skin(last_csfloat_price=100, last_steam_price=50, prices_updated_at=datetime(2020, 1, 1))
+        item = self.skin(csfloat_price=100, steam_price=50, updated_at=datetime(2020, 1, 1))
         self.read(steam=50)
         self.assertEqual(self.value(item), (100, "csfloat"))
-        started = self.get(SkinInvestment, item).price_dates["csfloat"]
+        started = self.quote(item).price_dates["csfloat"]
         self.assertLess(datetime.utcnow() - started, timedelta(minutes=1))
         self.read(steam=50)
-        self.assertEqual(self.get(SkinInvestment, item).price_dates["csfloat"], started)
+        self.assertEqual(self.quote(item).price_dates["csfloat"], started)
 
     def test_un_precio_antiguo_de_otro_mercado_no_desmiente_una_lectura(self):
-        item = self.dated(csfloat_days=0, steam_days=30, last_csfloat_price=10, last_steam_price=11)
+        item = self.dated(csfloat_days=0, steam_days=30, csfloat_price=10, steam_price=11)
         self.read(csfloat=90)
         self.assertEqual(self.value(item), (10, "csfloat"))
         self.read(csfloat=90, minutes=31)
@@ -182,18 +183,16 @@ class ExpiredPriceTests(SkinPriceTestCase):
         item = self.dated(csfloat_days=60)
         self.client.put(f"/api/inversiones/skin/{item}", json={"amount": 1, "buy_price": 1, "market_hash_name": "Otra"})
         self.wait_idle()
-        self.assertEqual(self.get(SkinInvestment, item).price_dates, {})
+        self.assertEqual(self.quote(item).price_dates, {})
 
     def test_la_copia_conserva_las_fechas(self):
         item = self.dated(csfloat_days=60, steam_days=0)
-        dates = self.get(SkinInvestment, item).price_dates
+        dates = self.quote(item).price_dates
         copy = self.client.get("/api/export/json").json()
+        clear_tables(MovementRow, Quote)
         self.assertEqual(self.client.post("/api/import/json", json=copy).status_code, 200)
-        self.assertEqual(self.get(SkinInvestment, item).price_dates, dates)
+        self.assertEqual(self.quote(item).price_dates, dates)
         self.assertEqual(self.value(item), (50, "steam"))
-        del copy["skin_investments"][0]["price_dates"]  # copia anterior a las fechas
-        self.assertEqual(self.client.post("/api/import/json", json=copy).status_code, 200)
-        self.assertEqual(self.value(item), (100, "csfloat"))
 
 
 class SeveralLotsTests(SkinPriceTestCase):
@@ -201,48 +200,35 @@ class SeveralLotsTests(SkinPriceTestCase):
 
     def dated(self, days, **values):
         moment = datetime.utcnow() - timedelta(days=days)
-        markets = {"last_csfloat_price": "csfloat", "last_steam_price": "steam"}
+        markets = {"csfloat_price": "csfloat", "steam_price": "steam"}
         dates = {market: moment.isoformat() for field, market in markets.items() if field in values}
-        return self.skin(**{"prices_updated_at": moment, "price_dates_json": json.dumps(dates), **values})
+        return self.skin(**{"updated_at": moment, "price_dates_json": json.dumps(dates), **values})
 
     def test_una_compra_nueva_no_borra_la_referencia_de_la_anterior(self):
         for order in ((0, None), (None, 0)):
-            with self.subTest(order), SessionLocal.begin() as s:
-                s.query(SkinInvestment).delete()
-            lots = [self.skin() if days is None else self.dated(days, last_csfloat_price=100, last_steam_price=110)
+            with self.subTest(order):
+                clear_tables(MovementRow, Quote)
+            lots = [self.skin() if days is None else self.dated(days, csfloat_price=100, steam_price=110)
                     for days in order]
             self.read(csfloat=0.9)
             self.assertEqual([self.value(item)[0] for item in lots], [100, 100])
 
     def test_al_consultar_solo_la_compra_nueva_tambien_cuenta_lo_guardado(self):
-        old = self.dated(0, last_csfloat_price=100, last_steam_price=110)
+        old = self.dated(0, csfloat_price=100, steam_price=110)
         ps.api_client = api_manager.APIManager()
         self.net.csfloat = 100  # 0,90 €
         new = self.post(tipo="skin", market_hash_name="Caja", amount=1, buy_price=90).json()["id"]
         self.assertEqual([self.value(item)[0] for item in (old, new)], [100, 100])
 
-    def test_se_queda_con_el_dato_mas_reciente_de_cada_mercado(self):
-        lots = [
-            self.dated(3, last_csfloat_price=10, last_steam_price=20),
-            self.dated(1, last_csfloat_price=11),
-            self.dated(5, last_csfloat_price=12, last_steam_price=25),
-        ]
-        for order in (lots, lots[::-1]):
-            self.read()
-            for item in order:
-                s = self.get(SkinInvestment, item)
-                self.assertEqual((s.last_csfloat_price, s.last_steam_price), (11, 20))
-                self.assertEqual({(datetime.utcnow() - d).days for d in s.price_dates.values()}, {1, 3})
-
     def test_una_compra_nueva_sin_red_usa_el_precio_conocido(self):
         moment = datetime.utcnow() - timedelta(hours=1)
-        self.dated(0, last_csfloat_price=100, prices_updated_at=moment)
+        self.dated(0, csfloat_price=100, updated_at=moment)
         new = self.post(tipo="skin", market_hash_name="Caja", amount=1, buy_price=90).json()["id"]
         self.assertEqual(self.value(new), (100, "csfloat"))
-        self.assertEqual(self.get(SkinInvestment, new).prices_updated_at, moment)
+        self.assertEqual(self.quote(new).updated_at, moment)
 
     def test_un_refresco_lento_no_pisa_otro_mas_reciente(self):
-        item = self.dated(1, last_csfloat_price=10)
+        item = self.dated(1, csfloat_price=10)
         ps.api_client = client = api_manager.APIManager()
         query = client.get_unified_skin_prices
 
@@ -250,21 +236,21 @@ class SeveralLotsTests(SkinPriceTestCase):
             prices = query(names, known)  # no responde nadie: conserva los 10 €
             client.get_unified_skin_prices = query
             self.net.csfloat = 12 / 0.9 * 100
-            ps.refresh_skin_prices(ids=[item], force=True)  # otro refresco empieza después y acaba antes
+            ps.refresh_skin_prices(keys=[AssetKey("skin", "Caja")], force=True)  # otro refresco empieza después y acaba antes
             return prices
 
         client.get_unified_skin_prices = slow
         ps.refresh_skin_prices(force=True)
         self.assertEqual(self.value(item), (12, "csfloat"))
-        s = self.get(SkinInvestment, item)
+        s = self.quote(item)
         self.assertLess(datetime.utcnow() - s.price_dates["csfloat"], timedelta(minutes=1))
-        self.assertLess(datetime.utcnow() - s.prices_updated_at, timedelta(minutes=1))
+        self.assertLess(datetime.utcnow() - s.updated_at, timedelta(minutes=1))
 
     def test_todas_las_compras_valen_lo_mismo(self):
-        lots = [self.dated(0, last_csfloat_price=10), self.dated(0, last_csfloat_price=10)]
+        lots = [self.dated(0, csfloat_price=10), self.dated(0, csfloat_price=10)]
         self.net.csfloat = 1200  # 10,80 €
         ps.api_client = api_manager.APIManager()
-        ps.refresh_skin_prices(ids=[lots[0]])
+        ps.refresh_skin_prices(keys=[AssetKey("skin", "Caja")])
         self.assertEqual([self.value(item)[0] for item in lots], [10.8, 10.8])
 
 
@@ -280,16 +266,16 @@ class DayChangeTests(SkinPriceTestCase):
 
     def test_cambiar_de_mercado_no_es_una_bajada(self):
         self.reference(100, "steam", steam=100)
-        self.skin(last_csfloat_price=78, last_steam_price=100, prices_updated_at=datetime.utcnow())
+        self.skin(csfloat_price=78, steam_price=100, updated_at=datetime.utcnow())
         self.assertIsNone(self.previous())
 
     def test_el_mismo_mercado_si_se_compara(self):
         self.reference(100, "csfloat", steam=120)
-        self.skin(last_csfloat_price=78, last_steam_price=100, prices_updated_at=datetime.utcnow())
+        self.skin(csfloat_price=78, steam_price=100, updated_at=datetime.utcnow())
         self.assertEqual(self.previous(), 100)
 
     def test_una_compra_posterior_se_compara_con_lo_pagado(self):
         self.reference(100, "steam", steam=100)
-        self.skin(last_csfloat_price=78, buy_price=70, buy_date=f"{datetime.utcnow():%Y-%m-%d}",
-                  prices_updated_at=datetime.utcnow())
+        self.skin(csfloat_price=78, buy_price=70, buy_date=f"{datetime.utcnow():%Y-%m-%d}",
+                  updated_at=datetime.utcnow())
         self.assertEqual(self.previous(), 70)
