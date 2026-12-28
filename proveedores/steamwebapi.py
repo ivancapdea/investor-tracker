@@ -31,7 +31,7 @@ class SteamWebApi(Provider):
         if known:
             return known.value
         reply = self._get(
-            f"{ITEM_URL}?market_hash_name={urllib.parse.quote(name)}&markets={MARKETS}&key={self.api_key}", name
+            f"{ITEM_URL}?market_hash_name={urllib.parse.quote(name)}&markets={MARKETS}&key={urllib.parse.quote(self.api_key, safe='')}", name
         )
         if isinstance(reply.data, dict):
             now = datetime.utcnow()
@@ -44,7 +44,10 @@ class SteamWebApi(Provider):
         return self.memory.last(name) or {}
 
     def _read(self, data: dict, now: datetime) -> dict[str, Price]:
-        currency = "USD" if str(data.get("currency", "USD")).upper() == "USD" else "EUR"
+        currency = str(data.get("currency") or "USD").upper()
+        if currency not in ("USD", "EUR"):
+            log.warning("[Steamwebapi] Precio en %s: no se usa, solo se convierten dólares.", currency)
+            return {}
         found: dict[str, Price] = {}
 
         def add(market: str, raw: Any) -> None:
@@ -55,12 +58,12 @@ class SteamWebApi(Provider):
         add("steam", next((data[f] for f in STEAM_FIELDS if data.get(f)), None))
 
         # Según el plan, los demás mercados vienen en uno u otro de estos campos
-        others = dict(data["pricereal"]) if isinstance(data.get("pricereal"), dict) else {}
+        others = list(data["pricereal"].items()) if isinstance(data.get("pricereal"), dict) else []
         markets = data.get("markets") or data.get("marketplaces") or data.get("sellers")
         if isinstance(markets, dict):
-            others |= {key: value.get("price") if isinstance(value, dict) else value for key, value in markets.items()}
-        others |= {key.removeprefix("pricereal_"): value for key, value in data.items() if key.startswith("pricereal_")}
-        for key, value in others.items():
+            others += [(key, value.get("price") if isinstance(value, dict) else value) for key, value in markets.items()]
+        others += [(key.removeprefix("pricereal_"), value) for key, value in data.items() if key.startswith("pricereal_")]
+        for key, value in others:
             market = canonical_market_name(key)
             if key and not is_excluded_market(key) and not is_excluded_market(market):
                 add(market, value)

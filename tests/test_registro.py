@@ -57,10 +57,10 @@ class RefreshIsolationTests(AppTestCase):
     def test_el_fallo_de_una_skin_no_afecta_a_las_demas(self):
         real = CSFloat.price
 
-        def price(client, name):
+        def price(client, name, *args):
             if name == KNIFE:
                 raise ValueError("respuesta inesperada")
-            return real(client, name)
+            return real(client, name, *args)
 
         with mock.patch.object(CSFloat, "price", price):
             for order in ((KNIFE, CASE), (CASE, KNIFE)):

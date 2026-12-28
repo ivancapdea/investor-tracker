@@ -18,14 +18,17 @@ class CSFloat(Provider):
         super().__init__(*args, **options)
         self.api_key = api_key
         self.memory: Memory[Price] = Memory()
-        self.is_limited = False  # pide que no se le consulte más; hasta el siguiente refresco
+        self.limited_at = datetime.min  # cuándo pidió que no se le consultara más
 
-    def price(self, name: str) -> Optional[Price]:
-        """Si no responde, el último que dio. None si no hay ninguno a la venta."""
+    def price(self, name: str, since: datetime = datetime.max) -> Optional[Price]:
+        """
+        Si no responde, el último que dio. None si no hay ninguno a la venta.
+        since: comienzo del refresco; si durante él ha pedido que no se le consulte más, no se le consulta.
+        """
         known = self.memory.fresh(name)
         if known:
             return known.value
-        if self.is_limited:
+        if self.limited_at >= since:
             return self.memory.last(name)
 
         # Sin estos filtros devuelve primero subastas, cuya puja no es un precio de venta
@@ -42,13 +45,13 @@ class CSFloat(Provider):
     def _check_limit(self, reply: Reply, name: str) -> None:
         if reply.status == 429:
             log.warning("[CSFloat] HTTP 429 para '%s': no se consulta más en este ciclo.", name)
-            self.is_limited = True
+            self.limited_at = datetime.utcnow()
             return
         self._warn(reply, name)
         remaining = str(reply.headers.get("X-RateLimit-Remaining", ""))
         if remaining.isdecimal() and int(remaining) <= 1:
             log.info("[CSFloat] Límite de peticiones casi agotado: no se consulta más en este ciclo.")
-            self.is_limited = True
+            self.limited_at = datetime.utcnow()
 
     def daily(self, name: str) -> DailyPrices:
         """Precio medio de las ventas de cada día; faltan los días sin ventas."""

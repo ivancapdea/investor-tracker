@@ -17,11 +17,14 @@ class Steam(Provider):
     def __init__(self, *args, **options):
         super().__init__(*args, **options)
         self.memory: Memory[Price] = Memory()
-        self.is_limited = False  # pide que no se le consulte más; hasta el siguiente refresco
+        self.limited_at = datetime.min  # cuándo pidió que no se le consultara más
 
-    def price(self, name: str) -> Optional[Price]:
-        """Si no responde, el último que dio. None si no lo hay o si ha pedido que no se le consulte más."""
-        if self.is_limited:
+    def price(self, name: str, since: datetime = datetime.max) -> Optional[Price]:
+        """
+        Si no responde, el último que dio. None si no lo hay.
+        since: comienzo del refresco; si durante él ha pedido que no se le consulte más, devuelve None sin consultarle.
+        """
+        if self.limited_at >= since:
             return None
         known = self.memory.fresh(name)
         if known:
@@ -35,7 +38,7 @@ class Steam(Provider):
             return self.memory.save(name, None if amount is None else Price(amount, "EUR", self.id, now), now)
         if reply.status == 429:
             log.warning("[Steam Market] HTTP 429 para '%s': no se consulta más en este ciclo.", name)
-            self.is_limited = True
+            self.limited_at = datetime.utcnow()
         else:
             self._warn(reply, name)
         return self.memory.last(name)

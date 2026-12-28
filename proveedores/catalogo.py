@@ -20,7 +20,11 @@ class Catalog(Provider):
             if self.items and datetime.utcnow() - self.at < FRESH_FOR:
                 return
             reply = self._download()
-            items = self._read(reply.data)
+            try:
+                items = self._read(reply.data)
+            except Exception:  # no debe dejar sin precio en los demás mercados
+                log.exception("[%s] Catálogo con un formato inesperado", self.name)
+                return
             if items is None:
                 self._warn(reply)
                 return

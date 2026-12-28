@@ -2,7 +2,7 @@
 from typing import Any, Optional
 
 from proveedores.catalogo import Catalog
-from proveedores.cliente import Price, Reply
+from proveedores.cliente import Price, Reply, positive
 
 PRICES_URL = "https://api.waxpeer.com/v1/prices?game=csgo"
 
@@ -17,7 +17,7 @@ class Waxpeer(Catalog):
         """Los precios vienen en milésimas de dólar."""
         if not isinstance(data, dict):
             return None
-        return {i["name"]: i["min"] / 1000 for i in data.get("items", []) if i.get("name") and i.get("min") and i["min"] > 0}
+        return {i["name"]: positive(i.get("min")) / 1000 for i in data.get("items", []) if i.get("name")}
 
     def price(self, name: str) -> Optional[Price]:
         """Según el último catálogo descargado."""

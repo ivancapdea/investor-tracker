@@ -170,8 +170,10 @@ class AppTestCase(unittest.TestCase):
             if time.monotonic() > deadline:
                 self.fail("El refresco no terminó")
             threading.Event().wait(0.005)
-        with ps.snapshot_lock:
-            pass
+        # Al terminar, el refresco aún guarda el valor del día
+        for thread in threading.enumerate():
+            if thread.name.startswith("refresh-"):
+                thread.join(10)
 
     def add(self, model, **values):
         with write_session(DEFAULT_PORTFOLIO) as s:

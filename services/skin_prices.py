@@ -30,7 +30,7 @@ def unified_prices(names: list[str], known: dict[str, dict], usd_to_eur: float) 
         return {}
 
     sources = proveedores.current
-    sources.csfloat.is_limited = sources.steam.is_limited = False
+    started = datetime.utcnow()
     with ThreadPoolExecutor(max_workers=2) as pool:
         for download in [pool.submit(sources.skinport.refresh), pool.submit(sources.waxpeer.refresh)]:
             download.result()
@@ -38,7 +38,7 @@ def unified_prices(names: list[str], known: dict[str, dict], usd_to_eur: float) 
     results = {}
     for name in names:
         try:
-            readings = _readings(sources, name, usd_to_eur)
+            readings = _readings(sources, name, usd_to_eur, started)
             results[name] = _contrast(name, readings, known.get(name) or {"prices": {}, "dates": {}, "pending": {}})
         except Exception:
             # Un fallo con una skin no debe dejar sin precio a las demás
@@ -46,7 +46,7 @@ def unified_prices(names: list[str], known: dict[str, dict], usd_to_eur: float) 
     return results
 
 
-def _readings(sources: proveedores.Providers, name: str, usd_to_eur: float) -> dict[str, tuple[float, bool]]:
+def _readings(sources: proveedores.Providers, name: str, usd_to_eur: float, started: datetime) -> dict[str, tuple[float, bool]]:
     """{mercado: (precio en EUR, si es una respuesta reciente y no un respaldo)}."""
     found: dict[str, tuple[float, bool]] = {}
 
@@ -55,10 +55,10 @@ def _readings(sources: proveedores.Providers, name: str, usd_to_eur: float) -> d
         if eur > 0:
             found[market] = eur, price.is_fresh
 
-    add("csfloat", sources.csfloat.price(name))
+    add("csfloat", sources.csfloat.price(name, started))
     add("Skinport", sources.skinport.price(name))
     add("Waxpeer", sources.waxpeer.price(name))
-    add("steam", sources.steam.price(name) or sources.skinport.steam_reference(name) or sources.steam.last_price(name))
+    add("steam", sources.steam.price(name, started) or sources.skinport.steam_reference(name) or sources.steam.last_price(name))
     if "steam" not in found:
         for market, price in sources.steamwebapi.prices(name).items():
             if market not in found:

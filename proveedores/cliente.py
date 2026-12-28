@@ -121,6 +121,15 @@ class Memory(Generic[T]):
         return value
 
 
+def positive(raw: Any) -> float:
+    """El número que da una fuente, o 0 si no es un precio utilizable."""
+    try:
+        amount = float(raw)
+    except (TypeError, ValueError):
+        return 0.0
+    return amount if 0 < amount < float("inf") else 0.0
+
+
 def utc_day(timestamp: float) -> str:
     return datetime.fromtimestamp(timestamp, timezone.utc).strftime("%Y-%m-%d")
 

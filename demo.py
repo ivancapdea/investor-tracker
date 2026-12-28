@@ -42,7 +42,7 @@ try:
     from dominio.libro import Movement
     from proveedores.cliente import Price, Reply
     from proveedores.coingecko import CoinPrice
-    from services import alerts, ledger, news, news_feeds, price_series, skin_prices
+    from services import alerts, ledger, news, news_feeds, portfolio_service, price_series, skin_prices
     from services.news_feeds import Source
 except ImportError as e:
     sys.exit(f"Falta una dependencia ({e.name}). Ejecuta instalar.bat y vuelve a intentarlo.")

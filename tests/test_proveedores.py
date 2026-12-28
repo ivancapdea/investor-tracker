@@ -53,6 +53,10 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "INVESTOR_DB_PATH"):
             self.read(INVESTOR_DB_PATH=str(configuracion.DEFAULT_DB_PATH.parent / "no-existe" / "x.db"))
 
+    def test_una_carpeta_no_es_una_base(self):
+        with self.assertRaisesRegex(ConfigError, "INVESTOR_DB_PATH"):
+            self.read(INVESTOR_DB_PATH=str(configuracion.DEFAULT_DB_PATH.parent))
+
 
 class HttpTests(unittest.TestCase):
     def test_no_se_hace_pasar_por_un_navegador(self):
@@ -141,12 +145,52 @@ class PricesTests(AppTestCase):
         self.assertEqual([p["precio_steam"] for p in skin_prices.unified_prices(names, {}, 0.9).values()], [5, 5, 5])
         self.assertEqual(asked(), 4)
 
+    def test_otro_refresco_a_la_vez_no_vuelve_a_preguntar_a_quien_puso_limite(self):
+        """Mientras se actualizan todas, se registra una compra y se consulta solo la suya."""
+        def steam(url, params):
+            return None if "=A&" in url + "&" else {"success": True, "lowest_price": "5€"}
+
+        self.net.series["Steam Market"] = steam
+        asked = []
+
+        def csfloat(url, params):
+            if "=B&" in url and not asked:
+                asked.append(True)
+                skin_prices.unified_prices(["Nueva"], {}, 0.9)
+            return {"data": []}
+
+        self.net.series["CSFloat"] = csfloat
+        real = self.net._answer
+        with mock.patch.object(self.net, "_answer", lambda url, source, params: (429,) if source == "Steam Market" and url.endswith("=A") else real(url, source, params)):
+            skin_prices.unified_prices(["A", "B", "C"], {}, 0.9)
+        names = [url.rpartition("=")[2] for source, url in self.net.urls if source == "Steam Market"]
+        self.assertEqual(names, ["Nueva"])
+
+    def test_steamwebapi_repite_un_mercado_en_varios_campos(self):
+        self.net.series["Steamwebapi"] = lambda *a: {
+            "currency": "EUR", "pricereal": {"dmarket": 25, "buff163": 7}, "markets": {"dmarket": {"price": None}, "buff163": 8}}
+        found = new_providers(steamwebapi_key="k").steamwebapi.prices("Caja")
+        self.assertEqual({market: price.amount for market, price in found.items()}, {"DMarket": 25, "Buff163": 8})
+
+    def test_steamwebapi_en_otra_moneda_no_se_toma_por_euros(self):
+        self.net.series["Steamwebapi"] = lambda *a: {"currency": "GBP", "price": 100}
+        self.assertEqual(new_providers(steamwebapi_key="k").steamwebapi.prices("Caja"), {})
+
+    def test_la_clave_llega_entera(self):
+        new_providers(steamwebapi_key="a#b&c").steamwebapi.prices("Caja")
+        self.assertIn("key=a%23b%26c", self.net.urls[-1][1])
+
+    def test_un_catalogo_mal_formado_no_impide_usar_los_demas_mercados(self):
+        self.net.steam = 5.0
+        self.net.series |= {"Waxpeer": lambda *a: {"items": [{"name": "Caja", "min": "N/A"}]}, "Skinport": lambda *a: ["x"]}
+        self.assertEqual(skin_prices.unified_prices(["Caja"], {}, 0.9)["Caja"]["precio_steam"], 5)
+
     def test_csfloat_avisa_de_que_queda_una_consulta(self):
         csfloat = proveedores.current.csfloat
         reply = proveedores.cliente.Reply(200, {"data": [{"price": 100}]}, {"X-RateLimit-Remaining": "1"})
         with mock.patch.object(Http, "get", return_value=reply) as get:
             self.assertEqual(csfloat.price("A").amount, 1)
-            self.assertIsNone(csfloat.price("B"))
+            self.assertIsNone(csfloat.price("B", since=datetime.utcnow() - timedelta(minutes=1)))
         self.assertEqual(get.call_count, 1)
 
     def test_una_fuente_desactivada_no_recibe_nada(self):
@@ -223,6 +267,17 @@ class ExchangeRateTests(AppTestCase):
         self.net.series["Open ER-API"] = lambda *a: RATES
         exchange.refresh_rate()
         self.assertEqual((self.rate().value, self.rate().is_recent), (D("0.85"), True))
+
+    def test_una_respuesta_mal_formada_cuenta_como_un_fallo(self):
+        self.age(days=1)
+        for bad in ({"rates": {"EUR": "N/A"}}, {"rates": {"EUR": {}}}, {"rates": []}, []):
+            with self.subTest(bad):
+                self.net.series |= {"Frankfurter": lambda *a: bad, "Open ER-API": lambda *a: RATES}
+                self.assertIsNone(proveedores.current.frankfurter.latest())
+        exchange.refresh_rate()
+        self.assertEqual(self.rate().value, D("0.85"))
+        self.net.series["Frankfurter"] = lambda *a: {"rates": {"2026-01-02": {"EUR": "N/A"}, "2026-01-05": {"EUR": 0.8}}}
+        self.assertEqual(proveedores.current.frankfurter.daily("2026-01-02..2026-01-05"), {"2026-01-05": 0.8})
 
     def test_tras_un_fallo_espera_salvo_que_lo_pida_el_usuario(self):
         self.age(days=2)

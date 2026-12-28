@@ -2,14 +2,14 @@
 from datetime import datetime
 from typing import Any, Optional
 
-from proveedores.cliente import Price, Provider
+from proveedores.cliente import Price, Provider, positive
 
 FRANKFURTER_URL = "https://api.frankfurter.dev/v1/{period}?from=USD&to=EUR"
 OPEN_ER_URL = "https://open.er-api.com/v6/latest/USD"
 
 
 def _eur(rates: Any) -> float:
-    return float(rates.get("EUR") or 0) if isinstance(rates, dict) else 0.0
+    return positive(rates.get("EUR")) if isinstance(rates, dict) else 0.0
 
 
 class _ExchangeRate(Provider):
@@ -35,7 +35,7 @@ class Frankfurter(_ExchangeRate):
                 break
         self._warn(reply, period)
         rates = reply.data.get("rates") if isinstance(reply.data, dict) else None
-        series = {day: _eur(rate) for day, rate in (rates or {}).items()}
+        series = {day: _eur(rate) for day, rate in rates.items()} if isinstance(rates, dict) else {}
         return {day: rate for day, rate in series.items() if rate > 0}
 
 

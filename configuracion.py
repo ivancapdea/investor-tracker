@@ -61,6 +61,8 @@ def _db_path() -> Path:
     path = Path(_text("INVESTOR_DB_PATH") or DEFAULT_DB_PATH).absolute()
     if not path.parent.is_dir():
         raise ConfigError(f"INVESTOR_DB_PATH: no existe la carpeta {path.parent}.")
+    if path.is_dir():
+        raise ConfigError(f"INVESTOR_DB_PATH: {path} es una carpeta. Falta el nombre del archivo.")
     return path
 
 
