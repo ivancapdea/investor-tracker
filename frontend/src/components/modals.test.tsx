@@ -114,7 +114,7 @@ test.each([null, flow])('formulario de aportaciones: etiquetas y primer campo', 
 });
 
 test('en modo privacidad se tapan las cifras de una aportación guardada', () => {
-  for (const id of ['flow-amount', 'flow-price']) {
+  for (const id of ['flow-amount', 'flow-price', 'flow-note']) {
     expect(flowForm(flow, true)).toMatch(new RegExp(`<input[^>]*id="${id}"[^>]*field-private`));
   }
   expect(flowForm(null, true)).not.toContain('field-private');

@@ -266,7 +266,8 @@ function FlowRow({ flow, isAnonymized, isBusy, onEdit, onDelete }: FlowRowProps)
           </span>
           {flow.location && ` • ${flow.location}`}
         </p>
-        {flow.note && <p className="text-2xs text-zinc-500 break-words">{flow.note}</p>}
+        {/* la nota puede llevar importes */}
+        {flow.note && !isAnonymized && <p className="text-2xs text-zinc-500 break-words">{flow.note}</p>}
       </div>
       <span className={`text-sm font-semibold whitespace-nowrap text-zinc-100 ${mask}`}>
         {value}

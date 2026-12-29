@@ -75,6 +75,9 @@ export function isTokenRequired(err: unknown): boolean {
 export function getErrorMessage(err: unknown, fallback: string): string {
   if (axios.isAxiosError(err)) {
     if (!err.response) {
+      if (err.config && err.config.method !== 'get') {
+        return 'El servidor no ha contestado. Antes de repetirlo, comprueba si se ha guardado.';
+      }
       return 'No se pudo conectar con el servidor. Comprueba que la aplicación esté iniciada.';
     }
     const detail: unknown = err.response.data?.detail;

@@ -198,7 +198,7 @@ export function FlowForm({ flow, isAnonymized, onBusy, onCancel, onSaved, onFail
           maxLength={200}
           value={form.note}
           onChange={(e) => set({ note: e.target.value })}
-          className="field"
+          className={`field ${privateField}`}
         />
       </div>
 
