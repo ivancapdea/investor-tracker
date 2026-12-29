@@ -9,7 +9,7 @@ ordenador, en una base SQLite que no se sube al repositorio.
 
 Backend en FastAPI y SQLAlchemy; interfaz en React, Vite y Tailwind.
 
-![Resumen de la cartera: valor total, variación de hoy, gráfico de evolución, distribución por activo y noticias destacadas](capturas/resumen.png)
+![Resumen de la cartera: valor total, variación de hoy, gráfico de evolución, distribución por activo, noticias destacadas y resultado del dinero puesto](capturas/resumen.png)
 
 <p align="center">
   <img src="capturas/ficha.png" width="42%" alt="Ficha de Solana: gráfico del precio histórico con las compras marcadas">
