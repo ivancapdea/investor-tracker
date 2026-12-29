@@ -22,6 +22,7 @@ Numero = Annotated[Decimal, Field(ge=-LARGEST, le=LARGEST), AfterValidator(exact
 Cantidad = Annotated[Numero, Field(gt=0)]
 Importe = Annotated[Numero, Field(ge=0)]
 type StablecoinSymbol = Literal["USDT", "USDC", "DAI", "FDUSD", "PYUSD", "EURC", "EURI"]
+type Counterparty = Literal["bank", "own_wallet", "spending", "unknown"]
 FloatSkin = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 
 
@@ -42,6 +43,7 @@ class NuevaInversion(BaseModel):
     buy_price: Importe = Field(..., description="Precio unitario (buy_currency en crypto, EUR en skins)")
     buy_date: Optional[FechaPasada] = Field(None, description="Fecha de compra")
     fee_eur: Importe = Field(Decimal(0), description="Comisión total de la compra en EUR")
+    new_money: bool = Field(False, description="Crypto pagada con dinero nuevo y no con saldo de la cuenta: cuenta como aportación")
 
 
 # Identifica los datos que mostraba la página: si el registro ha cambiado desde entonces, no se modifica
@@ -68,6 +70,7 @@ class EditarInversion(BaseModel):
     float_value: Optional[FloatSkin] = Field(None, description="Float del arma (opcional)")
     buy_date: Optional[FechaPasada] = Field(None, description="Fecha de compra")
     fee_eur: Optional[Importe] = Field(None, description="Comisión de compra de lo que queda, en EUR")
+    new_money: Optional[bool] = Field(None, description="Crypto pagada con dinero nuevo. Se conserva si se omite")
     confirm_sales_change: Confirmacion = False
 
 
@@ -93,6 +96,10 @@ class SaldoEstable(BaseModel):
     amount: Cantidad = Field(..., description="Cantidad de monedas")
     location: Optional[str] = Field(None, max_length=40, description="Dónde está guardada (ej: 'KuCoin')")
 
+    external: bool = Field(
+        False, description="Lo que aumenta o disminuye el saldo es dinero que entra en la cuenta o sale de ella: se apunta como tal"
+    )
+
     @field_validator("location")
     @classmethod
     def _empty_location_is_none(cls, value: Optional[str]) -> Optional[str]:
@@ -100,6 +107,38 @@ class SaldoEstable(BaseModel):
 
 
 class EditarSaldoEstable(SaldoEstable):
+    version: Version
+
+
+class Aportacion(BaseModel):
+    """Dinero que entra en las cuentas que sigue la aplicación o que sale de ellas."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    kind: Literal["deposit", "withdrawal"] = Field(..., description="'deposit': entra; 'withdrawal': sale")
+    day: Optional[FechaPasada] = Field(None, description="Día en que se movió")
+    amount: Cantidad = Field(..., description="Cantidad, en symbol")
+    symbol: str = Field("EUR", min_length=1, max_length=12, description="'EUR' o la criptomoneda que se movió")
+    price: Cantidad = Field(Decimal(1), description="Precio unitario ese día, en price_currency")
+    price_currency: Literal["EUR", "USD"] = "EUR"
+    counterparty: Counterparty = Field(..., description="De dónde viene o adónde va")
+    location: Optional[str] = Field(None, max_length=40, description="Cuenta en la que entra o de la que sale")
+    note: Optional[str] = Field(None, max_length=200)
+
+    @field_validator("location", "note")
+    @classmethod
+    def _empty_is_none(cls, value: Optional[str]) -> Optional[str]:
+        return value or None
+
+    @model_validator(mode="after")
+    def _a_euro_is_a_euro(self):
+        self.symbol = self.symbol.upper()
+        if self.symbol == "EUR" and (self.price != 1 or self.price_currency != "EUR"):
+            raise ValueError("Un euro vale un euro: no lleva precio.")
+        return self
+
+
+class EditarAportacion(Aportacion):
     version: Version
 
 
@@ -129,6 +168,7 @@ class RegistrarVenta(BaseModel):
     sell_price: Importe = Field(..., description="Precio unitario de venta (USD para crypto, EUR para skins)")
     sold_on: Optional[FechaPasada] = Field(None, description="Fecha de la venta (hoy si se omite)")
     fee_eur: Importe = Field(Decimal(0), description="Comisión de la venta en EUR")
+    to_bank: bool = Field(False, description="Crypto cobrada en el banco y no como saldo de la cuenta: cuenta como retirada")
 
 
 # ------------------------------------------------------------------------------
@@ -273,11 +313,11 @@ class MovimientoCopia(_BackupRow):
     """Véase Movement en dominio/libro.py, que comprueba además que los movimientos encajen entre sí."""
 
     id: str = Field(min_length=1)
-    kind: Literal["purchase", "sale", "correction", "void"]
+    kind: Literal["purchase", "sale", "correction", "void", "deposit", "withdrawal"]
     lot_id: str
     target_id: Optional[str] = None
     group_id: Optional[str] = None
-    asset_type: Literal["crypto", "skin"]
+    asset_type: Literal["crypto", "skin", "cash"]
     recorded_at: datetime
     operation_on: Optional[date] = None
     operation_at: Optional[datetime] = None
@@ -294,6 +334,9 @@ class MovimientoCopia(_BackupRow):
     fx_source: Optional[Literal["historical", "current", "estimated", "migration"]] = None
     origin: str = "user"
     external_id: Optional[str] = None
+    counterparty: Optional[Counterparty] = None
+    location: Optional[str] = None
+    note: Optional[str] = None
 
     @model_validator(mode="after")
     def _has_its_data(self):
@@ -301,13 +344,17 @@ class MovimientoCopia(_BackupRow):
             return self
         if self.quantity is None or self.unit_price is None or self.currency is None:
             raise ValueError("Falta la cantidad, el precio o la moneda.")
+        if self.kind != "correction" and (self.asset_type == "cash") != (self.kind in ("deposit", "withdrawal")):
+            raise ValueError("El tipo de movimiento no corresponde al activo.")
+        if self.asset_type == "cash" and not self.counterparty:
+            raise ValueError("Falta de dónde viene o adónde va el dinero.")
         if self.asset_type == "skin" and (self.quantity != int(self.quantity) or self.currency != "EUR"):
             raise ValueError("Las skins van en unidades enteras y en euros.")
         if self.operation_on and self.operation_at and abs((self.operation_at.date() - self.operation_on).days) > 1:
             raise ValueError("El día y la hora de una operación no coinciden.")  # uno es local y la otra, UTC
         # La compra, o una corrección suya
         if self.lot_id in (self.id, self.target_id):
-            named = self.coin_id and self.symbol if self.asset_type == "crypto" else self.market_hash_name
+            named = {"crypto": self.coin_id and self.symbol, "skin": self.market_hash_name, "cash": self.symbol}[self.asset_type]
             if not named:
                 raise ValueError("Falta el nombre del activo.")
         return self
@@ -329,7 +376,7 @@ class CotizacionCopia(_BackupRow):
 
 
 class CopiaSeguridad(_BackupRow):
-    format: Literal[2]
+    format: Literal[2, 3]  # desde el 3, con las aportaciones y retiradas
     movements: list[MovimientoCopia]
     quotes: list[CotizacionCopia]
     portfolio_snapshots: list[SnapshotBackup]
@@ -339,9 +386,9 @@ class CopiaSeguridad(_BackupRow):
 
 
 Copia = Annotated[
-    Union[Annotated[CopiaAntigua, Tag("1")], Annotated[CopiaSeguridad, Tag("2")]],
+    Union[Annotated[CopiaAntigua, Tag("1")], Annotated[CopiaSeguridad, Tag("libro")]],
     Discriminator(
-        lambda copy: str(copy.get("format", 1)) if isinstance(copy, dict) else None,
+        lambda copy: {"1": "1", "2": "libro", "3": "libro"}.get(str(copy.get("format", 1))) if isinstance(copy, dict) else None,
         custom_error_type="backup_format",
         custom_error_message="El archivo no es una copia de esta aplicación o es de una versión posterior.",
     ),

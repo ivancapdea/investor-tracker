@@ -56,6 +56,26 @@ export interface AllocationSlice {
   percentage: number;
 }
 
+/** Dinero que entra en las cuentas que sigue la aplicación o que sale de ellas. */
+export interface Aportacion {
+  /** 'deposit': entra; 'withdrawal': sale */
+  kind: 'deposit' | 'withdrawal';
+  /** Día en que se movió */
+  day?: string | null;
+  /** Cantidad, en symbol */
+  amount: number;
+  /** 'EUR' o la criptomoneda que se movió */
+  symbol?: string;
+  /** Precio unitario ese día, en price_currency */
+  price?: number;
+  price_currency?: 'EUR' | 'USD';
+  /** De dónde viene o adónde va */
+  counterparty: Counterparty;
+  /** Cuenta en la que entra o de la que sale */
+  location?: string | null;
+  note?: string | null;
+}
+
 /** Un activo con todas sus compras. */
 export interface Asset {
   asset_type: AssetType;
@@ -106,7 +126,35 @@ export interface BuyDatesSaved {
   cost_change_eur: number;
 }
 
+/** Dinero que entra en las cuentas que sigue la aplicación, o que sale de ellas. */
+export interface CashFlow {
+  id: string;
+  version: string;
+  kind: 'deposit' | 'withdrawal';
+  day: string | null;
+  symbol: string;
+  amount: number;
+  /** Precio unitario ese día, en price_currency */
+  price: number;
+  price_currency: 'EUR' | 'USD';
+  value_eur: number;
+  counterparty: Counterparty;
+  location: string | null;
+  note: string | null;
+  imported: boolean;
+}
+
 export type ChangePeriod = '1d' | '7d' | '30d';
+
+export interface ContributionsResponse {
+  flows: CashFlow[];
+  /** Aportado al comprar criptomonedas con dinero nuevo; no está en flows */
+  from_purchases_eur: number;
+  /** Retirado al cobrar ventas de criptomonedas en el banco; no está en flows */
+  from_sales_eur: number;
+}
+
+export type Counterparty = 'bank' | 'own_wallet' | 'spending' | 'unknown';
 
 export interface CreatedRecord {
   message: string;
@@ -153,6 +201,8 @@ export interface CryptoInvestment {
   buy_fx_rate: number | null;
   /** El cambio USD/EUR de la compra no corresponde a una fecha conocida */
   buy_fx_estimated: boolean;
+  /** Se pagó con dinero nuevo: cuenta como aportación */
+  new_money: boolean;
   gross: CryptoFigures;
   net: CryptoFigures;
 }
@@ -167,6 +217,27 @@ export interface DayChange {
   skins: number;
   /** Compras sin precio con el que comparar, no incluidas */
   missing: number;
+}
+
+export interface EditarAportacion {
+  /** 'deposit': entra; 'withdrawal': sale */
+  kind: 'deposit' | 'withdrawal';
+  /** Día en que se movió */
+  day?: string | null;
+  /** Cantidad, en symbol */
+  amount: number;
+  /** 'EUR' o la criptomoneda que se movió */
+  symbol?: string;
+  /** Precio unitario ese día, en price_currency */
+  price?: number;
+  price_currency?: 'EUR' | 'USD';
+  /** De dónde viene o adónde va */
+  counterparty: Counterparty;
+  /** Cuenta en la que entra o de la que sale */
+  location?: string | null;
+  note?: string | null;
+  /** version del registro en GET /api/inversiones */
+  version: string;
 }
 
 /**
@@ -194,6 +265,8 @@ export interface EditarInversion {
   buy_date?: string | null;
   /** Comisión de compra de lo que queda, en EUR */
   fee_eur?: number | null;
+  /** Crypto pagada con dinero nuevo. Se conserva si se omite */
+  new_money?: boolean | null;
   /** Guardar aunque cambie el beneficio de las ventas de la compra */
   confirm_sales_change?: boolean;
 }
@@ -204,9 +277,13 @@ export interface EditarSaldoEstable {
   amount: number;
   /** Dónde está guardada (ej: 'KuCoin') */
   location?: string | null;
+  /** Lo que aumenta o disminuye el saldo es dinero que entra en la cuenta o sale de ella: se apunta como tal */
+  external?: boolean;
   /** version del registro en GET /api/inversiones */
   version: string;
 }
+
+export type EntryType = 'crypto' | 'skin' | 'cash';
 
 /** Noticia que puede afectar a la cartera; el resto de sus datos están en items. */
 export interface FeaturedNews {
@@ -238,6 +315,18 @@ export interface Figures {
   pnl_percentage: number;
   /** Precio unitario; 0 sin cotización */
   price_eur: number;
+}
+
+export interface FlowChanged {
+  message: string;
+  id: string;
+}
+
+export interface FlowSaved {
+  message: string;
+  id: string;
+  /** Algo que revisar, aunque se haya guardado. Ya está dentro de message */
+  warning: string | null;
 }
 
 export interface Health {
@@ -323,6 +412,8 @@ export interface NuevaInversion {
   buy_date?: string | null;
   /** Comisión total de la compra en EUR */
   fee_eur?: number;
+  /** Crypto pagada con dinero nuevo y no con saldo de la cuenta: cuenta como aportación */
+  new_money?: boolean;
 }
 
 export interface Overview {
@@ -353,6 +444,7 @@ export interface PortfolioResponse {
   stablecoins: StablecoinBalance[];
   assets: Asset[];
   summary: Summary;
+  real_return: RealReturnModes;
   price_movers: Partial<Record<ChangePeriod, PeriodMovers>>;
   /** Variación de precio a partir de la que una skin cuenta como movimiento */
   min_skin_change_eur: number;
@@ -442,6 +534,42 @@ export interface PurchaseSaved {
   warning: string | null;
 }
 
+/** Resultado del dinero puesto: lo que vale más lo que salió, menos lo que entró. */
+export interface RealReturn {
+  contributed_eur: number;
+  withdrawn_eur: number;
+  net_contributed_eur: number;
+  /** Parte de lo aportado sin origen conocido */
+  unknown_in_eur: number;
+  /** Parte de lo retirado sin destino conocido */
+  unknown_out_eur: number;
+  value_eur: number;
+  result_eur: number;
+  /** Sobre todo lo aportado */
+  result_percentage: number;
+  /** Si lo que salió sin destino conocido se hubiera perdido */
+  worst_case_eur: number;
+  /** Parte del resultado que no explican las compras y ventas registradas */
+  unreconciled_eur: number;
+  /** Rentabilidad anual (XIRR), en % */
+  annual_pct: number | null;
+  /** Por qué no hay rentabilidad anual: falta alguna fecha, no ha pasado un año o no tiene una única solución */
+  annual_missing: 'undated' | 'short' | 'undefined' | null;
+}
+
+export interface RealReturnModes {
+  gross: RealReturns;
+  net: RealReturns;
+}
+
+/** null: no consta de dónde salió el dinero de alguna criptomoneda. */
+export interface RealReturns {
+  total: RealReturn | null;
+  /** Con las monedas estables */
+  crypto: RealReturn | null;
+  skins: RealReturn;
+}
+
 export interface RealizedTrade {
   id: string;
   asset_type: AssetType;
@@ -471,6 +599,8 @@ export interface RegistrarVenta {
   sold_on?: string | null;
   /** Comisión de la venta en EUR */
   fee_eur?: number;
+  /** Crypto cobrada en el banco y no como saldo de la cuenta: cuenta como retirada */
+  to_bank?: boolean;
 }
 
 /** Esquema de entrada para crear o actualizar el saldo de una moneda estable. */
@@ -480,6 +610,8 @@ export interface SaldoEstable {
   amount: number;
   /** Dónde está guardada (ej: 'KuCoin') */
   location?: string | null;
+  /** Lo que aumenta o disminuye el saldo es dinero que entra en la cuenta o sale de ella: se apunta como tal */
+  external?: boolean;
 }
 
 export interface SaleDeleted {
@@ -591,10 +723,16 @@ export interface Totals {
   pnl_percentage: number;
 }
 
-/** Compra eliminada que todavía se puede restaurar. */
+export interface TrashChanged {
+  message: string;
+  id: string;
+  tipo: EntryType;
+}
+
+/** Compra, aportación o retirada eliminada que todavía se puede restaurar. */
 export interface TrashedPurchase {
   id: string;
-  asset_type: AssetType;
+  asset_type: EntryType;
   asset_name: string;
   amount: number;
   buy_price_eur: number;

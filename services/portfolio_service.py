@@ -580,6 +580,7 @@ def build_active_positions(session, fx_rate: Decimal, references: SkinReferences
                 "paid_price_eur": lot.paid_price_eur,
                 "buy_fx_rate": lot.buy_fx_rate,
                 "buy_fx_estimated": lot.buy_fx_estimated,
+                "new_money": bool(lot.data.counterparty),
                 "previous_price_eur": previous_price,
                 "price_changes": changes,
                 "price_stale": _is_price_stale("crypto", price_eur, quote.updated_at),

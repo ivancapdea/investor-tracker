@@ -4,7 +4,9 @@ se calculan leyéndolo.
 
 - purchase: una compra. Su id es también el de la compra (lot_id) en todos sus movimientos.
 - sale: una venta de unidades de esa compra.
-- correction: sustituye todos los datos de la compra o la venta a la que apunta. Vale la última.
+- deposit y withdrawal: dinero que entra en las cuentas que sigue la aplicación o que sale de ellas. No es una compra ni
+  una venta; su id es también su lot_id.
+- correction: sustituye todos los datos del movimiento al que apunta. Vale la última.
 - void: anula otro movimiento. Anular una compra la manda a la papelera; anular esa anulación la restaura.
 """
 
@@ -17,12 +19,17 @@ from typing import Iterable, NamedTuple, Optional
 from dominio.compras import unit_cost_eur, usd_price
 from dominio.decimales import LOSSLESS, exact, same_when_sent, shown
 from dominio.errores import Conflict, Invalid
+from dominio.rentabilidad import Crossing
 from dominio.valoracion import percentage
 
 ZERO = Decimal(0)
-KINDS = ("purchase", "sale", "correction", "void")
+FLOW_KINDS = ("deposit", "withdrawal")
+KINDS = ("purchase", "sale", "correction", "void", *FLOW_KINDS)
 # La base ya los admite, para no rehacer la tabla cuando se programen
-RESERVED_KINDS = ("deposit", "withdrawal", "transfer", "swap")
+RESERVED_KINDS = ("transfer", "swap")
+# De dónde viene o adónde va el dinero: el banco o una tarjeta, una cartera propia que la aplicación no sigue, un pago
+# personal o no se sabe. En una compra o una venta de criptomonedas, vacío es el saldo que ya había en la cuenta
+COUNTERPARTIES = ("bank", "own_wallet", "spending", "unknown")
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -30,7 +37,7 @@ class Movement:
     id: str
     kind: str
     lot_id: str
-    asset_type: str  # 'crypto' o 'skin'
+    asset_type: str  # 'crypto', 'skin' o, en una entrada o salida de dinero, 'cash'
     recorded_at: datetime  # UTC
     target_id: Optional[str] = None  # lo que corrige o anula
     group_id: Optional[str] = None  # une los movimientos de una misma acción
@@ -49,6 +56,9 @@ class Movement:
     fx_source: Optional[str] = None  # 'historical', 'current', 'estimated' o 'migration'
     origin: str = "user"
     external_id: Optional[str] = None
+    counterparty: Optional[str] = None  # uno de COUNTERPARTIES
+    location: Optional[str] = None  # cuenta en la que entra o de la que sale
+    note: Optional[str] = None
 
 
 class Result(NamedTuple):
@@ -154,6 +164,85 @@ class Lot:
 
 def read(movements: Iterable[Movement]) -> dict[str, Lot]:
     """Todas las compras del libro por su id, también las de la papelera. movements, en el orden en que se guardaron."""
+    state = _resolve(movements)
+    sales = defaultdict(list)
+    for m in state.standing("sale"):
+        sales[m.lot_id].append(m)
+    return {m.id: _lot(m, sales[m.id], state.versions[m.id], state.voids.get(m.id)) for m in state.opened("purchase")}
+
+
+@dataclass(frozen=True, slots=True)
+class CashFlow:
+    """Dinero que entra en las cuentas que sigue la aplicación, o que sale de ellas."""
+
+    data: Movement
+    version: str
+    trashed: Optional[Movement]
+
+    @property
+    def id(self) -> str:
+        return self.data.id
+
+    def unit_eur(self, current_fx: Decimal) -> Decimal:
+        return _price_eur(self.data, current_fx)
+
+    def eur(self, current_fx: Decimal) -> Decimal:
+        """Lo que valía ese día: positivo si entra y negativo si sale."""
+        amount = self.unit_eur(current_fx) * self.data.quantity
+        return amount if self.data.kind == "deposit" else -amount
+
+
+def read_flows(movements: Iterable[Movement]) -> dict[str, CashFlow]:
+    """Todas las entradas y salidas de dinero por su id, también las de la papelera."""
+    state = _resolve(movements)
+    return {m.id: CashFlow(m, state.versions[m.id], state.voids.get(m.id)) for m in state.opened(*FLOW_KINDS)}
+
+
+def crossings(lots: Iterable[Lot], flows: Iterable[CashFlow], current_fx: Decimal) -> tuple[list[Crossing], list[Crossing]]:
+    """
+    El dinero que ha cruzado la frontera por las criptomonedas y por las skins. El saldo de Steam queda fuera: cada skin
+    se paga desde fuera y lo que da su venta sale. Una criptomoneda solo, si se pagó con dinero nuevo o se cobró en el banco.
+    """
+    crypto, skins = [], []
+    for lot in lots:
+        if lot.trashed:
+            continue
+        found, always = (skins, True) if lot.asset_type == "skin" else (crypto, False)
+        if always or lot.data.counterparty:
+            paid = lot.cost_eur(current_fx) * lot.data.quantity + lot.data.fee_eur
+            found.append(Crossing(lot.buy_date, paid, lot.data.counterparty != "unknown"))
+        for sale in lot.sales:
+            if always or sale.data.counterparty:
+                received = _price_eur(sale.data, current_fx) * sale.data.quantity - sale.data.fee_eur
+                found.append(Crossing(sale.data.operation_on, -received, sale.data.counterparty != "unknown"))
+    crypto += [Crossing(f.data.operation_on, f.eur(current_fx), f.data.counterparty != "unknown") for f in flows if not f.trashed]
+    return crypto, skins
+
+
+class _Resolved(NamedTuple):
+    """El libro con sus correcciones y anulaciones ya aplicadas."""
+
+    movements: list[Movement]
+    corrections: dict[str, Movement]
+    voids: dict[str, Movement]
+    versions: dict[str, str]
+
+    def opened(self, *kinds: str) -> list[Movement]:
+        """Los de esos tipos con sus datos actuales, también los anulados."""
+        return [self._current(m) for m in self.movements if m.kind in kinds]
+
+    def standing(self, kind: str) -> list[Movement]:
+        return [m for m in self.opened(kind) if m.id not in self.voids]
+
+    def _current(self, m: Movement) -> Movement:
+        fixed = self.corrections.get(m.id)
+        if not fixed:
+            return m
+        return replace(fixed, id=m.id, kind=m.kind, target_id=None, group_id=m.group_id, recorded_at=m.recorded_at,
+                       origin=m.origin, external_id=m.external_id)
+
+
+def _resolve(movements: Iterable[Movement]) -> _Resolved:
     movements = list(movements)
     _check_links(movements)
     voids: dict[str, Movement] = {}
@@ -162,21 +251,7 @@ def read(movements: Iterable[Movement]) -> dict[str, Lot]:
             voids.setdefault(m.target_id, m)
     corrections = {m.target_id: m for m in movements if m.kind == "correction" and m.id not in voids}
     versions = {m.lot_id: m.id for m in movements}
-
-    def current(m: Movement) -> Movement:
-        fixed = corrections.get(m.id)
-        if not fixed:
-            return m
-        return replace(fixed, id=m.id, kind=m.kind, target_id=None, group_id=m.group_id, recorded_at=m.recorded_at,
-                       origin=m.origin, external_id=m.external_id)
-
-    sales = defaultdict(list)
-    for m in movements:
-        if m.kind == "sale" and m.id not in voids:
-            sales[m.lot_id].append(current(m))
-    return {
-        m.id: _lot(current(m), sales[m.id], versions[m.id], voids.get(m.id)) for m in movements if m.kind == "purchase"
-    }
+    return _Resolved(movements, corrections, voids, versions)
 
 
 def _lot(purchase: Movement, sold: list[Movement], version: str, trashed: Optional[Movement]) -> Lot:
@@ -194,22 +269,28 @@ def _lot(purchase: Movement, sold: list[Movement], version: str, trashed: Option
 
 
 def _check_links(movements: list[Movement]) -> None:
-    lots, known = set(), {}
+    opened, known = {}, {}
     for m in movements:
         if m.kind not in KINDS:
             raise Invalid(f"El libro tiene un movimiento de un tipo que esta versión no conoce: {m.kind}.")
-        if m.kind == "purchase":
-            lots.add((m.id, m.asset_type))
-        if (m.lot_id, m.asset_type) not in lots or (m.kind == "purchase") != (m.lot_id == m.id):
+        opens = m.kind == "purchase" or m.kind in FLOW_KINDS
+        if opens:
+            if (m.asset_type == "cash") != (m.kind in FLOW_KINDS):
+                raise Invalid("El libro tiene un movimiento de un tipo que no corresponde a su activo.")
+            opened[m.id, m.asset_type] = m.kind
+        origin = opened.get((m.lot_id, m.asset_type))
+        if not origin or opens != (m.lot_id == m.id) or m.kind == "sale" and origin != "purchase":
             raise Invalid("El libro tiene un movimiento sin su compra.")
         target = known.get((m.lot_id, m.target_id))
-        if m.kind == "void" and not target or m.kind == "correction" and target not in ("purchase", "sale"):
+        if m.kind == "void" and not target or m.kind == "correction" and target in (None, "correction", "void"):
             raise Invalid("El libro corrige o anula un movimiento que no existe.")
         known[m.lot_id, m.id] = m.kind
 
 
-def check(lot: Lot) -> None:
+def check(lot: Lot | CashFlow) -> None:
     """Reglas que cumple cualquier compra. Se comprueban con el movimiento nuevo antes de guardarlo."""
+    if isinstance(lot, CashFlow):
+        return  # sus datos no dependen de otros movimientos
     if lot.amount < 0:
         raise Invalid("No se pueden vender más unidades de las compradas.")
     if lot.trashed and lot.sales:

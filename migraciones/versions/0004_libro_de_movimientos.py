@@ -56,6 +56,9 @@ TRIGGERS = [
 PRIVATE = ("stablecoin_balances", "price_alerts", "alert_events", "portfolio_snapshots")
 REPLACED = ("crypto_investments", "skin_investments", "realized_trades")
 
+# Las que Movement ha ganado después: las crean las migraciones siguientes
+LATER = {"counterparty", "location", "note"}
+
 DATES = {"prices_updated_at", "sold_at"}
 NUMBERS = {"amount", "buy_price", "paid_price_eur", "buy_fx_rate", "fee_eur", "last_price_usd", "last_price_eur", "last_csfloat_price",
            "last_steam_price", "last_skinport_price", "amount_sold", "buy_price_eur", "sell_price_eur", "pnl_eur", "pnl_percentage",
@@ -106,7 +109,9 @@ def upgrade() -> None:
     movements, changed = movements_from_v1(
         cryptos, skins, trades, now=now, new_id=lambda: uuid4().hex, fx_rate=exact(rate) if rate else None
     )
-    _insert(conn, "movements", [{"portfolio_id": DEFAULT_PORTFOLIO, **asdict(m)} for m in movements])
+    _insert(conn, "movements", [
+        {"portfolio_id": DEFAULT_PORTFOLIO, **{name: value for name, value in asdict(m).items() if name not in LATER}} for m in movements
+    ])
     quotes = quotes_from_v1(cryptos, skins)
     for kind in ("crypto", "skin"):  # cada tipo rellena unas columnas distintas
         _insert(conn, "quotes", [q for q in quotes if q["asset_type"] == kind])

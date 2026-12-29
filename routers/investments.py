@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 from typing import Optional
 
@@ -6,15 +7,18 @@ from fastapi import APIRouter, HTTPException, status
 import respuestas
 from casos_de_uso.deshacer import forget_sale, undo_sale
 from casos_de_uso.editar import edit_purchase, set_buy_dates
-from casos_de_uso.papelera import delete_purchase, purge_date, purge_purchase, restore_purchase, trashed
+from casos_de_uso.papelera import Entry, delete_purchase, purge_date, restore, trashed
+from casos_de_uso.papelera import purge_from_trash as purge_entry
 from casos_de_uso.registrar import register_purchase
 from casos_de_uso.vender import sell_purchase
 from database import last_daily_backup, portfolio_session
 from dominio.decimales import shown
+from dominio.libro import CashFlow
 from routers.cartera import CurrentPortfolio
 from schemas import NuevaInversion, EditarInversion, FechasCompra, RegistrarVenta
+from services.contributions import build_real_return, flow_name
 from services.exchange import load_rate
-from services.ledger import load_lots
+from services.ledger import load_flows, load_lots
 from services.portfolio_service import (
     asset_name,
     build_active_positions,
@@ -31,7 +35,7 @@ from services.portfolio_view import MIN_SKIN_CHANGE_EUR, build_assets, build_mov
 router = APIRouter(prefix="/api", tags=["Investments"])
 
 # El frontend comprueba esta versión para avisar si el servidor en marcha es antiguo
-API_VERSION = 16
+API_VERSION = 17
 
 # Las correcciones que cambian el beneficio de ventas ya registradas se rechazan hasta que se confirman
 CONFIRM = {status.HTTP_409_CONFLICT: {"model": respuestas.SalesChange}}
@@ -56,6 +60,24 @@ def _units(amount: Decimal | int) -> str:
     return f"{amount:,.8f}".rstrip("0").rstrip(".").translate(str.maketrans(",.", ".,"))
 
 
+def _entry_name(entry: Entry) -> str:
+    return flow_name(entry) if isinstance(entry, CashFlow) else asset_name(entry)
+
+
+def _trashed(entry: Entry, fx_rate: Decimal) -> dict:
+    data = entry.data
+    return {
+        "id": entry.id,
+        "asset_type": data.asset_type,
+        "asset_name": _entry_name(entry),
+        "amount": int(data.quantity) if data.asset_type == "skin" else data.quantity,
+        "buy_price_eur": entry.unit_eur(fx_rate) if isinstance(entry, CashFlow) else entry.cost_eur(fx_rate),
+        "buy_date": data.operation_on,
+        "deleted_at": iso_utc(entry.trashed.recorded_at),
+        "purge_at": iso_utc(purge_date(entry)),
+    }
+
+
 @router.get("/inversiones", response_model=respuestas.PortfolioResponse)
 def get_inversiones(portfolio: CurrentPortfolio, force: bool = False, passive: bool = False):
     """
@@ -70,10 +92,11 @@ def get_inversiones(portfolio: CurrentPortfolio, force: bool = False, passive: b
         rate = load_rate(session)
         fx_rate = rate.value
         references = load_skin_references(session)
-        lots = load_lots(session)
+        lots, flows = load_lots(session), load_flows(session)
         crypto_list, skin_list = build_active_positions(session, fx_rate, references, lots)
         stablecoins = build_stablecoins(session, fx_rate)
         trades = build_closed_sales(session, fx_rate, lots)
+        summary = build_overview(crypto_list, skin_list, stablecoins, trades)
 
         # Durante un refresco hay precios a medias: el snapshot se guarda al terminar
         if not refreshing:
@@ -87,23 +110,12 @@ def get_inversiones(portfolio: CurrentPortfolio, force: bool = False, passive: b
             "skins": skin_list,
             "stablecoins": stablecoins,
             "assets": build_assets(crypto_list, skin_list),
-            "summary": build_overview(crypto_list, skin_list, stablecoins, trades),
+            "summary": summary,
+            "real_return": build_real_return(lots, flows, summary, trades, stablecoins, fx_rate, date.today()),
             "price_movers": build_movers(crypto_list, skin_list),
             "min_skin_change_eur": MIN_SKIN_CHANGE_EUR,
             "realized_trades": [{**t, "sold_at": iso_utc(t["sold_at"])} for t in trades],
-            "trash": [
-                {
-                    "id": lot.id,
-                    "asset_type": lot.asset_type,
-                    "asset_name": asset_name(lot),
-                    "amount": lot.data.quantity if lot.asset_type == "crypto" else int(lot.data.quantity),
-                    "buy_price_eur": lot.cost_eur(fx_rate),
-                    "buy_date": lot.buy_date,
-                    "deleted_at": iso_utc(lot.trashed.recorded_at),
-                    "purge_at": iso_utc(purge_date(lot)),
-                }
-                for lot in trashed(lots)
-            ],
+            "trash": [_trashed(entry, fx_rate) for entry in trashed([*lots, *flows])],
             "usd_eur_rate": fx_rate,
             "usd_eur_rate_estimated": rate.is_emergency,
             # Histórico de skins: último día anterior a hoy, con el que se comparan, y primer día guardado
@@ -192,14 +204,17 @@ def delete_realized_trade(portfolio: CurrentPortfolio, trade_id: str):
     return {"status": "deleted", "id": trade_id}
 
 
-@router.post("/papelera/{item_id}/restaurar", response_model=respuestas.PurchaseChanged)
+@router.post("/papelera/{item_id}/restaurar", response_model=respuestas.TrashChanged)
 def restore_from_trash(portfolio: CurrentPortfolio, item_id: str):
-    lot = restore_purchase(portfolio, item_id)
-    return {"message": f"Compra de {asset_name(lot)} restaurada.", "id": lot.id, "tipo": lot.asset_type}
+    return _trash_changed(restore(portfolio, item_id), "restaurada")
 
 
-@router.delete("/papelera/{item_id}", response_model=respuestas.PurchaseChanged)
+@router.delete("/papelera/{item_id}", response_model=respuestas.TrashChanged)
 def purge_from_trash(portfolio: CurrentPortfolio, item_id: str):
     """La elimina definitivamente, con todas sus correcciones."""
-    lot = purge_purchase(portfolio, item_id)
-    return {"message": f"Compra de {asset_name(lot)} eliminada definitivamente.", "id": lot.id, "tipo": lot.asset_type}
+    return _trash_changed(purge_entry(portfolio, item_id), "eliminada definitivamente")
+
+
+def _trash_changed(entry: Entry, done: str) -> dict:
+    name = _entry_name(entry) if isinstance(entry, CashFlow) else f"Compra de {_entry_name(entry)}"
+    return {"message": f"{name} {done}.", "id": entry.id, "tipo": entry.data.asset_type}

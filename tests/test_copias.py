@@ -125,7 +125,7 @@ class CurrentFormatTests(CopyTestCase):
             (400, broken("correction", asset_type="crypto", symbol="X", coin_id="x")),
             (400, edited(lambda moves: moves.append(moves[-1]))),  # repetido
             (400, edited(lambda moves: moves.reverse())),
-            (422, {**self.backup(), "format": 3}),
+            (422, {**self.backup(), "format": 4}),
             (422, broken("sale", operation_on="2026-01-11", operation_at="2026-01-05T10:00:00")),
             (400, broken("sale", currency="USD", fx_rate=None)),  # su beneficio cambiaría con el dólar de cada día
         ]

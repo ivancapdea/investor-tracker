@@ -37,7 +37,8 @@ def _coin(portfolio_id: int, item: NuevaInversion) -> tuple[dict, Optional[str]]
     # Antes de bloquear la base: puede consultar la red
     with portfolio_session(portfolio_id) as session:
         fx = fx_rate_for(session, item.buy_date)
-    data = dict(coin_id=coin_id, symbol=symbol, quantity=item.amount, currency=item.buy_currency, fx_rate=fx.rate, fx_source=fx.source)
+    data = dict(coin_id=coin_id, symbol=symbol, quantity=item.amount, currency=item.buy_currency, fx_rate=fx.rate, fx_source=fx.source,
+                counterparty="bank" if item.new_money else None)
     return data, fx_warning(fx, item.buy_date)
 
 

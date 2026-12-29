@@ -211,6 +211,9 @@ class MovementRow(Private, Base):
     fx_source = Column(String, nullable=True)
     origin = Column(String, nullable=False)
     external_id = Column(String, nullable=True)
+    counterparty = Column(String, nullable=True)
+    location = Column(String, nullable=True)
+    note = Column(String, nullable=True)
 
 
 class Quote(Base):

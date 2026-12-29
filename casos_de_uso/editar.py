@@ -129,6 +129,8 @@ def _edited_coin(lot: Lot, changes: EditarInversion, fx: Optional[Fx], current_f
         symbol=(changes.symbol or "").strip().upper() or lot.symbol,
         coin_id=(changes.coin_id or "").strip().lower() or lot.coin_id,
     )
+    if changes.new_money is not None:
+        data = replace(data, counterparty="bank" if changes.new_money else None)
     # El formulario reenvía el precio en USD aunque no se haya tocado
     if not same_when_sent(changes.buy_price, lot.buy_price_at(current_fx)):
         data = replace(data, unit_price=changes.buy_price, currency="USD")

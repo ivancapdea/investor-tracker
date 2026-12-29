@@ -79,6 +79,8 @@ class RouteTests(TwoPortfoliosTestCase):
         ids["trade"] = sold.json()["trade_id"]
         self.client.delete(f"/api/inversiones/skin/{ids['trash']}?version={self.version(portfolio_id, ids['trash'])}")
         ids["stable"] = self.client.post("/api/estables", json={"symbol": "USDT", "amount": 7, "location": name}).json()["id"]
+        ids["flow"] = self.client.post("/api/aportaciones", json={
+            "kind": "deposit", "amount": 100, "counterparty": "bank", "note": name}).json()["id"]
         ids["alert"] = self.client.post("/api/alertas", json={
             "asset_type": "skin", "asset_key": name, "target_eur": 999}).json()["id"]
         alerts.check_alerts()
@@ -95,6 +97,7 @@ class RouteTests(TwoPortfoliosTestCase):
         self.client.fill_version = False
         self.theirs = self.fill(OTHER)
         with portfolio_session(OTHER) as s:
+            self.flow_version = ledger.load_flow(s, self.theirs["flow"]).version
             self.stable_version = s.get(StablecoinBalance, self.theirs["stable"]).version
         self.client.put("/api/alertas/ajustes", json={"moves_enabled": True, "crypto_pct": 77, "skin_pct": 77, "windows_enabled": True})
         self.copy = self.client.get("/api/export/json").json()
@@ -105,6 +108,7 @@ class RouteTests(TwoPortfoliosTestCase):
     def cases(self):
         t, version = self.theirs, {k: self.version(OTHER, self.theirs[k]) for k in ("coin", "skin", "trash")}
         edit, sale = {"amount": 1, "buy_price": 1}, {"amount_sold": 1, "sell_price": 1}
+        flow = {"kind": "deposit", "amount": 1, "counterparty": "bank"}
         balance = {"symbol": "USDC", "amount": 1, "version": self.stable_version}
         return {
             "GET /api/health": [("/api/health", None, 200)],
@@ -130,6 +134,10 @@ class RouteTests(TwoPortfoliosTestCase):
             "DELETE /api/papelera/{item_id}": [(f"/api/papelera/{t['trash']}", None, 404)],
             "PUT /api/estables/{balance_id}": [(f"/api/estables/{t['stable']}", balance, 404)],
             "DELETE /api/estables/{balance_id}": [(f"/api/estables/{t['stable']}?version={self.stable_version}", None, 404)],
+            "GET /api/aportaciones": [("/api/aportaciones", None, 200)],
+            "POST /api/aportaciones": [("/api/aportaciones", flow, 201)],
+            "PUT /api/aportaciones/{flow_id}": [(f"/api/aportaciones/{t['flow']}", {**flow, "version": self.flow_version}, 404)],
+            "DELETE /api/aportaciones/{flow_id}": [(f"/api/aportaciones/{t['flow']}?version={self.flow_version}", None, 404)],
             "DELETE /api/alertas/{alert_id}": [(f"/api/alertas/{t['alert']}", None, 404)],
             "POST /api/alertas": [("/api/alertas", {"asset_type": "skin", "asset_key": self.SECRET, "target_eur": 5}, 404)],
             "POST /api/inversiones": [("/api/inversiones", {"tipo": "skin", "market_hash_name": "Nueva", **edit}, 201)],

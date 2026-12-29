@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from database import MovementRow, Quote, unlocked_ledger
 from dominio.activos import AssetKey, asset_key
-from dominio.libro import Lot, Movement, Sale, check, read
+from dominio.libro import CashFlow, Lot, Movement, Sale, check, read, read_flows
 
 _COLUMNS = [getattr(MovementRow, field.name) for field in fields(Movement)]
 
@@ -38,6 +38,15 @@ def load_lot(session, lot_id: str) -> Optional[Lot]:
     return read(load_movements(session, lot_id)).get(lot_id)
 
 
+def load_flows(session) -> list[CashFlow]:
+    """Todas las entradas y salidas de dinero, en el orden en que se registraron. Incluye las de la papelera."""
+    return list(read_flows(load_movements(session)).values())
+
+
+def load_flow(session, flow_id: str) -> Optional[CashFlow]:
+    return read_flows(load_movements(session, flow_id)).get(flow_id)
+
+
 def held(lots: Iterable[Lot]) -> list[Lot]:
     return [lot for lot in lots if lot.amount and not lot.trashed]
 
@@ -57,16 +66,17 @@ def sold_at(sale: Sale) -> Optional[datetime]:
     return datetime.fromisoformat(f"{data.operation_on}T12:00:00")
 
 
-def preview(session, *movements: Movement) -> Lot:
-    """Cómo quedaría una compra con esos movimientos. Rechaza los que incumplen las reglas."""
+def preview(session, *movements: Movement) -> Lot | CashFlow:
+    """Cómo quedaría una compra, o una entrada o salida de dinero, con esos movimientos. Rechaza los que incumplen las reglas."""
     lot_id = movements[0].lot_id
-    lot = read([*load_movements(session, lot_id), *movements])[lot_id]
+    every = [*load_movements(session, lot_id), *movements]
+    lot = (read_flows(every) if movements[0].asset_type == "cash" else read(every))[lot_id]
     check(lot)
     return lot
 
 
-def record(session, *movements: Movement) -> Lot:
-    """Guarda movimientos de una misma compra y devuelve cómo queda. Dentro de write_session."""
+def record(session, *movements: Movement) -> Lot | CashFlow:
+    """Guarda movimientos de una misma compra, o de una misma entrada o salida, y devuelve cómo queda. Dentro de write_session."""
     lot = preview(session, *movements)
     _add(session, movements)
     return lot
@@ -82,7 +92,7 @@ def replace_ledger(session, movements: list[Movement]) -> None:
 
 
 def purge(session, lot_ids: Iterable[str]) -> None:
-    """Borra del todo unas compras, con todos sus movimientos."""
+    """Borra del todo unas compras o unas entradas y salidas de dinero, con todos sus movimientos."""
     with unlocked_ledger(session):
         for lot_id in lot_ids:
             session.query(MovementRow).filter(MovementRow.lot_id == lot_id).delete()

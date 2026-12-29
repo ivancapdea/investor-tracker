@@ -29,6 +29,7 @@ from services.portfolio_service import (
     start_refresh,
 )
 from routers.alerts import router as alerts_router
+from routers.contributions import router as contributions_router
 from routers.investments import router as investments_router
 from routers.portfolio import router as portfolio_router
 from routers.stablecoins import router as stablecoins_router
@@ -137,6 +138,7 @@ def health():
 app.include_router(investments_router)
 app.include_router(portfolio_router)
 app.include_router(stablecoins_router)
+app.include_router(contributions_router)
 app.include_router(alerts_router)
 app.include_router(history_router)
 app.include_router(news_router)

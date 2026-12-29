@@ -40,7 +40,8 @@ def sell_purchase(portfolio_id: int, kind: str, lot_id: str, order: RegistrarVen
             fee_eur=order.fee_eur, operation_on=sold_on.isoformat(),
             # De un día pasado no se sabe la hora
             operation_at=None if sold_on < date.today() else datetime.utcnow(),
-            **(dict(currency="USD", fx_rate=fx.rate, fx_source=fx.source) if kind == "crypto" else dict(currency="EUR")),
+            **(dict(currency="USD", fx_rate=fx.rate, fx_source=fx.source, counterparty="bank" if order.to_bank else None)
+               if kind == "crypto" else dict(currency="EUR")),
         )
         lot = record(session, sale)
         result = lot.sales[-1].result(fx.rate)

@@ -8,12 +8,14 @@ from typing import Annotated, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
 
-from schemas import StablecoinSymbol
+from schemas import Counterparty, StablecoinSymbol
 
 # En JSON, un número: Pydantic mandaría un Decimal como texto
 Number = Annotated[Decimal, PlainSerializer(float, return_type=float, when_used="json")]
 
 type AssetType = Literal["crypto", "skin"]
+# Lo que puede haber en la papelera: también una aportación o una retirada
+type EntryType = Literal["crypto", "skin", "cash"]
 type ChangePeriod = Literal["1d", "7d", "30d"]
 type SkinPriceSource = Literal["csfloat", "steam", "external", "none"]
 type PriceHistorySource = Literal["binance", "kucoin", "coingecko", "csfloat", "app"]
@@ -42,6 +44,19 @@ class CreatedRecord(Message):
 class PurchaseChanged(Message):
     id: str
     tipo: AssetType
+
+
+class TrashChanged(Message):
+    id: str
+    tipo: EntryType
+
+
+class FlowChanged(Message):
+    id: str
+
+
+class FlowSaved(FlowChanged):
+    warning: Optional[str] = Field(description="Algo que revisar, aunque se haya guardado. Ya está dentro de message")
 
 
 class PurchaseSaved(PurchaseChanged):
@@ -145,6 +160,7 @@ class CryptoInvestment(_Purchase):
     paid_price_eur: Optional[Number] = Field(description="Precio unitario si se registró en euros; null si fue en dólares")
     buy_fx_rate: Optional[Number]
     buy_fx_estimated: bool = Field(description="El cambio USD/EUR de la compra no corresponde a una fecha conocida")
+    new_money: bool = Field(description="Se pagó con dinero nuevo: cuenta como aportación")
     gross: CryptoFigures
     net: CryptoFigures
 
@@ -190,10 +206,10 @@ class RealizedTrade(Response):
 
 
 class TrashedPurchase(Response):
-    """Compra eliminada que todavía se puede restaurar."""
+    """Compra, aportación o retirada eliminada que todavía se puede restaurar."""
 
     id: str
-    asset_type: AssetType
+    asset_type: EntryType
     asset_name: str
     amount: Number
     buy_price_eur: Number
@@ -297,6 +313,62 @@ class PeriodMovers(Response):
     skins: PriceMovers
 
 
+class RealReturn(Response):
+    """Resultado del dinero puesto: lo que vale más lo que salió, menos lo que entró."""
+
+    contributed_eur: Number
+    withdrawn_eur: Number
+    net_contributed_eur: Number
+    unknown_in_eur: Number = Field(description="Parte de lo aportado sin origen conocido")
+    unknown_out_eur: Number = Field(description="Parte de lo retirado sin destino conocido")
+    value_eur: Number
+    result_eur: Number
+    result_percentage: Number = Field(description="Sobre todo lo aportado")
+    worst_case_eur: Number = Field(description="Si lo que salió sin destino conocido se hubiera perdido")
+    unreconciled_eur: Number = Field(description="Parte del resultado que no explican las compras y ventas registradas")
+    annual_pct: Optional[float] = Field(description="Rentabilidad anual (XIRR), en %")
+    annual_missing: Optional[Literal["undated", "short", "undefined"]] = Field(
+        description="Por qué no hay rentabilidad anual: falta alguna fecha, no ha pasado un año o no tiene una única solución"
+    )
+
+
+class RealReturns(Response):
+    """null: no consta de dónde salió el dinero de alguna criptomoneda."""
+
+    total: Optional[RealReturn]
+    crypto: Optional[RealReturn] = Field(description="Con las monedas estables")
+    skins: RealReturn
+
+
+class RealReturnModes(Response):
+    gross: RealReturns
+    net: RealReturns
+
+
+class CashFlow(Response):
+    """Dinero que entra en las cuentas que sigue la aplicación, o que sale de ellas."""
+
+    id: str
+    version: str
+    kind: Literal["deposit", "withdrawal"]
+    day: Optional[str]
+    symbol: str
+    amount: Number
+    price: Number = Field(description="Precio unitario ese día, en price_currency")
+    price_currency: Literal["EUR", "USD"]
+    value_eur: Number
+    counterparty: Counterparty
+    location: Optional[str]
+    note: Optional[str]
+    imported: bool
+
+
+class ContributionsResponse(Response):
+    flows: list[CashFlow]
+    from_purchases_eur: Number = Field(description="Aportado al comprar criptomonedas con dinero nuevo; no está en flows")
+    from_sales_eur: Number = Field(description="Retirado al cobrar ventas de criptomonedas en el banco; no está en flows")
+
+
 class PortfolioResponse(Response):
     api_version: int
     refreshing: bool = Field(description="El servidor está consultando cotizaciones en segundo plano")
@@ -305,6 +377,7 @@ class PortfolioResponse(Response):
     stablecoins: list[StablecoinBalance]
     assets: list[Asset]
     summary: Summary
+    real_return: RealReturnModes
     price_movers: dict[ChangePeriod, PeriodMovers]
     min_skin_change_eur: Number = Field(description="Variación de precio a partir de la que una skin cuenta como movimiento")
     realized_trades: list[RealizedTrade]

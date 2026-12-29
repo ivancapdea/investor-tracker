@@ -5,7 +5,7 @@ from datetime import datetime
 from decimal import Decimal as D
 
 from dominio.errores import Conflict, Invalid
-from dominio.libro import Movement, check, check_disposable, read, sales_change, void, whole_purchase
+from dominio.libro import CashFlow, Movement, check, check_disposable, crossings, read, read_flows, sales_change, void, whole_purchase
 
 NOW = datetime(2026, 1, 31, 12)
 
@@ -89,6 +89,65 @@ class ReadTests(unittest.TestCase):
         lot = read([skin, move("sale", "v", asset_type="skin", currency="EUR", fx_rate=None)])["c"]
         self.assertEqual((lot.amount, type(lot.amount), type(lot.sales[0].amount)), (3, int, int))
         self.assertEqual((lot.buy_price, lot.cost_eur(D("0.9"))), (100, 100))
+
+
+def cash(kind="deposit", id="d", **values):
+    base = dict(asset_type="cash", symbol="EUR", quantity=D(100), unit_price=D(1), currency="EUR", counterparty="bank",
+                operation_on="2024-01-02")
+    return move(kind, id, lot=id, **{**base, **values})
+
+
+class CashFlowTests(unittest.TestCase):
+    """Las aportaciones y las retiradas están en el mismo libro que las compras, sin mezclarse con ellas."""
+
+    def flow(self, *movements) -> CashFlow:
+        return read_flows([BUY, *movements])["d"]
+
+    def test_no_se_mezclan_con_las_compras(self):
+        self.assertEqual(list(read([BUY, cash()])), ["c"])
+        self.assertEqual(list(read_flows([BUY, cash()])), ["d"])
+
+    def test_valor_con_el_cambio_de_su_dia(self):
+        self.assertEqual(self.flow(cash()).eur(D("0.5")), 100)
+        coin = cash(symbol="USDT", currency="USD", unit_price=D(1), fx_rate=D("0.8"))
+        self.assertEqual(self.flow(coin).eur(D("0.5")), 80)
+        self.assertEqual(self.flow(cash("withdrawal")).eur(D(1)), -100)
+
+    def test_se_corrige_y_va_a_la_papelera_como_una_compra(self):
+        fixed = replace(cash(), id="k", kind="correction", target_id="d", quantity=D(70), origin="user")
+        flow = self.flow(replace(cash(), origin="import:x", external_id="7"), fixed)
+        self.assertEqual((flow.eur(D(1)), flow.data.kind, flow.version, flow.data.external_id), (70, "deposit", "k", "7"))
+        trash = move("void", "a", lot="d", target="d", asset_type="cash")
+        self.assertEqual(self.flow(cash(), trash).trashed, trash)
+
+    def test_un_flujo_no_se_vende(self):
+        for wrong in ([cash(), move("sale", "v", lot="d", asset_type="cash")], [move("correction", "k", lot="d", target="d", asset_type="cash")]):
+            with self.subTest(len(wrong)), self.assertRaises(Invalid):
+                read_flows([BUY, *wrong])
+
+    def test_de_un_vistazo_lo_que_cruza_la_frontera(self):
+        skin = move("purchase", "s", lot="s", asset_type="skin", market_hash_name="Caja", quantity=D(2), unit_price=D(10), currency="EUR", fx_rate=None)
+        ledger = [
+            BUY,  # pagada con saldo que ya estaba dentro: no aporta nada
+            move("purchase", "n", lot="n", counterparty="bank"),  # con dinero nuevo: 4 x 80 + 8
+            move("sale", "v1", lot="n"),  # se queda en la cuenta
+            move("sale", "v2", lot="n", counterparty="bank"),  # 135 - 1
+            skin, move("sale", "v3", lot="s", asset_type="skin", unit_price=D(15), currency="EUR", fx_rate=None),
+            cash(), cash("withdrawal", "r", counterparty="unknown", operation_on=None),
+        ]
+        crypto, skins = crossings(read(ledger).values(), read_flows(ledger).values(), D(1))
+        self.assertEqual(crypto, [("2024-01-02", 328, True), ("2024-02-01", -134, True), ("2024-01-02", 100, True), (None, -100, False)])
+        self.assertEqual(skins, [("2024-01-02", 28, True), ("2024-02-01", -14, True)])
+
+    def test_lo_que_esta_en_la_papelera_no_cuenta(self):
+        ledger = [move("purchase", "n", lot="n", counterparty="bank"), move("void", "a", lot="n", target="n"),
+                  cash(), move("void", "b", lot="d", target="d", asset_type="cash")]
+        self.assertEqual(crossings(read(ledger).values(), read_flows(ledger).values(), D(1)), ([], []))
+
+    def test_corregir_una_compra_con_dinero_nuevo_corrige_lo_aportado(self):
+        ledger = [move("purchase", "n", lot="n", counterparty="bank"),
+                  move("correction", "k", lot="n", target="n", counterparty="bank", quantity=D(1))]
+        self.assertEqual(crossings(read(ledger).values(), [], D(1))[0], [("2024-01-02", 88, True)])
 
 
 class RuleTests(unittest.TestCase):

@@ -23,7 +23,7 @@ from dominio.libro import Movement
 from dominio.migracion_v1 import MigrationError, movements_from_v1, quotes_from_v1
 from schemas import CopiaAntigua, CopiaSeguridad
 from services.exchange import refresh_rate, usd_to_eur
-from services.ledger import held, load_lots, new_id, replace_ledger
+from services.ledger import held, load_flows, load_lots, new_id, replace_ledger
 
 
 class Restored(NamedTuple):
@@ -59,12 +59,14 @@ def restore_backup(portfolio_id: int, copy: CopiaSeguridad | CopiaAntigua) -> Re
         rows += [PriceAlert(**_to_columns(a)) for a in copy.price_alerts]
         replaced.append(PriceAlert)
 
-    warning = None
+    warnings = []
     backup = backup_database("pre_restauracion")
     try:
         with write_session(portfolio_id) as session:
             if copy.stablecoin_balances is None and session.query(StablecoinBalance.id).first():
-                warning = "Esta copia es anterior a las monedas estables: se han quitado las que tenías. Añádelas si siguen siendo tuyas."
+                warnings.append("Esta copia es anterior a las monedas estables: se han quitado las que tenías. Añádelas si siguen siendo tuyas.")
+            if getattr(copy, "format", 1) < 3 and load_flows(session):
+                warnings.append("Esta copia es anterior a las aportaciones: se han quitado las que tenías apuntadas.")
             replace_ledger(session, movements)
             for model in replaced:
                 session.query(model).delete()
@@ -77,7 +79,7 @@ def restore_backup(portfolio_id: int, copy: CopiaSeguridad | CopiaAntigua) -> Re
         raise Invalid("La copia contiene registros repetidos. No se ha modificado nada.")
     active = [lot.asset_type for lot in held(lots)]
     return Restored(
-        backup.name if backup else None, warning, active.count("crypto"), active.count("skin"), sum(len(lot.sales) for lot in lots),
+        backup.name if backup else None, " ".join(warnings) or None, active.count("crypto"), active.count("skin"), sum(len(lot.sales) for lot in lots),
         len(copy.portfolio_snapshots),
     )
 
