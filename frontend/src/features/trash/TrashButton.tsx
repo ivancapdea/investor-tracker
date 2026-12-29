@@ -13,14 +13,14 @@ import {
 } from '../../utils/formatters';
 
 interface TrashButtonProps {
-  /** Compras eliminadas; sin ninguna no se muestra este botón. */
+  /** Compras, o aportaciones y retiradas, eliminadas; sin ninguna no se muestra este botón. */
   trash: TrashedPurchase[];
   isAnonymized: boolean;
   /** Recarga la cartera. */
   onChanged: () => Promise<void>;
 }
 
-/** Abre la papelera: cada compra eliminada se puede restaurar o eliminar definitivamente. */
+/** Abre la papelera: lo eliminado se puede restaurar o eliminar definitivamente. */
 export function TrashButton({ trash, isAnonymized, onChanged }: TrashButtonProps) {
   const [isOpen, setIsOpen] = useState(false);
   return (
@@ -62,9 +62,10 @@ function TrashModal({ trash, isAnonymized, onChanged, onClose }: TrashButtonProp
   };
 
   const handlePurge = (item: TrashedPurchase) => {
-    const question = `¿Eliminar definitivamente la compra de "${item.asset_name}" (${formatMaskedAmount(item.amount, isAnonymized)} u.)? No podrás restaurarla. Las copias de seguridad ya hechas la conservan.`;
+    const name = item.asset_type === 'cash' ? `"${item.asset_name}"` : `la compra de "${item.asset_name}"`;
+    const question = `¿Eliminar definitivamente ${name} (${formatMaskedAmount(item.amount, isAnonymized)} u.)? No podrás restaurarla. Las copias de seguridad ya hechas la conservan.`;
     if (window.confirm(question)) {
-      run(() => purgePurchase(item.id), 'no se pudo eliminar la compra.');
+      run(() => purgePurchase(item.id), 'no se pudo eliminar definitivamente.');
     }
   };
 
@@ -93,7 +94,7 @@ function TrashModal({ trash, isAnonymized, onChanged, onClose }: TrashButtonProp
                   {formatMaskedAmount(item.amount, isAnonymized, 6)} u. a{' '}
                   {formatMaskedPrice(item.buy_price_eur, isAnonymized)}
                 </span>
-                {item.buy_date && ` • Compra: ${formatDay(item.buy_date)}`}
+                {item.buy_date && ` • ${item.asset_type === 'cash' ? 'Fecha' : 'Compra'}: ${formatDay(item.buy_date)}`}
               </p>
               <p className="text-2xs text-zinc-500">
                 Eliminada {formatMoment(new Date(item.deleted_at))} • Se borra el{' '}
@@ -104,7 +105,7 @@ function TrashModal({ trash, isAnonymized, onChanged, onClose }: TrashButtonProp
               <button
                 type="button"
                 disabled={isBusy}
-                onClick={() => run(() => restorePurchase(item.id), 'no se pudo restaurar la compra.')}
+                onClick={() => run(() => restorePurchase(item.id), 'no se pudo restaurar.')}
                 aria-label={`Restaurar ${item.asset_name}`}
                 className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-medium text-emerald-400 hover:bg-emerald-950/40 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >

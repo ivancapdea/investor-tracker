@@ -27,6 +27,7 @@ import { getSnapshots } from '../../services/api';
 import { PnlCell } from '../../components/PnlCell';
 import { PortfolioCharts } from './PortfolioCharts';
 import { PriceMoversCard } from './PriceMoversCard';
+import { RealReturnCard } from './RealReturnCard';
 import {
   describeDayChange,
   formatMaskedAmount,
@@ -57,6 +58,8 @@ interface PortfolioOverviewProps {
   onUndoTrade: (trade: RealizedTrade) => void;
   onDeleteTrade: (trade: RealizedTrade) => void;
   isTradeBusy: boolean;
+  onOpenContributions: () => void;
+  onRefresh: () => Promise<void>;
 }
 
 interface KpiCardProps {
@@ -218,6 +221,8 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
   onUndoTrade,
   onDeleteTrade,
   isTradeBusy,
+  onOpenContributions,
+  onRefresh,
 }) => {
   const overview = data.summary[valuationMode];
   const [isTradesExpanded, setIsTradesExpanded] = useState(true);
@@ -263,10 +268,15 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
 
   const maskClass = privacyClass(isAnonymized);
 
+  const real = data.real_return[valuationMode];
+  const flowsTrash = data.trash.filter((t) => t.asset_type === 'cash');
+  const hasMoved = !!real.total && real.total.contributed_eur + real.total.withdrawn_eur > 0;
+  const hasAnything = cryptos.length + skins.length + data.stablecoins.length + realizedTrades.length > 0;
+
   const handleUndoTrade = (t: RealizedTrade) => {
     if (
       window.confirm(
-        `¿Deshacer la venta de "${t.asset_name}"${saleDay(t)} (${formatMaskedAmount(t.amount_sold, isAnonymized)} u.)? Las unidades volverán a su compra y la ganancia o pérdida de esta venta dejará de contar. Si ya lo corregiste a mano (añadiste la compra otra vez o aumentaste la cantidad), quita antes esas unidades: si no, contarán dos veces.`
+        `¿Deshacer la venta de "${t.asset_name}"${saleDay(t)} (${formatMaskedAmount(t.amount_sold, isAnonymized)} u.)? Las unidades volverán a su compra y la ganancia o pérdida de esta venta dejará de contar.${t.asset_type === 'crypto' ? ' Si lo cobrado se sumó a un saldo de moneda estable, réstalo tú después.' : ''} Si ya lo corregiste a mano (añadiste la compra otra vez o aumentaste la cantidad), quita antes esas unidades: si no, contarán dos veces.`
       )
     ) {
       onUndoTrade(t);
@@ -361,6 +371,17 @@ export const PortfolioOverview: React.FC<PortfolioOverviewProps> = ({
           isAnonymized={isAnonymized}
         />
       </div>
+
+      {(hasMoved || hasAnything || flowsTrash.length > 0) && (
+        <RealReturnCard
+          real={real}
+          valuationMode={valuationMode}
+          trash={flowsTrash}
+          isAnonymized={isAnonymized}
+          onOpenContributions={onOpenContributions}
+          onChanged={onRefresh}
+        />
+      )}
 
       {/* Banner Informativo si Valoración Neta está activa */}
       {valuationMode === 'net' && (

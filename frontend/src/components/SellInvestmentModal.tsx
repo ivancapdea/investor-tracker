@@ -8,6 +8,8 @@ import {
   Coins,
   Crosshair,
 } from 'lucide-react';
+import { BalanceFields } from './BalanceFields';
+import { ChoiceField } from './ChoiceField';
 import { FormMessage } from './FormMessage';
 import { Modal } from './Modal';
 import { getErrorMessage, sellInversion } from '../services/api';
@@ -26,8 +28,14 @@ import {
   toInputValue,
 } from '../utils/formatters';
 import { estimateSale } from '../utils/saleEstimate';
+import { useBalanceChoice } from '../utils/useBalanceChoice';
 import { useDelayedClose } from '../utils/useDelayedClose';
-import type { RegistrarVenta } from '../types/api';
+import type { RegistrarVenta, StablecoinBalance } from '../types/api';
+
+const INCOMES = [
+  { value: 'balance', label: 'Sigue en el exchange', hint: 'Como saldo de una moneda estable' },
+  { value: 'bank', label: 'En mi banco', hint: 'Cuenta como dinero retirado' },
+] as const;
 
 export interface SellableItem {
   id: string;
@@ -48,6 +56,8 @@ interface SellInvestmentModalProps {
   onReload: () => void;
   item: SellableItem;
   usdEurRate?: number;
+  /** Saldos en los que se puede cobrar. */
+  stablecoins: StablecoinBalance[];
   isAnonymized: boolean;
 }
 
@@ -56,6 +66,7 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
   onReload,
   item,
   usdEurRate = 0,
+  stablecoins,
   isAnonymized,
 }) => {
   const [amountSold, setAmountSold] = useState('');
@@ -88,6 +99,10 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
     );
     return { parsedAmount, parsedPrice, sellFee, ...estimate };
   }, [item, amountSold, sellPrice, feeEur, usdEurRate]);
+
+  const [income, setIncome] = useState<'balance' | 'bank' | ''>('');
+  const received = preview ? preview.receivedEur - preview.sellFee : 0;
+  const balanceChoice = useBalanceChoice(stablecoins, 'collect', received > 0 ? received : null, usdEurRate);
 
   // Botón rápido de porcentaje
   const handleQuickPercent = (pct: number) => {
@@ -130,12 +145,24 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
       return;
     }
 
+    if (item.tipo === 'crypto' && !income) {
+      setErrorMessage('Indica dónde está el dinero de la venta.');
+      return;
+    }
+    const collected = income === 'balance' ? balanceChoice.read() : { balance: undefined };
+    if ('error' in collected) {
+      setErrorMessage(collected.error);
+      return;
+    }
+
     const payload: RegistrarVenta = {
       version: item.version,
       amount_sold: preview.parsedAmount,
       sell_price: preview.parsedPrice,
       sold_on: soldOn || null,
       fee_eur: preview.sellFee,
+      to_bank: income === 'bank',
+      balance: collected.balance,
     };
 
     setIsSubmitting(true);
@@ -293,6 +320,20 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
             />
           </div>
         </div>
+
+        {item.tipo === 'crypto' && (
+          <ChoiceField
+            id="sell-income"
+            question="¿Dónde está el dinero de la venta?"
+            choices={INCOMES}
+            value={income}
+            onChange={setIncome}
+          >
+            {income === 'balance' && (
+              <BalanceFields id="sell-balance" isAnonymized={isAnonymized} {...balanceChoice.fields} />
+            )}
+          </ChoiceField>
+        )}
 
         {/* Preview en tiempo real del PnL Realizado */}
         {preview && (

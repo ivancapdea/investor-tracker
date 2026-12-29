@@ -30,6 +30,8 @@ export interface EditableItem {
   buy_fx_estimated?: boolean;
   buy_date: string | null;
   fee_eur: number;
+  /** Pagada con dinero nuevo. Solo en criptomonedas. */
+  new_money?: boolean;
 }
 
 interface EditInvestmentModalProps {
@@ -71,6 +73,8 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
   // Comunes
   const [buyDate, setBuyDate] = useState(item.buy_date || '');
   const [feeEur, setFeeEur] = useState(item.fee_eur ? toInputValue(item.fee_eur) : '');
+
+  const [isNewMoney, setIsNewMoney] = useState(item.new_money ?? false);
 
   const privateField = isAnonymized ? 'field-private' : '';
 
@@ -114,6 +118,7 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
         buy_price: buyPriceNum,
         symbol: symbol.trim().toUpperCase(),
         coin_id: coinId.trim().toLowerCase() || undefined,
+        new_money: isNewMoney,
         ...common,
       };
 
@@ -396,6 +401,24 @@ export const EditInvestmentModal: React.FC<EditInvestmentModalProps> = ({
             />
           </div>
         </div>
+
+        {item.tipo === 'crypto' && (
+          <div className="flex items-start gap-2">
+            <input
+              id="edit-new-money"
+              type="checkbox"
+              checked={isNewMoney}
+              onChange={(e) => setIsNewMoney(e.target.checked)}
+              className="mt-0.5 accent-emerald-500 cursor-pointer"
+            />
+            <label htmlFor="edit-new-money" className="cursor-pointer">
+              <span className="block text-xs font-medium text-zinc-300">Pagada con dinero nuevo</span>
+              <span className="block text-2xs text-zinc-400">
+                Su coste cuenta como aportación. Si ya apuntaste ese ingreso en Aportaciones, déjala sin marcar.
+              </span>
+            </label>
+          </div>
+        )}
 
         {/* Botones de acción */}
         <div className="flex items-center justify-end gap-3 pt-3 border-t border-zinc-800">

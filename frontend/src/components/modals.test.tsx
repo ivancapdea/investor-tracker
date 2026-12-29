@@ -2,7 +2,8 @@ import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, test, vi } from 'vitest';
 import { StablecoinModal } from '../features/assets/StablecoinModal';
-import type { StablecoinBalance } from '../types/api';
+import { FlowForm } from '../features/contributions/FlowForm';
+import type { CashFlow, StablecoinBalance } from '../types/api';
 import { AddInvestmentModal } from './AddInvestmentModal';
 import { EditInvestmentModal, type EditableItem } from './EditInvestmentModal';
 import { SellInvestmentModal, type SellableItem } from './SellInvestmentModal';
@@ -22,10 +23,10 @@ const forSale: SellableItem = {
   current_price: 0.6543,
 };
 
-const add = { isOpen: true, onClose: nothing, onSuccess: nothing };
+const add = { isOpen: true, onClose: nothing, onReload: nothing, stablecoins: [], isAnonymized: false };
 const edit = { onClose: nothing, onReload: nothing, isAnonymized: false };
 const sell = (isAnonymized: boolean) => (
-  <SellInvestmentModal item={forSale} onClose={nothing} onReload={nothing} isAnonymized={isAnonymized} />
+  <SellInvestmentModal item={forSale} stablecoins={[]} onClose={nothing} onReload={nothing} isAnonymized={isAnonymized} />
 );
 
 const balance: StablecoinBalance = {
@@ -75,6 +76,53 @@ describe.each(windows)('ventana de %s', (_name, element) => {
   test('empieza en un solo campo', () => {
     expect(html.match(/data-autofocus/g)).toHaveLength(1);
   });
+});
+
+const flow: CashFlow = {
+  id: 'a',
+  version: 'v1',
+  kind: 'deposit',
+  day: '2026-01-02',
+  symbol: 'USDT',
+  amount: 7.125,
+  price: 1,
+  price_currency: 'USD',
+  value_eur: 6,
+  counterparty: 'bank',
+  location: null,
+  note: null,
+  imported: false,
+};
+const flowForm = (saved: CashFlow | null, isAnonymized = false) =>
+  renderToStaticMarkup(
+    <FlowForm
+      flow={saved}
+      isAnonymized={isAnonymized}
+      onBusy={nothing}
+      onCancel={nothing}
+      onSaved={nothing}
+      onFailed={nothing}
+    />
+  );
+
+test.each([null, flow])('formulario de aportaciones: etiquetas y primer campo', (saved) => {
+  const html = flowForm(saved);
+  const ids = html.match(/<(input|select)\b[^>]*>/g)!.map((field) => /\bid="([^"]+)"/.exec(field)?.[1]);
+  expect(all(html, /<label for="([^"]+)"/g).sort()).toEqual(ids.sort());
+  expect(html.match(/data-autofocus/g)).toHaveLength(1);
+});
+
+test('en modo privacidad se tapa la cantidad de una aportación guardada', () => {
+  expect(flowForm(flow, true)).toMatch(/<input[^>]*id="flow-amount"[^>]*field-private/);
+  expect(flowForm(null, true)).not.toContain('field-private');
+});
+
+test('ninguna pregunta sobre el dinero viene contestada', () => {
+  for (const element of [<AddInvestmentModal {...add} />, sell(false), stablecoin(false, null)]) {
+    const radios = renderToStaticMarkup(element).match(/<input[^>]*type="radio"[^>]*>/g)!;
+    expect(radios).toHaveLength(2);
+    expect(radios.join('')).not.toContain('checked=""');
+  }
 });
 
 test('en modo privacidad la venta no enseña cuánto tienes ni a qué precio lo compraste', () => {

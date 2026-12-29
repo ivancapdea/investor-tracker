@@ -16,6 +16,7 @@ import { SkinsList } from './features/assets/SkinsList';
 import { AlertsButton } from './features/alerts/AlertsButton';
 import { AlertsPanel } from './features/alerts/AlertsPanel';
 import { useAlerts } from './features/alerts/useAlerts';
+import { ContributionsModal } from './features/contributions/ContributionsModal';
 import { HighlightsCard } from './features/news/HighlightsCard';
 import { NewsPage } from './features/news/NewsPage';
 import { useNews } from './features/news/useNews';
@@ -76,6 +77,7 @@ function App() {
   // Estados de Modales de Edición y Venta
   const [editingItem, setEditingItem] = useState<EditableItem | null>(null);
   const [sellingItem, setSellingItem] = useState<SellableItem | null>(null);
+  const [isContributionsOpen, setIsContributionsOpen] = useState<boolean>(false);
   // Deshaciendo o borrando una venta: impide repetir la petición
   const [isTradeBusy, setIsTradeBusy] = useState<boolean>(false);
 
@@ -235,6 +237,7 @@ function App() {
       buy_fx_estimated: c.buy_fx_estimated,
       buy_date: c.buy_date,
       fee_eur: c.fee_eur,
+      new_money: c.new_money,
     });
   }, []);
 
@@ -492,6 +495,8 @@ function App() {
                 onUndoTrade={handleUndoTrade}
                 onDeleteTrade={handleDeleteTrade}
                 isTradeBusy={isTradeBusy}
+                onOpenContributions={() => setIsContributionsOpen(true)}
+                onRefresh={handleRefresh}
               />
             )}
 
@@ -539,16 +544,20 @@ function App() {
       <AddInvestmentModal
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
-        onSuccess={() => handleRefresh()}
+        onReload={() => handleRefresh()}
         usdEurRate={data?.usd_eur_rate}
+        stablecoins={data?.stablecoins ?? []}
+        isAnonymized={isAnonymized}
       />
       {addPreset && (
         <AddInvestmentModal
           isOpen
           preset={addPreset}
           onClose={() => setAddPreset(null)}
-          onSuccess={() => handleRefresh()}
+          onReload={() => handleRefresh()}
           usdEurRate={data?.usd_eur_rate}
+          stablecoins={data?.stablecoins ?? []}
+          isAnonymized={isAnonymized}
         />
       )}
 
@@ -569,9 +578,19 @@ function App() {
           key={`${sellingItem.tipo}-${sellingItem.id}`}
           item={sellingItem}
           usdEurRate={data?.usd_eur_rate}
+          stablecoins={data?.stablecoins ?? []}
           isAnonymized={isAnonymized}
           onClose={() => setSellingItem(null)}
           onReload={() => handleRefresh()}
+        />
+      )}
+
+      {isContributionsOpen && data && (
+        <ContributionsModal
+          real={data.real_return[valuationMode]}
+          isAnonymized={isAnonymized}
+          onClose={() => setIsContributionsOpen(false)}
+          onChanged={handleRefresh}
         />
       )}
 

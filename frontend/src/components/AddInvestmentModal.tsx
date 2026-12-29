@@ -5,12 +5,15 @@ import {
   Loader2,
   Sparkles,
 } from 'lucide-react';
+import { BalanceFields } from './BalanceFields';
+import { ChoiceField } from './ChoiceField';
 import { FormMessage } from './FormMessage';
 import { Modal } from './Modal';
 import { createInversion, getErrorMessage } from '../services/api';
 import { explainNumber, formatPrice, parseNumber, parseOptionalNumber, parseUnits, todayIso } from '../utils/formatters';
+import { useBalanceChoice } from '../utils/useBalanceChoice';
 import { useDelayedClose } from '../utils/useDelayedClose';
-import type { NuevaInversion } from '../types/api';
+import type { NuevaInversion, StablecoinBalance } from '../types/api';
 
 /** Activo con el que se abre el formulario, para añadir otra compra. */
 export type InvestmentPreset =
@@ -21,9 +24,17 @@ interface AddInvestmentModalProps {
   isOpen: boolean;
   preset?: InvestmentPreset;
   onClose: () => void;
-  onSuccess: () => void;
+  onReload: () => void;
   usdEurRate?: number;
+  /** Saldos con los que se puede pagar. */
+  stablecoins: StablecoinBalance[];
+  isAnonymized: boolean;
 }
+
+const PAYMENTS = [
+  { value: 'new', label: 'Dinero nuevo', hint: 'Del banco o la tarjeta, sin apuntarlo en Aportaciones' },
+  { value: 'balance', label: 'Saldo que ya tenía', hint: 'En el exchange o el monedero' },
+] as const;
 
 const COMMON_CRYPTOS: Record<string, { name: string; coin_id: string }> = {
   BTC: { name: 'Bitcoin', coin_id: 'btc' },
@@ -53,8 +64,10 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
   isOpen,
   preset,
   onClose,
-  onSuccess,
+  onReload,
   usdEurRate,
+  stablecoins,
+  isAnonymized,
 }) => {
   const cryptoPreset = preset?.tipo === 'crypto' ? preset : null;
   const skinPreset = preset?.tipo === 'skin' ? preset : null;
@@ -65,6 +78,16 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
   const [coinId, setCoinId] = useState(cryptoPreset?.coinId ?? '');
   const [cryptoAmount, setCryptoAmount] = useState('');
   const [cryptoBuyPriceEur, setCryptoBuyPriceEur] = useState('');
+  const [feeEur, setFeeEur] = useState('');
+
+  const [payment, setPayment] = useState<'new' | 'balance' | ''>('');
+  const cryptoCost = parseNumber(cryptoAmount) * parseNumber(cryptoBuyPriceEur) + parseOptionalNumber(feeEur);
+  const balanceChoice = useBalanceChoice(
+    stablecoins,
+    'spend',
+    cryptoCost > 0 ? cryptoCost : null,
+    usdEurRate ?? 0
+  );
 
   // Campos CS Skin
   const [marketHashName, setMarketHashName] = useState(skinPreset?.marketHashName ?? '');
@@ -75,7 +98,6 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
 
   // Fecha de operación
   const [investmentDate, setInvestmentDate] = useState(todayIso);
-  const [feeEur, setFeeEur] = useState('');
 
   // Estados de control
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -89,6 +111,8 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
     setCoinId('');
     setCryptoAmount('');
     setCryptoBuyPriceEur('');
+    setPayment('');
+    balanceChoice.reset();
     setMarketHashName('');
     setWear('Field-Tested');
     setFloatValue('');
@@ -156,6 +180,16 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
         return;
       }
 
+      if (!payment) {
+        setErrorMessage('Indica con qué pagaste la compra.');
+        return;
+      }
+      const payer = payment === 'balance' ? balanceChoice.read() : { balance: undefined };
+      if ('error' in payer) {
+        setErrorMessage(payer.error);
+        return;
+      }
+
       // Se envía en euros: el backend aplica el cambio del día de la compra
       const payload: NuevaInversion = {
         tipo: 'crypto',
@@ -164,6 +198,8 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
         amount: amountNum,
         buy_price: priceEurNum,
         buy_currency: 'EUR',
+        new_money: payment === 'new',
+        balance: payer.balance as NuevaInversion['balance'],
         ...common,
       };
 
@@ -214,13 +250,14 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
     try {
       const res = await createInversion(payload);
       setSuccessMessage(res.message || 'Inversión registrada correctamente.');
-      onSuccess();
+      onReload();
       delayedClose.schedule(() => {
         resetForm();
         onClose();
       }, res.warning);
     } catch (err: unknown) {
       setErrorMessage(getErrorMessage(err, 'no se pudo registrar la inversión.'));
+      onReload(); // puede fallar porque los saldos que muestra la página son antiguos
     } finally {
       setIsSubmitting(false);
     }
@@ -513,6 +550,20 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
             />
           </div>
         </div>
+
+        {assetType === 'crypto' && (
+          <ChoiceField
+            id="add-payment"
+            question="¿Con qué la pagaste?"
+            choices={PAYMENTS}
+            value={payment}
+            onChange={setPayment}
+          >
+            {payment === 'balance' && (
+              <BalanceFields id="add-balance" isAnonymized={isAnonymized} {...balanceChoice.fields} />
+            )}
+          </ChoiceField>
+        )}
 
         {/* Botones de Acción */}
         <div className="pt-3 border-t border-zinc-800 flex items-center justify-end gap-3">

@@ -2,9 +2,13 @@ import axios from 'axios';
 import type {
   AlertSettings,
   AlertsResponse,
+  Aportacion,
   BackupRestored,
   BuyDatesSaved,
+  CashFlow,
+  ContributionsResponse,
   EditarInversion,
+  FlowSaved,
   NuevaAlerta,
   NuevaInversion,
   PortfolioResponse,
@@ -166,12 +170,47 @@ export async function saveStablecoin(
   payload: SaldoEstable,
   existing: StablecoinBalance | null
 ): Promise<void> {
-  if (!existing) await apiClient.post('/api/estables', payload);
-  else await apiClient.put(`/api/estables/${existing.id}`, { ...payload, version: existing.version });
+  const options = { timeout: WRITE_TIMEOUT_MS }; // si entra o sale dinero, consulta el cambio de hoy
+  if (!existing) await apiClient.post('/api/estables', payload, options);
+  else await apiClient.put(`/api/estables/${existing.id}`, { ...payload, version: existing.version }, options);
 }
 
-export async function deleteStablecoin({ id, version }: StablecoinBalance): Promise<void> {
-  await apiClient.delete(`/api/estables/${id}`, { params: { version } });
+/** external: el saldo ha salido de la cuenta y se apunta como retirada. */
+export async function deleteStablecoin(
+  { id, version }: StablecoinBalance,
+  external: boolean
+): Promise<void> {
+  await apiClient.delete(`/api/estables/${id}`, {
+    params: { version, external },
+    timeout: WRITE_TIMEOUT_MS,
+  });
+}
+
+/** Aportaciones y retiradas apuntadas, con lo que se movió al comprar y vender criptomonedas. */
+export async function getContributions(): Promise<ContributionsResponse> {
+  const response = await apiClient.get<ContributionsResponse>('/api/aportaciones');
+  return response.data;
+}
+
+/** Guarda una aportación o una retirada: nueva o, si se indica cuál, la existente. */
+export async function saveContribution(
+  payload: Aportacion,
+  existing: CashFlow | null
+): Promise<FlowSaved> {
+  const options = { timeout: WRITE_TIMEOUT_MS };
+  const response = existing
+    ? await apiClient.put<FlowSaved>(
+        `/api/aportaciones/${existing.id}`,
+        { ...payload, version: existing.version },
+        options
+      )
+    : await apiClient.post<FlowSaved>('/api/aportaciones', payload, options);
+  return response.data;
+}
+
+/** La manda a la papelera. */
+export async function deleteContribution({ id, version }: CashFlow): Promise<void> {
+  await apiClient.delete(`/api/aportaciones/${id}`, { params: { version } });
 }
 
 /** Alertas activas, avisos recibidos, ajustes y activos disponibles. */
@@ -217,12 +256,12 @@ export async function deleteInversion(
   await apiClient.delete(`/api/inversiones/${tipo}/${id}`, { params: { version } });
 }
 
-/** Devuelve a la cartera una compra de la papelera. */
+/** Devuelve a la cartera una compra, una aportación o una retirada de la papelera. */
 export async function restorePurchase(id: string): Promise<void> {
   await apiClient.post(`/api/papelera/${id}/restaurar`, null, { timeout: WRITE_TIMEOUT_MS });
 }
 
-/** Elimina definitivamente una compra de la papelera. */
+/** Elimina definitivamente un registro de la papelera. */
 export async function purgePurchase(id: string): Promise<void> {
   await apiClient.delete(`/api/papelera/${id}`);
 }

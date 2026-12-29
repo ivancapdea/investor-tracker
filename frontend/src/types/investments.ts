@@ -11,6 +11,9 @@ export const STABLECOIN_SYMBOLS: readonly StablecoinSymbol[] = [
   'EURI',
 ];
 
+/** Las que valen un euro; las demás, un dólar. */
+export const isEuroStablecoin = (symbol: StablecoinSymbol) => symbol === 'EURC' || symbol === 'EURI';
+
 export type TabId = 'overview' | 'crypto' | 'skins' | 'news';
 
 export type ServerStatus = 'checking' | 'online' | 'offline';
