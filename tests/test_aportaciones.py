@@ -11,7 +11,7 @@ from unittest.mock import patch
 from tests.base import MODELS, AppTestCase, clear_tables, database, ledger, private_session  # primero
 
 import importar_aportaciones
-from dominio.decimales import exact
+from dominio.decimales import LARGEST, exact
 from routers import investments as portfolio_route
 from tests.test_migraciones import MigrationTestCase
 
@@ -79,6 +79,16 @@ class FlowTests(ContributionsTestCase):
         r = self.client.put(f"/api/aportaciones/{flow['id']}", json={**body, "note": "algo"})
         self.assertEqual((r.status_code, r.json()["warning"]), (200, None))
         self.assertEqual([self.flows()[0][k] for k in ("note", "value_eur")], ["algo", 80])
+
+    def test_corregir_la_nota_no_redondea_las_cifras(self):
+        figures = {"amount": "0.123456789012345678", "price": "60000.123456789012345678"}
+        self.add_flow(symbol="BTC", **figures)
+        [flow] = self.flows()
+        seen = {k: flow[k] for k in ("version", "kind", "day", "symbol", "amount", "price", "price_currency", "counterparty")}
+        self.assertEqual(self.client.put(f"/api/aportaciones/{flow['id']}", json={**seen, "note": "otra"}).status_code, 200)
+        with private_session() as session:
+            last = session.query(database.MovementRow).filter_by(kind="correction").one()
+            self.assertEqual((str(last.quantity), str(last.unit_price)), tuple(figures.values()))
 
     def test_papelera(self):
         self.add_flow()
@@ -284,6 +294,11 @@ class BalanceTests(ContributionsTestCase):
     def test_cobrar_en_un_saldo_lo_aumenta(self):
         self.assertEqual(self.sell(self.crypto(), self.adjustment(49)).status_code, 200)
         self.assertEqual((self.balances(), self.flows()), ({"USDT": 149}, []))
+
+    def test_un_saldo_no_pasa_de_lo_que_admite_una_copia(self):
+        self.add(database.StablecoinBalance, symbol="DAI", amount=LARGEST)
+        [coin] = [c for c in self.portfolio()["stablecoins"] if c["symbol"] == "DAI"]
+        self.assertEqual(self.sell(self.crypto(), {**{k: coin[k] for k in ("id", "version")}, "amount": 1}).status_code, 400)
 
     def test_cobrar_en_un_saldo_nuevo_lo_crea(self):
         r = self.sell(self.crypto(), {"symbol": "USDC", "amount": 49, "location": " Binance "})

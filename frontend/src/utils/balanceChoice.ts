@@ -14,13 +14,17 @@ const find = (target: BalanceTarget, balances: StablecoinBalance[]) =>
 const newSymbol = (target: BalanceTarget) =>
   target.startsWith('new:') ? (target.slice(4) as StablecoinSymbol) : null;
 
+/** Monedas de ese precio que equivalen a un importe, sin el ruido de los decimales de JavaScript. */
+const coinsFor = (eur: number, price: number) => Number((eur / price).toFixed(4));
+
 /** El saldo que se propone. Para pagar, el primero en el que hay bastante. */
 export function defaultTarget(
   balances: StablecoinBalance[],
   use: BalanceUse,
   eur: number | null
 ): BalanceTarget {
-  const coin = use === 'spend' ? balances.find((b) => b.value_eur >= (eur ?? 0)) : balances[0];
+  const coin =
+    use === 'spend' ? balances.find((b) => coinsFor(eur ?? 0, b.price_eur) <= b.amount) : balances[0];
   if (coin) return String(coin.id);
   return use === 'spend' ? 'none' : 'new:USDT';
 }
@@ -35,7 +39,7 @@ export function proposedCoins(
   const created = newSymbol(target);
   const price = created ? (isEuroStablecoin(created) ? 1 : usdEurRate) : find(target, balances)?.price_eur;
   if (!eur || !price) return '';
-  return toInputValue(Number((eur / price).toFixed(4)));
+  return toInputValue(coinsFor(eur, price));
 }
 
 /** El ajuste que hay que enviar (ninguno con 'none') o qué falta. */

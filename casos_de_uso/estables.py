@@ -7,7 +7,7 @@ from typing import Optional
 from casos_de_uso.aportaciones import record_difference
 from casos_de_uso.comun import Fx, check_version, fx_rate_for
 from database import StablecoinBalance, portfolio_session, write_session
-from dominio.decimales import LOSSLESS, exact, same_when_sent
+from dominio.decimales import LARGEST, LOSSLESS, exact, same_when_sent
 from dominio.errores import Invalid, NotFound
 from schemas import AjusteSaldo, EditarSaldoEstable, SaldoEstable, SaldoNuevo
 from services.portfolio_service import EURO_STABLECOINS
@@ -67,7 +67,10 @@ def collect(session, income: AjusteSaldo | SaldoNuevo) -> None:
         session.add(StablecoinBalance(**income.model_dump(include=_FIELDS)))
         return
     record = _get_balance(session, income.id, income.version)
-    record.amount = exact(LOSSLESS.add(record.amount, income.amount))
+    total = LOSSLESS.add(record.amount, income.amount)
+    if total > LARGEST:
+        raise Invalid("El saldo sería demasiado grande. No se ha guardado nada.")
+    record.amount = exact(total)
 
 
 def _today_fx(portfolio_id: int, external: bool) -> Optional[Fx]:

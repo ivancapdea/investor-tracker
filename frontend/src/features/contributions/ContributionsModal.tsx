@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeftRight, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { FormMessage } from '../../components/FormMessage';
 import { Modal } from '../../components/Modal';
@@ -32,9 +32,12 @@ export function ContributionsModal({ real, isAnonymized, onClose, onChanged }: C
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
 
+  const lastLoad = useRef(0);
   const load = async () => {
+    const turn = ++lastLoad.current;
     try {
-      setData(await getContributions());
+      const fresh = await getContributions();
+      if (turn === lastLoad.current) setData(fresh); // puede llegar después que otra más reciente
     } catch (err: unknown) {
       setErrorMessage(getErrorMessage(err, 'no se pudieron consultar las aportaciones.'));
     }
@@ -47,8 +50,7 @@ export function ContributionsModal({ real, isAnonymized, onClose, onChanged }: C
   const reload = () => Promise.all([load(), onChanged()]);
 
   const handleDelete = async (flow: CashFlow) => {
-    const name = flow.kind === 'deposit' ? 'esta aportación' : 'esta retirada';
-    if (!window.confirm(`¿Eliminar ${name}? Podrás restaurarla desde la papelera durante 30 días.`)) return;
+    if (!window.confirm(`${flowTitle(flow)}, ${flowValue(flow, isAnonymized)}. ¿Eliminar? Podrás restaurarla desde la papelera durante 30 días.`)) return;
     setIsBusy(true);
     setErrorMessage(null);
     try {
@@ -226,6 +228,12 @@ function Totals({ data, real, isAnonymized }: TotalsProps) {
   );
 }
 
+const flowTitle = ({ kind, day }: CashFlow) =>
+  `${kind === 'deposit' ? 'Aportación' : 'Retirada'} ${day ? `del ${formatDay(day)}` : 'sin fecha'}`;
+
+const flowValue = ({ kind, value_eur }: CashFlow, isAnonymized: boolean) =>
+  formatMaskedPnl(kind === 'deposit' ? value_eur : -value_eur, isAnonymized);
+
 interface FlowRowProps {
   flow: CashFlow;
   isAnonymized: boolean;
@@ -238,13 +246,14 @@ const ACTION =
   'p-2 rounded-lg text-zinc-400 hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed';
 
 function FlowRow({ flow, isAnonymized, isBusy, onEdit, onDelete }: FlowRowProps) {
-  const isDeposit = flow.kind === 'deposit';
   const mask = privacyClass(isAnonymized);
-  const name = `${isDeposit ? 'Aportación' : 'Retirada'} ${flow.day ? `del ${formatDay(flow.day)}` : 'sin fecha'}`;
+  const title = flowTitle(flow);
+  const value = flowValue(flow, isAnonymized);
+  const name = `${title}, ${value}`; // dos del mismo día se distinguen por el importe
   return (
     <li className="flex items-center gap-2 py-2.5">
       <div className="min-w-0 flex-1">
-        <p className="text-sm text-zinc-200">{name}</p>
+        <p className="text-sm text-zinc-200">{title}</p>
         <p className="text-xs text-zinc-400">
           {!isEuro(flow.symbol) && (
             <>
@@ -260,7 +269,7 @@ function FlowRow({ flow, isAnonymized, isBusy, onEdit, onDelete }: FlowRowProps)
         {flow.note && <p className="text-2xs text-zinc-500 break-words">{flow.note}</p>}
       </div>
       <span className={`text-sm font-semibold whitespace-nowrap text-zinc-100 ${mask}`}>
-        {formatMaskedPnl(isDeposit ? flow.value_eur : -flow.value_eur, isAnonymized)}
+        {value}
       </span>
       <div className="flex shrink-0">
         <button type="button" disabled={isBusy} onClick={onEdit} aria-label={`Corregir ${name}`} className={`${ACTION} hover:text-zinc-100`}>

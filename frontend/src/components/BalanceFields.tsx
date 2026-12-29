@@ -74,7 +74,7 @@ export function BalanceFields({
               inputMode="decimal"
               value={amount}
               onChange={(e) => onAmount(e.target.value)}
-              className="field"
+              className={`field ${isAnonymized ? 'field-private' : ''}`}
             />
           </div>
         )}

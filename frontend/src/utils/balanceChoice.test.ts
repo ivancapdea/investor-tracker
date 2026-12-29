@@ -22,6 +22,12 @@ describe('qué saldo se propone', () => {
     expect(defaultTarget([], 'spend', 5)).toBe('none');
   });
 
+  test('al pagar, vale el saldo justo aunque el importe traiga ruido de los decimales', () => {
+    const exact = [coin(4, 0.3, { symbol: 'EURC', price_eur: 1, value_eur: 0.3 })];
+    expect(defaultTarget(exact, 'spend', 3 * 0.1)).toBe('4');
+    expect(defaultTarget(exact, 'spend', 0.31)).toBe('none');
+  });
+
   test('al cobrar, el primero o uno nuevo', () => {
     expect(defaultTarget(balances, 'collect', 9999)).toBe('1');
     expect(defaultTarget([], 'collect', 5)).toBe('new:USDT');

@@ -18,8 +18,12 @@ export function useBalanceChoice(
     setChosen(next);
     setTyped(null); // la cantidad depende de la moneda
   };
+  const type = (next: string) => {
+    setChosen(target); // la cantidad escrita es de este saldo: ya no se propone otro
+    setTyped(next);
+  };
   return {
-    fields: { use, balances, target, amount, onTarget: choose, onAmount: setTyped },
+    fields: { use, balances, target, amount, onTarget: choose, onAmount: type },
     read: () => readBalance(target, amount, balances, use),
     reset: () => choose(null),
   };

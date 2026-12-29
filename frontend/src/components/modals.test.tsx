@@ -4,6 +4,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { StablecoinModal } from '../features/assets/StablecoinModal';
 import { FlowForm } from '../features/contributions/FlowForm';
 import type { CashFlow, StablecoinBalance } from '../types/api';
+import { BalanceFields } from './BalanceFields';
 import { AddInvestmentModal } from './AddInvestmentModal';
 import { EditInvestmentModal, type EditableItem } from './EditInvestmentModal';
 import { SellInvestmentModal, type SellableItem } from './SellInvestmentModal';
@@ -112,9 +113,27 @@ test.each([null, flow])('formulario de aportaciones: etiquetas y primer campo', 
   expect(html.match(/data-autofocus/g)).toHaveLength(1);
 });
 
-test('en modo privacidad se tapa la cantidad de una aportación guardada', () => {
-  expect(flowForm(flow, true)).toMatch(/<input[^>]*id="flow-amount"[^>]*field-private/);
+test('en modo privacidad se tapan las cifras de una aportación guardada', () => {
+  for (const id of ['flow-amount', 'flow-price']) {
+    expect(flowForm(flow, true)).toMatch(new RegExp(`<input[^>]*id="${id}"[^>]*field-private`));
+  }
   expect(flowForm(null, true)).not.toContain('field-private');
+});
+
+test.each([true, false])('las monedas calculadas se tapan en modo privacidad: %s', (isAnonymized) => {
+  const html = renderToStaticMarkup(
+    <BalanceFields
+      id="x"
+      use="collect"
+      balances={[balance]}
+      target="1"
+      amount="120000"
+      isAnonymized={isAnonymized}
+      onTarget={nothing}
+      onAmount={nothing}
+    />
+  );
+  expect(/<input[^>]*>/.exec(html)![0].includes('field-private')).toBe(isAnonymized);
 });
 
 test('ninguna pregunta sobre el dinero viene contestada', () => {

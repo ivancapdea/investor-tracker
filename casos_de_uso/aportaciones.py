@@ -7,6 +7,7 @@ from typing import Iterable, NamedTuple, Optional
 
 from casos_de_uso.comun import Fx, check_version, fx_rate_for, fx_warning, past_fx_rates
 from database import MovementRow, portfolio_session, write_session
+from dominio.decimales import same_when_sent
 from dominio.errores import Invalid, NotFound
 from dominio.libro import CashFlow, Movement, void
 from schemas import Aportacion, EditarAportacion
@@ -42,7 +43,11 @@ def edit_flow(portfolio_id: int, flow_id: str, changes: EditarAportacion) -> Opt
         if fx and same_day and old.fx_rate and fx.source != "historical":
             # Lo que valía no cambia por corregir otra cosa sin poder consultar el cambio de ese día
             fx, warning = Fx(old.fx_rate, old.fx_source), warning if old.fx_source == "estimated" else None
-        record(session, replace(old, **stamp(), **_values(changes, fx), kind="correction", target_id=flow.id, origin="user", external_id=None))
+        values = _values(changes, fx)
+        for field in ("quantity", "unit_price"):
+            if same_when_sent(values[field], getattr(old, field)):
+                values[field] = getattr(old, field)  # la página las recibe con menos cifras: no se han tocado
+        record(session, replace(old, **stamp(), **values, kind="correction", target_id=flow.id, origin="user", external_id=None))
     return warning
 
 

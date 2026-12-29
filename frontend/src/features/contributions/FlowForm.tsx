@@ -133,7 +133,7 @@ export function FlowForm({ flow, isAnonymized, onBusy, onCancel, onSaved, onFail
                 inputMode="decimal"
                 value={form.price}
                 onChange={(e) => set({ price: e.target.value })}
-                className="field"
+                className={`field ${privateField}`}
               />
             </div>
             <div>
