@@ -5,7 +5,9 @@ from decimal import Decimal
 from typing import NamedTuple, Optional
 
 from casos_de_uso.comun import Fx, fx_rate_for, fx_warning, get_purchase
+from casos_de_uso.estables import collect
 from database import portfolio_session, write_session
+from dominio.errores import Invalid
 from dominio.libro import Movement
 from dominio.ventas import check_sale
 from schemas import RegistrarVenta
@@ -22,6 +24,8 @@ class Sold(NamedTuple):
 
 
 def sell_purchase(portfolio_id: int, kind: str, lot_id: str, order: RegistrarVenta) -> Sold:
+    if kind == "skin" and order.balance:
+        raise Invalid("Lo que se cobra por una skin ya cuenta como retirado: no aumenta ningún saldo.")
     sold_on = order.sold_on or date.today()
     fx, warning = Fx(Decimal(1), "current"), None
     if kind == "crypto":
@@ -44,5 +48,7 @@ def sell_purchase(portfolio_id: int, kind: str, lot_id: str, order: RegistrarVen
                if kind == "crypto" else dict(currency="EUR")),
         )
         lot = record(session, sale)
+        if order.balance:
+            collect(session, order.balance)
         result = lot.sales[-1].result(fx.rate)
         return Sold(sale.id, result.pnl, result.pnl_percentage, lot.amount, warning)

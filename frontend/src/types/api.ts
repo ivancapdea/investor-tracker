@@ -1,5 +1,14 @@
 // Generado por generar_tipos.py a partir de la API: no lo edites a mano.
 
+/** Parte de un saldo de moneda estable que se gasta en una compra o que aumenta con una venta. */
+export interface AjusteSaldo {
+  id: number;
+  /** version del registro en GET /api/inversiones */
+  version: string;
+  /** Monedas que se restan o se suman */
+  amount: number;
+}
+
 export interface AjustesAlertas {
   /** Avisar de movimientos bruscos en un día */
   moves_enabled: boolean;
@@ -414,6 +423,8 @@ export interface NuevaInversion {
   fee_eur?: number;
   /** Crypto pagada con dinero nuevo y no con saldo de la cuenta: cuenta como aportación */
   new_money?: boolean;
+  /** Saldo con el que se pagó la crypto: se le resta en la misma operación */
+  balance?: AjusteSaldo | null;
 }
 
 export interface Overview {
@@ -601,6 +612,8 @@ export interface RegistrarVenta {
   fee_eur?: number;
   /** Crypto cobrada en el banco y no como saldo de la cuenta: cuenta como retirada */
   to_bank?: boolean;
+  /** Saldo en el que se cobró la crypto, ya existente o nuevo: se le suma en la misma operación */
+  balance?: AjusteSaldo | SaldoNuevo | null;
 }
 
 /** Esquema de entrada para crear o actualizar el saldo de una moneda estable. */
@@ -612,6 +625,14 @@ export interface SaldoEstable {
   location?: string | null;
   /** Lo que aumenta o disminuye el saldo es dinero que entra en la cuenta o sale de ella: se apunta como tal */
   external?: boolean;
+}
+
+export interface SaldoNuevo {
+  symbol: StablecoinSymbol;
+  /** Cantidad de monedas */
+  amount: number;
+  /** Dónde está guardada (ej: 'KuCoin') */
+  location?: string | null;
 }
 
 export interface SaleDeleted {

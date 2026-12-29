@@ -11,6 +11,7 @@ from unittest.mock import patch
 from tests.base import MODELS, AppTestCase, clear_tables, database, ledger, private_session  # primero
 
 import importar_aportaciones
+from dominio.decimales import exact
 from routers import investments as portfolio_route
 from tests.test_migraciones import MigrationTestCase
 
@@ -235,6 +236,73 @@ class StablecoinTests(ContributionsTestCase):
         self.client.post("/api/estables", json={"symbol": "USDT", "amount": 100})
         r = self.client.put(f"/api/estables/{self.balance()['id']}", json={"symbol": "USDC", "amount": 130, "external": True})
         self.assertEqual((r.status_code, self.balance()["symbol"], self.flows()), (400, "USDT", []))
+
+
+class BalanceTests(ContributionsTestCase):
+    """Pagar con un saldo o cobrar en él lo ajusta a la vez que se guarda la compra o la venta."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.post("/api/estables", json={"symbol": "USDT", "amount": 100, "location": "KuCoin"})
+
+    def balances(self):
+        return {c["symbol"]: c["amount"] for c in self.portfolio()["stablecoins"]}
+
+    def adjustment(self, amount, **values):
+        [coin] = self.portfolio()["stablecoins"]
+        return {"id": coin["id"], "version": coin["version"], "amount": amount, **values}
+
+    def buy(self, balance, **values):
+        return self.post(**{**dict(tipo="crypto", coin_id="btc", symbol="BTC", amount=1, buy_price=60, buy_date="2024-01-02"), **values},
+                         balance=balance)
+
+    def sell(self, item, balance, kind="crypto", **values):
+        return self.client.post(f"/api/inversiones/{kind}/{item}/vender", json={"amount_sold": 1, "sell_price": 50, "balance": balance, **values})
+
+    def test_pagar_con_un_saldo_lo_descuenta(self):
+        self.assertEqual(self.buy(self.adjustment(60.5)).status_code, 201)
+        self.assertEqual((self.balances(), self.flows()), ({"USDT": 39.5}, []))
+
+    def test_si_se_gasta_entero_desaparece(self):
+        self.buy(self.adjustment(100))
+        self.assertEqual(self.balances(), {})
+
+    def test_se_gasta_entero_aunque_la_pagina_lo_reciba_con_menos_cifras(self):
+        self.add(database.StablecoinBalance, symbol="DAI", amount=exact("62.791411042944832515"))
+        [_, coin] = self.portfolio()["stablecoins"]
+        self.buy({k: coin[k] for k in ("id", "version", "amount")})
+        self.assertEqual(self.balances(), {"USDT": 100})
+
+    def test_si_no_se_puede_descontar_no_se_guarda_la_compra(self):
+        old = self.adjustment(10)
+        self.buy(old)
+        for balance, code in ((self.adjustment(90.01), 400), (old, 409), ({**old, "id": 999}, 404), (self.adjustment(0), 422)):
+            with self.subTest(code):
+                self.assertEqual(self.buy(balance).status_code, code)
+        self.assertEqual((self.balances(), len(self.portfolio()["cryptos"])), ({"USDT": 90}, 1))
+
+    def test_cobrar_en_un_saldo_lo_aumenta(self):
+        self.assertEqual(self.sell(self.crypto(), self.adjustment(49)).status_code, 200)
+        self.assertEqual((self.balances(), self.flows()), ({"USDT": 149}, []))
+
+    def test_cobrar_en_un_saldo_nuevo_lo_crea(self):
+        r = self.sell(self.crypto(), {"symbol": "USDC", "amount": 49, "location": " Binance "})
+        self.assertEqual((r.status_code, self.balances()), (200, {"USDT": 100, "USDC": 49}))
+        self.assertEqual(self.portfolio()["stablecoins"][-1]["location"], "Binance")
+
+    def test_si_la_venta_no_vale_el_saldo_no_cambia(self):
+        item = self.crypto()
+        self.assertEqual(self.sell(item, self.adjustment(49), amount_sold=2).status_code, 400)
+        self.assertEqual(self.sell(item, {**self.adjustment(49), "version": "otra"}).status_code, 409)
+        self.assertEqual((self.balances(), self.lot(item).amount), ({"USDT": 100}, 1))
+
+    def test_no_se_puede_pagar_o_cobrar_de_dos_formas(self):
+        balance = self.adjustment(10)
+        self.assertEqual(self.buy(balance, new_money=True).status_code, 422)
+        self.assertEqual(self.post(tipo="skin", market_hash_name="Caja", amount=1, buy_price=10, balance=balance).status_code, 422)
+        self.assertEqual(self.sell(self.crypto(), balance, to_bank=True).status_code, 422)
+        self.assertEqual(self.sell(self.skin(), balance, kind="skin").status_code, 400)
+        self.assertEqual(self.balances(), {"USDT": 100})
 
 
 class CopyTests(ContributionsTestCase):

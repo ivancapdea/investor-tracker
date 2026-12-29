@@ -26,6 +26,31 @@ type Counterparty = Literal["bank", "own_wallet", "spending", "unknown"]
 FloatSkin = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 
 
+# Identifica los datos que mostraba la página: si el registro ha cambiado desde entonces, no se modifica
+Version = Annotated[str, Field(description="version del registro en GET /api/inversiones")]
+
+
+class AjusteSaldo(BaseModel):
+    """Parte de un saldo de moneda estable que se gasta en una compra o que aumenta con una venta."""
+
+    id: int
+    version: Version
+    amount: Cantidad = Field(..., description="Monedas que se restan o se suman")
+
+
+class SaldoNuevo(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    symbol: StablecoinSymbol
+    amount: Cantidad = Field(..., description="Cantidad de monedas")
+    location: Optional[str] = Field(None, max_length=40, description="Dónde está guardada (ej: 'KuCoin')")
+
+    @field_validator("location")
+    @classmethod
+    def _empty_location_is_none(cls, value: Optional[str]) -> Optional[str]:
+        return value or None
+
+
 class NuevaInversion(BaseModel):
     """Esquema de entrada para registrar una nueva posición de Crypto o CS2 Skin."""
 
@@ -44,10 +69,13 @@ class NuevaInversion(BaseModel):
     buy_date: Optional[FechaPasada] = Field(None, description="Fecha de compra")
     fee_eur: Importe = Field(Decimal(0), description="Comisión total de la compra en EUR")
     new_money: bool = Field(False, description="Crypto pagada con dinero nuevo y no con saldo de la cuenta: cuenta como aportación")
+    balance: Optional[AjusteSaldo] = Field(None, description="Saldo con el que se pagó la crypto: se le resta en la misma operación")
 
-
-# Identifica los datos que mostraba la página: si el registro ha cambiado desde entonces, no se modifica
-Version = Annotated[str, Field(description="version del registro en GET /api/inversiones")]
+    @model_validator(mode="after")
+    def _paid_in_one_way(self):
+        if self.balance and (self.new_money or self.tipo == "skin"):
+            raise ValueError("Una compra pagada con dinero nuevo no descuenta ningún saldo.")
+        return self
 
 
 # Sin ella, un cambio que modifica el beneficio de ventas ya registradas se rechaza con code "confirm_sales_change"
@@ -87,23 +115,12 @@ class FechasCompra(BaseModel):
     confirm_sales_change: Confirmacion = False
 
 
-class SaldoEstable(BaseModel):
+class SaldoEstable(SaldoNuevo):
     """Esquema de entrada para crear o actualizar el saldo de una moneda estable."""
-
-    model_config = ConfigDict(str_strip_whitespace=True)
-
-    symbol: StablecoinSymbol
-    amount: Cantidad = Field(..., description="Cantidad de monedas")
-    location: Optional[str] = Field(None, max_length=40, description="Dónde está guardada (ej: 'KuCoin')")
 
     external: bool = Field(
         False, description="Lo que aumenta o disminuye el saldo es dinero que entra en la cuenta o sale de ella: se apunta como tal"
     )
-
-    @field_validator("location")
-    @classmethod
-    def _empty_location_is_none(cls, value: Optional[str]) -> Optional[str]:
-        return value or None
 
 
 class EditarSaldoEstable(SaldoEstable):
@@ -173,6 +190,15 @@ class RegistrarVenta(BaseModel):
     sold_on: Optional[FechaPasada] = Field(None, description="Fecha de la venta (hoy si se omite)")
     fee_eur: Importe = Field(Decimal(0), description="Comisión de la venta en EUR")
     to_bank: bool = Field(False, description="Crypto cobrada en el banco y no como saldo de la cuenta: cuenta como retirada")
+    balance: Optional[AjusteSaldo | SaldoNuevo] = Field(
+        None, description="Saldo en el que se cobró la crypto, ya existente o nuevo: se le suma en la misma operación"
+    )
+
+    @model_validator(mode="after")
+    def _collected_in_one_place(self):
+        if self.balance and self.to_bank:
+            raise ValueError("Lo que se cobra en el banco no aumenta ningún saldo.")
+        return self
 
 
 # ------------------------------------------------------------------------------

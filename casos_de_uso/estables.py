@@ -7,8 +7,9 @@ from typing import Optional
 from casos_de_uso.aportaciones import record_difference
 from casos_de_uso.comun import Fx, check_version, fx_rate_for
 from database import StablecoinBalance, portfolio_session, write_session
+from dominio.decimales import LOSSLESS, exact, same_when_sent
 from dominio.errores import Invalid, NotFound
-from schemas import EditarSaldoEstable, SaldoEstable
+from schemas import AjusteSaldo, EditarSaldoEstable, SaldoEstable, SaldoNuevo
 from services.portfolio_service import EURO_STABLECOINS
 
 _FIELDS = ("symbol", "amount", "location")
@@ -47,6 +48,26 @@ def delete_balance(portfolio_id: int, balance_id: int, version: str, external: b
             _record_change(session, record, -record.amount, fx)
         session.delete(record)
         return record.symbol
+
+
+def spend(session, payment: AjusteSaldo) -> None:
+    """Resta de un saldo lo que ha costado una compra. Dentro de write_session."""
+    record = _get_balance(session, payment.id, payment.version)
+    if same_when_sent(payment.amount, record.amount):
+        session.delete(record)  # la página puede recibir la cantidad con menos cifras: es el saldo entero
+    elif payment.amount > record.amount:
+        raise Invalid(f"El saldo de {record.symbol} es menor que lo que se quiere descontar. No se ha guardado nada.")
+    else:
+        record.amount = exact(LOSSLESS.subtract(record.amount, payment.amount))
+
+
+def collect(session, income: AjusteSaldo | SaldoNuevo) -> None:
+    """Suma a un saldo, o a uno nuevo, lo cobrado en una venta. Dentro de write_session."""
+    if isinstance(income, SaldoNuevo):
+        session.add(StablecoinBalance(**income.model_dump(include=_FIELDS)))
+        return
+    record = _get_balance(session, income.id, income.version)
+    record.amount = exact(LOSSLESS.add(record.amount, income.amount))
 
 
 def _today_fx(portfolio_id: int, external: bool) -> Optional[Fx]:

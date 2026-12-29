@@ -3,6 +3,7 @@
 from typing import NamedTuple, Optional
 
 from casos_de_uso.comun import fx_rate_for, fx_warning, refresh_price
+from casos_de_uso.estables import spend
 from database import portfolio_session, write_session
 from dominio.compras import whole_units
 from dominio.errores import MissingData
@@ -25,6 +26,8 @@ def register_purchase(portfolio_id: int, item: NuevaInversion) -> Registered:
     )
     with write_session(portfolio_id) as session:
         lot = record(session, purchase)
+        if item.balance:
+            spend(session, item.balance)
     refresh_price(lot)
     return Registered(lot.id, warning)
 
