@@ -74,6 +74,16 @@ class AnnualRateTests(unittest.TestCase):
         # -100, +230, -132: tanto el 10 % como el 20 % la cumplen
         self.assertEqual(self.rate(0, move(100, 730), move(-230, 365), move(132, 0)), (None, "undefined"))
 
+    def test_una_solucion_que_solo_toca_el_cero_tambien_cuenta(self):
+        # El 0 % y, sin cambiar de signo, el 10 %
+        moves = move(100, 1095), move(-320, 730), move(341, 365)
+        self.assertEqual(self.rate(121, *moves), (None, "undefined"))
+
+    def test_una_fecha_muy_antigua_no_desborda(self):
+        pct, missing = self.rate(200, move(100, 365 * 150))
+        self.assertIsNone(missing)
+        self.assertAlmostEqual(pct, (2 ** (1 / 150) - 1) * 100, places=6)
+
     def test_sin_solucion(self):
         self.assertEqual(self.rate(0, move(100)), (None, "undefined"))
         self.assertEqual(self.rate(0), (None, "undefined"))

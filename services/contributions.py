@@ -48,7 +48,7 @@ def build_real_return(
     """
     crypto, skins = crossings(lots, flows, fx_rate)
     held = [lot for lot in lots if lot.asset_type == "crypto" and not lot.trashed]
-    complete = any(not flow.trashed for flow in flows) or not stablecoins and all(lot.data.counterparty for lot in held)
+    complete = any(flow.data.kind == "deposit" and not flow.trashed for flow in flows) or not stablecoins and all(lot.data.counterparty for lot in held)
     realized = {kind: sum((t["pnl_eur"] for t in trades if t["asset_type"] == kind), ZERO) for kind in ("crypto", "skin")}
 
     def of(mode: str) -> dict:

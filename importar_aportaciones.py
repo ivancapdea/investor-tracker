@@ -32,13 +32,15 @@ COLUMNS = {"day": "fecha", "amount": "cantidad", "symbol": "moneda", "price": "p
 def read_csv(path: Path) -> list[tuple[str, Aportacion]]:
     """Los movimientos del archivo con su identificador. Lanza ValueError en la primera fila que no sirve."""
     with open(path, encoding="utf-8-sig", newline="") as f:
-        reader = csv.DictReader(f)
+        reader = csv.DictReader(f, strict=True)
         missing = {"identificador", "tipo", "contraparte", *COLUMNS.values()} - set(reader.fieldnames or ())
         if missing:
             raise ValueError(f"Faltan columnas: {', '.join(sorted(missing))}.")
         rows, seen = [], set()
         for number, row in enumerate(reader, start=2):
-            row = {name: (value or "").strip() for name, value in row.items() if isinstance(name, str)}
+            if None in row or None in row.values() or any("\n" in value for value in row.values()):
+                raise ValueError(f"Fila {number}: le faltan o le sobran columnas, o tiene unas comillas sin cerrar.")
+            row = {name: value.strip() for name, value in row.items()}
             external_id = row["identificador"]
             if not external_id or external_id in seen:
                 raise ValueError(f"Fila {number}: el identificador está {'repetido' if external_id else 'vacío'}.")
@@ -62,7 +64,7 @@ def main(argv: list[str] | None = None, show: Callable[[str], None] = print) -> 
     args = parser.parse_args(argv)
     try:
         rows = read_csv(args.csv)
-    except (OSError, UnicodeDecodeError, ValueError) as e:
+    except (OSError, csv.Error, ValueError) as e:
         show(f"{e} No se ha modificado nada.")
         return 1
     entries = sum(item.kind == "deposit" for _, item in rows)

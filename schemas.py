@@ -110,6 +110,11 @@ class EditarSaldoEstable(SaldoEstable):
     version: Version
 
 
+def _check_euro(symbol: Optional[str], price: Decimal, currency: str) -> None:
+    if symbol == "EUR" and (price != 1 or currency != "EUR"):
+        raise ValueError("Un euro vale un euro: no lleva precio.")
+
+
 class Aportacion(BaseModel):
     """Dinero que entra en las cuentas que sigue la aplicación o que sale de ellas."""
 
@@ -133,8 +138,7 @@ class Aportacion(BaseModel):
     @model_validator(mode="after")
     def _a_euro_is_a_euro(self):
         self.symbol = self.symbol.upper()
-        if self.symbol == "EUR" and (self.price != 1 or self.price_currency != "EUR"):
-            raise ValueError("Un euro vale un euro: no lleva precio.")
+        _check_euro(self.symbol, self.price, self.price_currency)
         return self
 
 
@@ -346,8 +350,12 @@ class MovimientoCopia(_BackupRow):
             raise ValueError("Falta la cantidad, el precio o la moneda.")
         if self.kind != "correction" and (self.asset_type == "cash") != (self.kind in ("deposit", "withdrawal")):
             raise ValueError("El tipo de movimiento no corresponde al activo.")
-        if self.asset_type == "cash" and not self.counterparty:
-            raise ValueError("Falta de dónde viene o adónde va el dinero.")
+        if self.asset_type == "cash":
+            if not self.counterparty:
+                raise ValueError("Falta de dónde viene o adónde va el dinero.")
+            _check_euro(self.symbol, self.unit_price, self.currency)
+        elif self.counterparty and (self.asset_type, self.counterparty) != ("crypto", "bank"):
+            raise ValueError("Solo una criptomoneda puede indicar que se pagó con dinero nuevo o se cobró en el banco.")
         if self.asset_type == "skin" and (self.quantity != int(self.quantity) or self.currency != "EUR"):
             raise ValueError("Las skins van en unidades enteras y en euros.")
         if self.operation_on and self.operation_at and abs((self.operation_at.date() - self.operation_on).days) > 1:

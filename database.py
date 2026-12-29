@@ -106,6 +106,19 @@ def write_session(portfolio_id: int | None):
         yield session
 
 
+@contextmanager
+def consistent_read(session: Session):
+    """
+    Lo que se lee dentro es de un mismo momento, aunque otra petición esté guardando: espera a que se termine de leer.
+    Dentro no se consulta la red.
+    """
+    session.execute(text("BEGIN"))
+    try:
+        yield
+    finally:
+        session.rollback()
+
+
 def portfolio_ids() -> list[int]:
     with SessionLocal() as session:
         return [id for (id,) in session.query(Portfolio.id).order_by(Portfolio.id)]

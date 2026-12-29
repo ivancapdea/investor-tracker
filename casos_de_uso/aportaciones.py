@@ -37,8 +37,12 @@ def edit_flow(portfolio_id: int, flow_id: str, changes: EditarAportacion) -> Opt
         flow = _get_flow(session, flow_id, changes.version)
         if changes.kind != flow.data.kind:
             raise Invalid("Una aportación no se puede convertir en retirada, ni al revés: elimínala y apunta la otra.")
-        record(session, replace(flow.data, **stamp(), **_values(changes, fx), kind="correction", target_id=flow.id, origin="user",
-                                external_id=None))
+        old = flow.data
+        same_day = (old.currency, old.operation_on) == (changes.price_currency, changes.day and changes.day.isoformat())
+        if fx and same_day and old.fx_rate and fx.source != "historical":
+            # Lo que valía no cambia por corregir otra cosa sin poder consultar el cambio de ese día
+            fx, warning = Fx(old.fx_rate, old.fx_source), warning if old.fx_source == "estimated" else None
+        record(session, replace(old, **stamp(), **_values(changes, fx), kind="correction", target_id=flow.id, origin="user", external_id=None))
     return warning
 
 
@@ -53,7 +57,11 @@ def import_flows(portfolio_id: int, rows: Iterable[tuple[str, Aportacion]], orig
     Apunta varias a la vez: o todas o ninguna. Cada una lleva su identificador en el archivo de origen, y las que ya
     se importaron no se repiten.
     """
+    with portfolio_session(portfolio_id) as session:
+        saved = _imported(session, origin)
     rows = list(rows)
+    total = len(rows)
+    rows = [(external_id, item) for external_id, item in rows if external_id not in saved]
     rates = past_fx_rates({item.day for _, item in rows if item.day and item.price_currency == "USD"})
     movements = []
     for external_id, item in rows:
@@ -65,11 +73,11 @@ def import_flows(portfolio_id: int, rows: Iterable[tuple[str, Aportacion]], orig
             fx = Fx(rate, "historical")
         movements.append(replace(_movement(item, fx), origin=origin, external_id=external_id))
     with write_session(portfolio_id) as session:
-        saved = {id for (id,) in session.query(MovementRow.external_id).filter(MovementRow.origin == origin)}
+        saved = _imported(session, origin)
         new = [m for m in movements if m.external_id not in saved]
         for movement in new:
             record(session, movement)
-    return Imported(len(new), len(movements) - len(new))
+    return Imported(len(new), total - len(new))
 
 
 def record_difference(session, difference: Decimal, symbol: str, currency: str, location: Optional[str], fx: Fx) -> None:
@@ -102,6 +110,10 @@ def _values(item: Aportacion, fx: Optional[Fx]) -> dict:
         currency=item.price_currency, fx_rate=in_usd and in_usd.rate, fx_source=in_usd and in_usd.source,
         counterparty=item.counterparty, location=item.location, note=item.note,
     )
+
+
+def _imported(session, origin: str) -> set[str]:
+    return {external_id for (external_id,) in session.query(MovementRow.external_id).filter(MovementRow.origin == origin)}
 
 
 def _get_flow(session, flow_id: str, version: str) -> CashFlow:

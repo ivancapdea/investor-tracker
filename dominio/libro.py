@@ -208,13 +208,13 @@ def crossings(lots: Iterable[Lot], flows: Iterable[CashFlow], current_fx: Decima
         if lot.trashed:
             continue
         found, always = (skins, True) if lot.asset_type == "skin" else (crypto, False)
-        if always or lot.data.counterparty:
+        if always or lot.data.counterparty == "bank":
             paid = lot.cost_eur(current_fx) * lot.data.quantity + lot.data.fee_eur
-            found.append(Crossing(lot.buy_date, paid, lot.data.counterparty != "unknown"))
+            found.append(Crossing(lot.buy_date, paid))
         for sale in lot.sales:
-            if always or sale.data.counterparty:
+            if always or sale.data.counterparty == "bank":
                 received = _price_eur(sale.data, current_fx) * sale.data.quantity - sale.data.fee_eur
-                found.append(Crossing(sale.data.operation_on, -received, sale.data.counterparty != "unknown"))
+                found.append(Crossing(sale.data.operation_on, -received))
     crypto += [Crossing(f.data.operation_on, f.eur(current_fx), f.data.counterparty != "unknown") for f in flows if not f.trashed]
     return crypto, skins
 

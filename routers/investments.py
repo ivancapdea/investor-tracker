@@ -11,7 +11,7 @@ from casos_de_uso.papelera import Entry, delete_purchase, purge_date, restore, t
 from casos_de_uso.papelera import purge_from_trash as purge_entry
 from casos_de_uso.registrar import register_purchase
 from casos_de_uso.vender import sell_purchase
-from database import last_daily_backup, portfolio_session
+from database import consistent_read, last_daily_backup, portfolio_session
 from dominio.decimales import shown
 from dominio.libro import CashFlow
 from routers.cartera import CurrentPortfolio
@@ -89,13 +89,14 @@ def get_inversiones(portfolio: CurrentPortfolio, force: bool = False, passive: b
         if not passive:
             ensure_fresh_prices(session, force=force)
         refreshing = is_refreshing()
-        rate = load_rate(session)
-        fx_rate = rate.value
-        references = load_skin_references(session)
-        lots, flows = load_lots(session), load_flows(session)
-        crypto_list, skin_list = build_active_positions(session, fx_rate, references, lots)
-        stablecoins = build_stablecoins(session, fx_rate)
-        trades = build_closed_sales(session, fx_rate, lots)
+        with consistent_read(session):
+            rate = load_rate(session)
+            fx_rate = rate.value
+            references = load_skin_references(session)
+            lots, flows = load_lots(session), load_flows(session)
+            crypto_list, skin_list = build_active_positions(session, fx_rate, references, lots)
+            stablecoins = build_stablecoins(session, fx_rate)
+            trades = build_closed_sales(session, fx_rate, lots)
         summary = build_overview(crypto_list, skin_list, stablecoins, trades)
 
         # Durante un refresco hay precios a medias: el snapshot se guarda al terminar

@@ -3,12 +3,15 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing, suppress
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
-from tests.base import DEFAULT_PORTFOLIO, MODELS, AppTestCase, clear_tables, database, ledger, private_session, write_session  # primero
+from tests.base import MODELS, AppTestCase, clear_tables, database, ledger, private_session  # primero
 
 import importar_aportaciones
+from routers import investments as portfolio_route
 from tests.test_migraciones import MigrationTestCase
 
 
@@ -67,6 +70,15 @@ class FlowTests(ContributionsTestCase):
         body |= {"version": fixed["version"], "kind": "withdrawal"}
         self.assertEqual(self.client.put(f"/api/aportaciones/{flow['id']}", json=body).status_code, 400)
 
+    def test_corregir_la_nota_no_cambia_lo_que_valia(self):
+        self.add_flow(symbol="USDT", price_currency="USD")
+        self.fx_history = {}  # ya no se puede consultar el cambio de ese día
+        [flow] = self.flows()
+        body = {k: flow[k] for k in ("kind", "day", "amount", "symbol", "price", "price_currency", "counterparty", "version")}
+        r = self.client.put(f"/api/aportaciones/{flow['id']}", json={**body, "note": "algo"})
+        self.assertEqual((r.status_code, r.json()["warning"]), (200, None))
+        self.assertEqual([self.flows()[0][k] for k in ("note", "value_eur")], ["algo", 80])
+
     def test_papelera(self):
         self.add_flow()
         [flow] = self.flows()
@@ -122,6 +134,28 @@ class RealReturnTests(ContributionsTestCase):
         self.assertIsNone(self.real())
         self.assertIsNone(self.real("total"))
         self.assertEqual(self.real("skins")["result_eur"], 5)
+
+    def test_una_retirada_no_dice_de_donde_salio_el_dinero(self):
+        self.quoted()
+        self.add_flow(kind="withdrawal")
+        self.assertIsNone(self.real())
+        self.assertIsNone(self.real("total"))
+
+    def test_las_cifras_son_de_un_mismo_momento(self):
+        """Un saldo que cambia mientras se lee la cartera no puede aparecer sin su aportación."""
+        self.client.post("/api/estables", json={"symbol": "EURC", "amount": 100, "external": True})
+        before = self.real()["result_eur"]
+        original = portfolio_route.build_stablecoins
+
+        def meanwhile(*args):
+            other = sqlite3.connect(database.engine.url.database, timeout=0)
+            with closing(other), suppress(sqlite3.OperationalError):  # si no la dejan escribir, también vale
+                other.execute("update stablecoin_balances set amount = '500'")
+                other.commit()
+            return original(*args)
+
+        with patch.object(portfolio_route, "build_stablecoins", meanwhile):
+            self.assertEqual(self.real()["result_eur"], before)
 
     def test_unas_monedas_estables_sin_origen_tampoco(self):
         self.client.post("/api/estables", json={"symbol": "USDT", "amount": 100})
@@ -229,12 +263,24 @@ class CopyTests(ContributionsTestCase):
         self.add_flow()
         copy = self.client.get("/api/export/json").json()
         for change in ({"counterparty": None}, {"counterparty": "x"}, {"symbol": None}, {"asset_type": "crypto"}, {"kind": "purchase"},
-                       {"quantity": 0}):
+                       {"quantity": 0}, {"unit_price": 10}, {"currency": "USD"}):
             with self.subTest(change):
                 wrong = json.loads(json.dumps(copy))
                 wrong["movements"][0].update(change)
                 self.assertEqual(self.restore(wrong).status_code, 422)
         self.assertEqual(len(self.flows()), 1)
+
+
+    def test_una_compra_solo_puede_venir_del_banco(self):
+        self.crypto()
+        self.skin()
+        copy = self.client.get("/api/export/json").json()
+        for row in (0, 1):
+            for source in ("own_wallet", "bank"):
+                wrong = json.loads(json.dumps(copy))
+                wrong["movements"][row]["counterparty"] = source
+                valid = source == "bank" and wrong["movements"][row]["asset_type"] == "crypto"
+                self.assertEqual(self.restore(wrong).status_code, 200 if valid else 422)
 
 
 class ImportTests(ContributionsTestCase):
@@ -262,6 +308,18 @@ class ImportTests(ContributionsTestCase):
             self.assertIn(f"Guardados: {added}", text)
         self.assertEqual([(f["kind"], f["value_eur"], f["counterparty"], f["imported"]) for f in self.flows()],
                          [("withdrawal", 40, "unknown", True), ("deposit", 100, "bank", True)])
+
+    def test_ampliarlo_no_necesita_el_cambio_de_los_que_ya_estan(self):
+        self.run_import(self.ROWS, "--guardar")
+        self.fx_history = {}
+        code, text = self.run_import(self.ROWS + "a3,2024-01-02,entrada,50,EUR,1,EUR,banco,,\n", "--guardar")
+        self.assertEqual((code, len(self.flows())), (0, 3), text)
+
+    def test_unas_comillas_sin_cerrar_no_se_tragan_filas(self):
+        first, second = self.ROWS.splitlines()
+        for text in (f'{first}"x\n{second}\n', f'{first}"x\n{second}"\n', f"{first},de más\n", "a1,2024-01-02,entrada\n"):
+            with self.subTest(text):
+                self.assertEqual((self.run_import(text, "--guardar")[0], self.flows()), (1, []))
 
     def test_uno_eliminado_no_vuelve(self):
         self.run_import(self.ROWS, "--guardar")
