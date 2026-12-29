@@ -18,6 +18,7 @@ from unittest import mock
 _tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
 FOLDER = Path(_tmp.name)
 os.environ["INVESTOR_DB_PATH"] = str(FOLDER / "test.db")
+os.environ["BACKUP_COPY_DIR"] = ""  # aunque .env tenga una: los tests no escriben en ella
 
 from anyio.from_thread import start_blocking_portal  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

@@ -11,7 +11,8 @@ from casos_de_uso.papelera import Entry, delete_purchase, purge_date, restore, t
 from casos_de_uso.papelera import purge_from_trash as purge_entry
 from casos_de_uso.registrar import register_purchase
 from casos_de_uso.vender import sell_purchase
-from database import consistent_read, last_daily_backup, portfolio_session
+from configuracion import read_settings
+from database import consistent_read, last_daily_backup, outside_backup, portfolio_session
 from dominio.decimales import shown
 from dominio.libro import CashFlow
 from routers.cartera import CurrentPortfolio
@@ -35,7 +36,7 @@ from services.portfolio_view import MIN_SKIN_CHANGE_EUR, build_assets, build_mov
 router = APIRouter(prefix="/api", tags=["Investments"])
 
 # El frontend comprueba esta versión para avisar si el servidor en marcha es antiguo
-API_VERSION = 17
+API_VERSION = 18
 
 # Las correcciones que cambian el beneficio de ventas ya registradas se rechazan hasta que se confirman
 CONFIRM = {status.HTTP_409_CONFLICT: {"model": respuestas.SalesChange}}
@@ -103,7 +104,7 @@ def get_inversiones(portfolio: CurrentPortfolio, force: bool = False, passive: b
         if not refreshing:
             record_daily_snapshot(session)
 
-        last_backup = last_daily_backup()
+        last_backup, (outside_at, outside_failed) = last_daily_backup(), outside_backup()
         return {
             "api_version": API_VERSION,
             "refreshing": refreshing,
@@ -123,6 +124,11 @@ def get_inversiones(portfolio: CurrentPortfolio, force: bool = False, passive: b
             "previous_day": references.previous_day,
             "history_since": references.since,
             "last_backup_at": last_backup.isoformat() if last_backup else None,
+            "outside_backup": {
+                "enabled": read_settings().backup_copy_dir is not None,
+                "last_at": outside_at.isoformat() if outside_at else None,
+                "failed": outside_failed,
+            },
         }
     finally:
         session.close()

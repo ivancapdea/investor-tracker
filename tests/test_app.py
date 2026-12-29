@@ -1276,7 +1276,7 @@ class SaleHistoryTests(AppTestCase):
             self.assertEqual((r.status_code, r.json()["detail"][0]["loc"]), (422, ["body", "buy_price"]))
 
 
-class DailyBackupTests(AppTestCase):
+class BackupTestCase(AppTestCase):
     def setUp(self):
         super().setUp()
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -1293,6 +1293,8 @@ class DailyBackupTests(AppTestCase):
         self.folder.mkdir(exist_ok=True)
         (self.folder / f"inversiones_{day}_090000_000000_{reason}.db").touch()
 
+
+class DailyBackupTests(BackupTestCase):
     def test_una_copia_al_dia_con_los_datos(self):
         self.skin(market_hash_name="Copiada")
         self.old("20200101")
@@ -1322,6 +1324,15 @@ class DailyBackupTests(AppTestCase):
         self.assertTrue((self.folder / "inversiones_20190101_archivo_diaria.db").exists())
         self.assertIsNotNone(self.portfolio()["last_backup_at"])
 
+    def test_una_fecha_imposible_en_un_nombre_no_impide_arrancar(self):
+        for second in range(25):
+            self.old(f"202001{second + 1:02}", "pre_migracion")
+        self.old("20190231", "pre_migracion")
+        self.old("20190231")
+        database.daily_backup()
+        self.assertEqual(len(self.names("pre_migracion")), 21)
+        self.assertIsNotNone(self.portfolio()["last_backup_at"])
+
     def test_reintenta_borrar_las_antiguas_aunque_ya_este_la_de_hoy(self):
         for day in range(1, 31):
             self.old(f"202001{day:02}")
@@ -1344,6 +1355,131 @@ class DailyBackupTests(AppTestCase):
         database.daily_backup()
         saved = datetime.fromisoformat(self.portfolio()["last_backup_at"])
         self.assertLess(abs(time.time() - saved.timestamp()), 60)
+
+    def test_de_las_hechas_antes_de_un_cambio_borra_las_viejas_menos_las_ultimas(self):
+        recent = f"{datetime.now():%Y%m%d}"
+        for second in range(25):
+            self.old(f"202001{second + 1:02}", "pre_migracion")
+        for second in range(5):
+            (self.folder / f"inversiones_{recent}_0900{second:02}_000000_pre_importacion.db").touch()
+        (self.folder / "inversiones_antes_de_fase6_20200101.db").touch()  # esta no la ha hecho la app
+        database.daily_backup()
+        self.assertEqual(len(self.names("pre_importacion")), 5)
+        self.assertEqual(self.names("pre_migracion")[0][:20], "inversiones_20200111")
+        self.assertEqual(len(self.names("pre_migracion")), 15)
+        self.assertTrue((self.folder / "inversiones_antes_de_fase6_20200101.db").exists())
+
+    def test_no_borra_las_hechas_antes_de_un_cambio_en_los_ultimos_30_dias(self):
+        recent = f"{datetime.now() - timedelta(days=2):%Y%m%d}"
+        self.folder.mkdir(exist_ok=True)
+        for second in range(40):
+            (self.folder / f"inversiones_{recent}_0900{second:02}_000000_pre_importacion.db").touch()
+        database.daily_backup()
+        self.assertEqual(len(self.names("pre_importacion")), 40)
+
+
+class OutsideBackupTests(BackupTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.outside = self.folder.parent / "usb"
+        self.outside.mkdir()
+        for patch in (
+            mock.patch.dict(os.environ, {"BACKUP_COPY_DIR": str(self.outside)}),
+            mock.patch.object(database, "_outside_copy", None),
+            mock.patch.object(database, "_outside_failed", False),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def copy(self):
+        database.daily_backup()
+        database.copy_outside()
+
+    def outside_names(self):
+        return sorted(p.name for p in self.outside.iterdir())
+
+    def status(self):
+        return self.portfolio()["outside_backup"]
+
+    def test_repite_fuera_la_ultima_copia_diaria(self):
+        self.skin(market_hash_name="Copiada")
+        self.old("20200101")
+        self.copy()
+        self.assertEqual(self.outside_names(), self.names()[-1:])
+        con = sqlite3.connect(self.outside / self.outside_names()[0])
+        self.assertEqual(con.execute("select market_hash_name from movements").fetchall(), [("Copiada",)])
+        con.close()
+        self.assertEqual(self.status(), {"enabled": True, "last_at": self.portfolio()["last_backup_at"], "failed": False})
+
+    def test_fuera_tambien_conserva_30_y_no_toca_lo_ajeno(self):
+        for day in range(1, 32):
+            (self.outside / f"inversiones_202001{day:02}_090000_000000_diaria.db").touch()
+        (self.outside / "fotos.zip").touch()
+        self.copy()
+        self.assertEqual(len(self.outside_names()), 31)
+        self.assertIn("fotos.zip", self.outside_names())
+        self.assertNotIn("inversiones_20200102_090000_000000_diaria.db", self.outside_names())
+
+    def test_si_no_esta_conectada_no_la_crea_y_lo_reintenta(self):
+        self.outside.rmdir()
+        self.copy()
+        self.assertFalse(self.outside.exists())
+        self.assertEqual(len(self.names()), 1)
+        self.assertEqual(self.status(), {"enabled": True, "last_at": None, "failed": True})
+        self.outside.mkdir()
+        self.copy()
+        self.assertEqual(self.outside_names(), self.names())
+        self.assertFalse(self.status()["failed"])
+
+    def test_una_copia_a_medias_no_parece_valida_ni_detiene_la_app(self):
+        def cut(source, target):
+            Path(target).write_bytes(b"medio")
+            raise OSError("sin espacio")
+
+        with mock.patch("shutil.copyfile", side_effect=cut):
+            self.copy()
+        self.assertEqual(self.outside_names(), [])
+        self.assertIsNone(self.status()["last_at"])
+
+    def test_si_falla_la_de_hoy_lleva_fuera_la_ultima_buena(self):
+        self.old("20200101")
+        with mock.patch.object(database, "backup_database", side_effect=sqlite3.Error):
+            self.copy()
+        self.assertEqual(self.outside_names(), ["inversiones_20200101_090000_000000_diaria.db"])
+        self.assertEqual(self.status()["last_at"][:10], "2020-01-01")
+
+    def test_sin_configurar_no_copia_nada(self):
+        with mock.patch.dict(os.environ, {"BACKUP_COPY_DIR": ""}):
+            self.copy()
+            self.assertEqual(self.status(), {"enabled": False, "last_at": None, "failed": False})
+        self.assertEqual(self.outside_names(), [])
+
+    def test_una_carpeta_lenta_no_retrasa_el_arranque(self):
+        database.daily_backup()
+        self.assertEqual(self.outside_names(), [])
+        self.assertEqual(self.status(), {"enabled": True, "last_at": None, "failed": False})
+
+    def test_sustituye_una_copia_incompleta(self):
+        database.daily_backup()
+        (self.outside / self.names()[0]).write_bytes(b"medio")
+        self.copy()
+        self.assertEqual((self.outside / self.names()[0]).read_bytes(), (self.folder / self.names()[0]).read_bytes())
+
+    def test_avisa_en_cuanto_falla_y_recuerda_la_ultima_buena(self):
+        self.old("20200101")
+        database.copy_outside()
+        with mock.patch("shutil.copyfile", side_effect=OSError):
+            self.copy()
+        self.assertTrue(self.status()["failed"])
+        self.assertEqual(self.status()["last_at"][:10], "2020-01-01")
+
+    def test_desconectarla_despues_de_copiar_no_es_un_fallo(self):
+        self.copy()
+        with mock.patch.dict(os.environ, {"BACKUP_COPY_DIR": str(self.outside / "sin-conectar")}):
+            database.copy_outside()
+            self.assertFalse(self.status()["failed"])
+
 
 
 def day_ago(days):

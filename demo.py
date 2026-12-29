@@ -25,7 +25,7 @@ signal.signal(signal.SIGINT, lambda *args: sys.exit())  # Ctrl+C cierra sin traz
 TEMP = tempfile.TemporaryDirectory(prefix="investor_demo_", ignore_cleanup_errors=True)
 os.environ["INVESTOR_DB_PATH"] = str(Path(TEMP.name) / "demo.db")
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"  # sin las claves de .env
-for variable in ("APP_ACCESS_TOKEN", "CSFLOAT_API_KEY", "STEAMWEBAPI_KEY", "DISABLED_SOURCES"):
+for variable in ("APP_ACCESS_TOKEN", "CSFLOAT_API_KEY", "STEAMWEBAPI_KEY", "DISABLED_SOURCES", "BACKUP_COPY_DIR"):
     os.environ.pop(variable, None)
 
 try:

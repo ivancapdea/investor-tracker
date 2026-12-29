@@ -10,15 +10,17 @@ import {
   Plus,
   Scale,
   Download,
+  HardDriveUpload,
   FileJson,
   FileSpreadsheet,
   History,
   Upload,
   ChevronDown,
 } from 'lucide-react';
+import type { OutsideBackup } from '../types/api';
 import type { ServerStatus, ValuationMode } from '../types/investments';
 import { downloadExportFile, getErrorMessage, restoreBackup } from '../services/api';
-import { formatMoment } from '../utils/formatters';
+import { describeBackup, describeOutsideBackup } from '../utils/backupStatus';
 
 interface HeaderProps {
   serverStatus: ServerStatus;
@@ -28,23 +30,13 @@ interface HeaderProps {
   pricesAsOf: Date | null;
   /** Última copia diaria del servidor; undefined mientras no se conoce. */
   lastBackupAt: string | null | undefined;
+  /** La misma copia, repetida en la carpeta de BACKUP_COPY_DIR. */
+  outsideBackup: OutsideBackup | undefined;
   isAnonymized: boolean;
   onToggleAnonymized: () => void;
   onOpenAddModal: () => void;
   valuationMode: ValuationMode;
   onToggleValuationMode: (mode: ValuationMode) => void;
-}
-
-// La copia es diaria y se comprueba cada 15 minutos: pasado este tiempo es que está fallando
-const BACKUP_LATE_MS = 25 * 60 * 60 * 1000;
-
-function describeBackup(lastBackupAt: string | null): { text: string; isLate: boolean } {
-  if (!lastBackupAt) return { text: 'Todavía no hay ninguna copia automática', isLate: true };
-  const date = new Date(lastBackupAt);
-  return {
-    text: `Última copia automática: ${formatMoment(date)}`,
-    isLate: Date.now() - date.getTime() > BACKUP_LATE_MS,
-  };
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -54,6 +46,7 @@ export const Header: React.FC<HeaderProps> = ({
   onRestored,
   pricesAsOf,
   lastBackupAt,
+  outsideBackup,
   isAnonymized,
   onToggleAnonymized,
   onOpenAddModal,
@@ -63,6 +56,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const backup = lastBackupAt === undefined ? null : describeBackup(lastBackupAt);
+  const outside = outsideBackup && describeOutsideBackup(outsideBackup);
 
   const handleExport = async (endpoint: string, fallbackPrefix: string, ext: string) => {
     const today = new Date().toISOString().slice(0, 10);
@@ -302,6 +296,21 @@ export const Header: React.FC<HeaderProps> = ({
                     >
                       <ShieldCheck className="w-4 h-4 shrink-0" />
                       {backup.text}
+                    </div>
+                  )}
+                  {outside && (
+                    <div
+                      title={
+                        outsideBackup?.enabled
+                          ? 'La copia diaria se repite en la carpeta indicada en BACKUP_COPY_DIR'
+                          : 'Para protegerte de una avería, indica en .env una carpeta de otro disco: BACKUP_COPY_DIR'
+                      }
+                      className={`flex items-center gap-2.5 px-2.5 py-1 text-2xs ${
+                        outside.isLate ? 'text-amber-300' : 'text-zinc-500'
+                      }`}
+                    >
+                      <HardDriveUpload className="w-4 h-4 shrink-0" />
+                      {outside.text}
                     </div>
                   )}
                 </Popover.Content>

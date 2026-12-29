@@ -427,6 +427,15 @@ export interface NuevaInversion {
   balance?: AjusteSaldo | null;
 }
 
+export interface OutsideBackup {
+  /** Hay una carpeta en BACKUP_COPY_DIR */
+  enabled: boolean;
+  /** Última copia que ha llegado allí; null si ninguna desde que arrancó la app */
+  last_at: string | null;
+  /** La más reciente no ha podido llegar */
+  failed: boolean;
+}
+
 export interface Overview {
   total: Totals;
   /** Con las monedas estables */
@@ -469,6 +478,7 @@ export interface PortfolioResponse {
   /** Primer día (UTC) con precios de skins guardados */
   history_since: string | null;
   last_backup_at: string | null;
+  outside_backup: OutsideBackup;
 }
 
 /** Valor bruto de la cartera al final de un día. */

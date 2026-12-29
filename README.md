@@ -53,6 +53,7 @@ Se escriben en `.env` y se leen al arrancar:
 | `CSFLOAT_API_KEY` | Precios de CSFloat. Sin ella, las skins usan Steam y otros mercados. |
 | `STEAMWEBAPI_KEY` | Precios de más mercados de skins. |
 | `APP_ACCESS_TOKEN` | Clave para entrar desde otros dispositivos. Vacía, la app solo responde en este equipo. |
+| `BACKUP_COPY_DIR` | Carpeta de otro disco donde se repite la copia diaria. Vacía = solo en `backups/`. |
 | `DISABLED_SOURCES` | Fuentes que no se consultan, separadas por comas: `waxpeer,bit2me`. La lista completa está en `configuracion.py`. |
 
 Si un valor está mal escrito, la app no arranca y el motivo queda en `arranque.log`.
@@ -109,11 +110,20 @@ Una compra con ventas no se puede eliminar: antes hay que deshacerlas. Si solo t
 
 ## Copias de seguridad
 
-Con la app abierta se guarda una copia al día en `backups/` y se conservan las 30 últimas. El menú «Exportar» indica cuándo se hizo la más reciente. También se guarda una antes de restaurar, de importar o de actualizar la base; esas no se borran.
+Con la app abierta se guarda una copia al día en `backups/` y se conservan las 30 últimas. El menú «Exportar» indica cuándo se hizo la más reciente. También se guarda una antes de restaurar, de importar o de actualizar la base; de esas se conservan siempre las 20 últimas y todas las de los últimos 30 días.
 
 Para volver a una de ellas: `detener_app.bat`, sustituye `inversiones.db` por el archivo elegido (con ese mismo nombre) e `iniciar_app.vbs`.
 
-Están en el mismo disco que la base. Para protegerte de una avería, exporta de vez en cuando la copia completa y guárdala en otro sitio.
+Están en el mismo disco que la base. Para protegerte de una avería, indica en `.env` una carpeta de otro disco, de un USB o de una nube, y la copia diaria se repetirá allí:
+
+```
+BACKUP_COPY_DIR=E:/Copias
+```
+
+- Reinicia la app después de cambiarlo. El menú «Exportar» dice cuándo llegó la última y avisa si falla.
+- La carpeta tiene que existir. Si el USB no está conectado, la app funciona igual y lo reintenta cada 15 minutos.
+- La copia **no va cifrada**: quien abra esa carpeta puede ver tu cartera.
+- Usa una carpeta distinta para cada equipo: la app borra las copias diarias que pasen de 30.
 
 ## Acceso desde el móvil
 

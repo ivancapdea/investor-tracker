@@ -377,6 +377,7 @@ function App() {
         onRestored={() => handleRefresh()}
         pricesAsOf={pricesAsOf}
         lastBackupAt={data?.last_backup_at}
+        outsideBackup={data?.outside_backup}
         isAnonymized={isAnonymized}
         onToggleAnonymized={handleToggleAnonymized}
         onOpenAddModal={() => setIsAddModalOpen(true)}

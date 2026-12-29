@@ -14,7 +14,7 @@ import uvicorn
 
 import respuestas
 from casos_de_uso.papelera import empty_old_trash
-from database import DB_PATH, daily_backup, init_db, portfolio_ids, portfolio_session
+from database import DB_PATH, copy_outside, daily_backup, init_db, portfolio_ids, portfolio_session
 from dominio.decimales import shown
 from dominio.errores import Conflict, Invalid, MissingData, NeedsConfirmation, NotFound, OperationError
 from registro import log, start_logging, stop_logging
@@ -49,10 +49,12 @@ after_refresh.append(check_alerts)
 
 async def periodic_refresh_loop():
     """Actualiza las cotizaciones y las noticias y hace la copia diaria mientras el servidor esté activo."""
+    await asyncio.to_thread(copy_outside)
     for turn in itertools.count(1):
         await asyncio.sleep(CRYPTO_REFRESH_SECONDS)
         try:
             await asyncio.to_thread(daily_backup)
+            await asyncio.to_thread(copy_outside)
             await asyncio.to_thread(empty_old_trash)
             start_refresh("crypto", force=True)
             if turn % CRYPTO_REFRESHES_PER_SKIN_REFRESH == 0:

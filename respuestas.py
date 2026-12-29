@@ -369,6 +369,12 @@ class ContributionsResponse(Response):
     from_sales_eur: Number = Field(description="Retirado al cobrar ventas de criptomonedas en el banco; no está en flows")
 
 
+class OutsideBackup(Response):
+    enabled: bool = Field(description="Hay una carpeta en BACKUP_COPY_DIR")
+    last_at: Optional[str] = Field(description="Última copia que ha llegado allí; null si ninguna desde que arrancó la app")
+    failed: bool = Field(description="La más reciente no ha podido llegar")
+
+
 class PortfolioResponse(Response):
     api_version: int
     refreshing: bool = Field(description="El servidor está consultando cotizaciones en segundo plano")
@@ -387,6 +393,7 @@ class PortfolioResponse(Response):
     previous_day: Optional[str] = Field(description="Día (UTC) con el que se comparan hoy las skins; null sin histórico")
     history_since: Optional[str] = Field(description="Primer día (UTC) con precios de skins guardados")
     last_backup_at: Optional[str]
+    outside_backup: OutsideBackup
 
 
 class SummaryBreakdown(Response):

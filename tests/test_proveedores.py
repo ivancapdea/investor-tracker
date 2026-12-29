@@ -57,6 +57,17 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "INVESTOR_DB_PATH"):
             self.read(INVESTOR_DB_PATH=str(configuracion.DEFAULT_DB_PATH.parent))
 
+    def test_carpeta_de_la_copia_externa(self):
+        self.assertIsNone(self.read(BACKUP_COPY_DIR=" ").backup_copy_dir)
+        folder = configuracion.DEFAULT_DB_PATH.parent / "usb-sin-conectar"
+        self.assertEqual(self.read(BACKUP_COPY_DIR=str(folder)).backup_copy_dir, folder)
+
+    def test_la_copia_externa_no_puede_ir_a_la_carpeta_de_siempre_ni_a_una_relativa(self):
+        backups = read_settings().db_path.parent / "backups"
+        for value in ("copias", str(backups), str(backups / "otra")):
+            with self.subTest(value), self.assertRaisesRegex(ConfigError, "BACKUP_COPY_DIR"):
+                self.read(BACKUP_COPY_DIR=value)
+
 
 class HttpTests(unittest.TestCase):
     def test_no_se_hace_pasar_por_un_navegador(self):

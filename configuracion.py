@@ -6,6 +6,7 @@ Un valor mal escrito impide arrancar y el mensaje dice cuál es: ignorarlo dejar
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Optional
 
 from dotenv import load_dotenv
 
@@ -29,6 +30,7 @@ class ConfigError(ValueError):
 @dataclass(frozen=True)
 class Settings:
     db_path: Path
+    backup_copy_dir: Optional[Path]  # fuera de este disco; None = no se copia
     disabled_sources: frozenset[str]
     access_token: str = field(repr=False)
     csfloat_api_key: str = field(repr=False)
@@ -66,9 +68,24 @@ def _db_path() -> Path:
     return path
 
 
+def _backup_copy_dir(db_path: Path) -> Optional[Path]:
+    """Que no exista no es un error: un disco externo puede no estar conectado al arrancar."""
+    if not _text("BACKUP_COPY_DIR"):
+        return None
+    folder = Path(_text("BACKUP_COPY_DIR"))
+    if not folder.is_absolute():
+        raise ConfigError("BACKUP_COPY_DIR: escribe la ruta completa, con la unidad. Ejemplo: E:/Copias")
+    # Sin resolve(): preguntaría al disco, y uno de red desconectado tarda en responder
+    if Path(os.path.normpath(folder)).is_relative_to(os.path.normpath(db_path.parent / "backups")):
+        raise ConfigError("BACKUP_COPY_DIR: las copias ya se guardan en esa carpeta. Elige una en otro disco.")
+    return folder
+
+
 def read_settings() -> Settings:
+    db_path = _db_path()
     return Settings(
-        db_path=_db_path(),
+        db_path=db_path,
+        backup_copy_dir=_backup_copy_dir(db_path),
         disabled_sources=_disabled_sources(),
         access_token=_text("APP_ACCESS_TOKEN"),
         csfloat_api_key=_api_key("CSFLOAT_API_KEY"),

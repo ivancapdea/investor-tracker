@@ -1,8 +1,9 @@
 import json
 import re
+import shutil
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
@@ -23,9 +24,15 @@ from registro import log
 DB_PATH = read_settings().db_path
 BACKUP_DIR = DB_PATH.parent / "backups"
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migraciones"
-# Copias diarias que se conservan. Las hechas antes de migrar, importar o restaurar no se borran
 DAILY_BACKUPS_KEPT = 30
+# Las hechas antes de migrar, importar o restaurar: solo se borran las que no están entre las últimas y son viejas
+PREVIOUS_BACKUPS_KEPT = 20
+PREVIOUS_BACKUPS_MIN_AGE = timedelta(days=30)
 _DAILY_BACKUP_NAME = re.compile(r"inversiones_(\d{8}_\d{6})_\d{6}_diaria\.db")
+_PREVIOUS_BACKUP_NAME = re.compile(r"inversiones_(\d{8}_\d{6})_\d{6}_pre_\w+\.db")
+# Última copia diaria que se ha visto en BACKUP_COPY_DIR. Se recuerda para no mirar un disco lento en cada petición
+_outside_copy: Path | None = None
+_outside_failed = False
 
 # hide_parameters: el texto de un error no incluye los datos que se iban a guardar
 engine = create_engine(
@@ -385,30 +392,80 @@ def backup_database(reason: str) -> Path | None:
     return target
 
 
+def _backups(folder: Path, name: re.Pattern) -> list[Path]:
+    """Copias hechas por la app, de la más antigua a la más reciente."""
+    return sorted(p for p in folder.glob("*.db") if name.fullmatch(p.name) and _made_at(p, name))
+
+
 def _daily_backups() -> list[Path]:
-    """Copias diarias hechas por la app, de la más antigua a la más reciente."""
-    return sorted(p for p in BACKUP_DIR.glob("*.db") if _DAILY_BACKUP_NAME.fullmatch(p.name))
+    return _backups(BACKUP_DIR, _DAILY_BACKUP_NAME)
 
 
 def daily_backup() -> None:
-    """Guarda una copia al día y borra las diarias más antiguas. Un fallo no detiene la app."""
+    """Guarda una copia al día y borra las más antiguas. Un fallo no detiene la app."""
     try:
         today = f"inversiones_{datetime.now():%Y%m%d}_"
         if not any(p.name.startswith(today) for p in _daily_backups()):
             backup_database("diaria")
         for old in _daily_backups()[:-DAILY_BACKUPS_KEPT]:
             old.unlink()
+        for old in _backups(BACKUP_DIR, _PREVIOUS_BACKUP_NAME)[:-PREVIOUS_BACKUPS_KEPT]:
+            if datetime.now(timezone.utc) - _made_at(old, _PREVIOUS_BACKUP_NAME) > PREVIOUS_BACKUPS_MIN_AGE:
+                old.unlink()
     except (sqlite3.Error, OSError) as e:
         log.warning("[DB] No se pudo hacer la copia diaria: %s", type(e).__name__)
 
 
-def last_daily_backup() -> datetime | None:
-    """Momento (UTC) de la última copia diaria, según su nombre."""
-    backups = _daily_backups()
-    if not backups:
+def copy_outside() -> None:
+    """
+    Repite la última copia diaria en BACKUP_COPY_DIR. Aparte de daily_backup porque un disco de red puede tardar
+    y no debe retrasar el arranque. Si la carpeta no está, no la crea: se reintenta en la siguiente vuelta.
+    """
+    global _outside_copy, _outside_failed
+    folder, daily = read_settings().backup_copy_dir, _daily_backups()
+    if not folder or not daily:
+        return
+    latest = daily[-1]
+    try:
+        if folder.is_dir():
+            _copy_whole(latest, folder / latest.name)
+            _outside_copy = folder / latest.name
+            for old in _backups(folder, _DAILY_BACKUP_NAME)[:-DAILY_BACKUPS_KEPT]:
+                old.unlink()
+    except OSError as e:
+        log.warning("[DB] No se pudo guardar la copia fuera del disco: %s", type(e).__name__)
+    _outside_failed = _outside_copy is None or _outside_copy.name != latest.name
+
+
+def _copy_whole(source: Path, target: Path) -> None:
+    if target.exists() and target.stat().st_size == source.stat().st_size:
+        return
+    partial = target.with_suffix(".tmp")
+    try:
+        shutil.copyfile(source, partial)
+        partial.replace(target)
+    except OSError:
+        partial.unlink(missing_ok=True)
+        raise
+    log.info("[DB] Copia guardada también fuera del disco: %s", target.name)
+
+
+def _made_at(backup: Path, name: re.Pattern = _DAILY_BACKUP_NAME) -> datetime | None:
+    """Momento (UTC) de una copia, según su nombre. None si no es una fecha: ese archivo no lo ha hecho la app."""
+    try:
+        return datetime.strptime(name.fullmatch(backup.name)[1], "%Y%m%d_%H%M%S").astimezone(timezone.utc)
+    except ValueError:
         return None
-    moment = _DAILY_BACKUP_NAME.fullmatch(backups[-1].name)[1]
-    return datetime.strptime(moment, "%Y%m%d_%H%M%S").astimezone(timezone.utc)
+
+
+def last_daily_backup() -> datetime | None:
+    backups = _daily_backups()
+    return _made_at(backups[-1]) if backups else None
+
+
+def outside_backup() -> tuple[datetime | None, bool]:
+    """La última que se sabe que llegó a BACKUP_COPY_DIR desde que arrancó la app, y si falta la más reciente."""
+    return _made_at(_outside_copy) if _outside_copy else None, _outside_failed
 
 
 def init_db() -> None:
