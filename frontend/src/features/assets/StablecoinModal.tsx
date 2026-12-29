@@ -27,6 +27,11 @@ const REASONS = {
     external: { label: 'Lo he retirado', hint: 'Al banco o en un pago: cuenta como retirada' },
     correction: { label: 'Otro motivo', hint: 'Corrección, traspaso, compra o comisión' },
   },
+  gone: {
+    question: '¿Por qué lo eliminas?',
+    external: { label: 'Lo he retirado', hint: 'Al banco o en un pago: cuenta como retirada' },
+    correction: { label: 'Otro motivo', hint: 'Corrección, traspaso, compra o comisión' },
+  },
 };
 
 type Change = keyof typeof REASONS;
@@ -58,7 +63,7 @@ export const StablecoinModal: React.FC<StablecoinModalProps> = ({
   const value = parseNumber(amount);
   let change: Change | null = null;
   if (!balance) change = 'new';
-  else if (isDeleting) change = 'less';
+  else if (isDeleting) change = 'gone';
   else if (symbol === balance.symbol && value > 0 && value !== balance.amount) {
     change = value > balance.amount ? 'more' : 'less';
   }

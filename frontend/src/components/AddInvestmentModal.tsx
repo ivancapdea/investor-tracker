@@ -32,7 +32,7 @@ interface AddInvestmentModalProps {
 }
 
 const PAYMENTS = [
-  { value: 'new', label: 'Dinero nuevo', hint: 'Del banco o la tarjeta, sin apuntarlo en Aportaciones' },
+  { value: 'new', label: 'Dinero nuevo', hint: 'Del banco o la tarjeta, si no lo has apuntado ya en Aportaciones' },
   { value: 'balance', label: 'Saldo que ya tenía', hint: 'En el exchange o el monedero' },
 ] as const;
 

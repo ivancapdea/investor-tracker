@@ -3,7 +3,7 @@
 [![Tests](https://github.com/ivancapdea/investor-tracker/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/ivancapdea/investor-tracker/actions/workflows/tests.yml?query=branch%3Amain)
 
 Aplicación local para seguir una cartera de criptomonedas y skins de CS2: valor en euros, ganancias y
-pérdidas, evolución diaria, movimientos de precio, alertas, una ficha por activo con su precio
+pérdidas, resultado del dinero que has puesto, evolución diaria, movimientos de precio, alertas, una ficha por activo con su precio
 histórico y tus compras, y noticias que pueden afectar a tu cartera. Los datos se guardan en tu
 ordenador, en una base SQLite que no se sube al repositorio.
 
@@ -89,6 +89,18 @@ También se guardan en `cache/`. Si borras esa carpeta, se pierden las noticias 
 
 La copia no incluye `.env` ni los porcentajes de los avisos automáticos. Cada equipo tiene su propia base: los cambios no se sincronizan entre ellos.
 
+## Saber si ganas o pierdes de verdad
+
+El PnL compara cada compra con su precio de hoy. El «resultado real» del resumen compara todo el dinero que has puesto con lo que has sacado y lo que vale hoy, así que también incluye comisiones, ventas antiguas y pérdidas que no estén registradas.
+
+Para calcularlo hay que apuntar en «Aportaciones» lo que has ingresado en tus cuentas de criptomonedas y lo que has retirado. Mover dinero entre tus cuentas no cuenta. Las skins se suman solas, porque se pagan siempre desde fuera.
+
+- Al registrar una compra o una venta de criptomonedas, la aplicación pregunta de dónde sale el dinero o adónde va. Si usas un saldo de moneda estable, lo ajusta a la vez. Deshacer la venta o eliminar la compra no devuelve ese saldo: hay que corregirlo a mano.
+- Lo que salió sin que sepas adónde cuenta como retirado, y el resumen avisa de cuánto cambiaría el resultado si se hubiera perdido.
+- La rentabilidad anual tiene en cuenta cuándo entró y salió cada cantidad (XIRR). Solo aparece si todas tienen fecha y ha pasado un año desde la primera.
+
+Si tienes muchos movimientos, `importar_aportaciones.py` los lee de un CSV. Sin `--guardar` solo enseña lo que haría; al principio del archivo se explican las columnas.
+
 ## Eliminar una compra
 
 «Eliminar» la manda a la papelera y deja de contar en la cartera. El botón «Papelera», encima de la tabla, permite restaurarla o eliminarla definitivamente; a los 30 días se elimina sola. Las copias de seguridad ya hechas la conservan.
@@ -125,16 +137,18 @@ tailscale serve --bg 8000
 | `security.py` | Decide qué peticiones se admiten. |
 | `registro.py` | Escribe los avisos y errores en `servidor.log`, sin importes, cantidades ni claves. |
 | `importar_datos.py` | Importa la cartera desde un CSV de Google Sheets. |
+| `importar_aportaciones.py` | Importa aportaciones y retiradas desde un CSV. |
 | `demo.py` | Arranca la aplicación con una cartera inventada. |
 | `routers/` | Rutas de la API, un archivo por área: validan, llaman a un caso de uso o a un servicio y responden. |
-| `casos_de_uso/` | Operaciones que cambian la cartera: registrar, editar, vender, deshacer, eliminar y restaurar. |
-| `dominio/` | Reglas de cálculo sin base de datos, red ni reloj: libro de movimientos, coste, venta, valoración, precio de las skins y comisiones. |
+| `casos_de_uso/` | Operaciones que cambian la cartera: registrar, editar, vender, deshacer, apuntar dinero que entra o sale, eliminar y restaurar. |
+| `dominio/` | Reglas de cálculo sin base de datos, red ni reloj: libro de movimientos, coste, venta, valoración, precio de las skins, comisiones y resultado del dinero puesto. |
 | `proveedores/` | Consulta los precios y el cambio USD/EUR en los servicios externos, un archivo por fuente. |
 | `services/exchange.py` | Guarda el cambio USD/EUR y lo renueva cada 12 horas. |
 | `services/skin_prices.py` | Contrasta lo que dice cada mercado y elige el precio de cada skin. |
 | `services/ledger.py` | Lee y escribe el libro de movimientos. |
 | `services/portfolio_service.py` | Actualiza los precios en segundo plano, valora las posiciones y guarda la evolución diaria. |
 | `services/portfolio_view.py` | Prepara lo que enseña la página: cada activo con sus compras, los totales, el reparto y los mayores movimientos, en bruto y en neto. |
+| `services/contributions.py` | Prepara el resultado real y la lista de aportaciones y retiradas. |
 | `services/price_series.py` | Descarga el histórico de precios de cada ficha y lo guarda en `cache/`. |
 | `services/alerts.py` | Comprueba los precios objetivo y los movimientos bruscos tras cada actualización. |
 | `services/notifications.py` | Muestra las notificaciones de Windows. |
@@ -148,11 +162,11 @@ tailscale serve --bg 8000
 Cada capa solo usa las que tiene debajo: rutas, casos de uso, servicios, proveedores y dominio. `tests/test_arquitectura.py` lo comprueba.
 
 - **Cambios en la base de datos.** Un cambio en `database.py` necesita su archivo en `migraciones/versions/`; `tests/test_migraciones.py` falla si falta. Al arrancar se aplican los pendientes, con una copia previa: o se completan todos o la base queda como estaba.
-- **Libro de movimientos.** La base no guarda posiciones, solo movimientos: compra, venta, corrección y anulación. `dominio/libro.py` calcula con ellos lo que queda de cada compra y el beneficio de cada venta. Un movimiento guardado no se cambia: se corrige o se anula con otro. Solo se borran al vaciar la papelera o al restaurar una copia.
+- **Libro de movimientos.** La base no guarda posiciones, solo movimientos: compra, venta, aportación, retirada, corrección y anulación. `dominio/libro.py` calcula con ellos lo que queda de cada compra y el beneficio de cada venta. Un movimiento guardado no se cambia: se corrige o se anula con otro. Solo se borran al vaciar la papelera o al restaurar una copia.
 - **Carteras.** Los datos privados llevan el identificador de su cartera. `portfolio_session` y `write_session` (`database.py`) añaden el filtro a cada consulta, y leerlos sin cartera da error. De momento la aplicación solo usa una. Los precios son comunes.
-- **Copia JSON.** Lleva el libro completo (`"format": 2`). Las copias de versiones anteriores se convierten al restaurarlas.
+- **Copia JSON.** Lleva el libro completo (`"format": 3`). Las copias de versiones anteriores se convierten al restaurarlas.
 - **Importes y cantidades.** Se guardan y se calculan como decimales exactos, no como `float`. `dominio/decimales.py` fija los decimales y el redondeo.
-- **Contrato con la página.** El servidor calcula todas las cifras de la cartera y la página las muestra; en ella solo queda la estimación de una venta mientras se escribe. Tras cambiar `schemas.py` o `respuestas.py`, ejecuta `venv\Scripts\python generar_tipos.py`; `tests/test_contrato.py` falla si falta.
+- **Contrato con la página.** El servidor calcula todas las cifras de la cartera y la página las muestra; en ella solo quedan las estimaciones de una compra o una venta mientras se escriben. Tras cambiar `schemas.py` o `respuestas.py`, ejecuta `venv\Scripts\python generar_tipos.py`; `tests/test_contrato.py` falla si falta.
 - **Datos antiguos en pantalla.** Cada compra y cada saldo lleva una `version`, que cambia con cualquier operación sobre él. Quien lo modifica envía la que tenía delante; si ya no es la actual, el servidor responde 409 y no toca nada.
 - **Fuentes externas.** Un proveedor devuelve cada precio con su moneda, fuente y hora, y si es solo una referencia. No conoce la base ni decide qué precio vale. Se identifica como `InvestmentTracker`, no como un navegador.
 - **Cambio USD/EUR.** Se renueva en segundo plano. Si nunca se ha podido consultar, se usa 0,92 y la página lo avisa.

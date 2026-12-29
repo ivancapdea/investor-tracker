@@ -151,6 +151,14 @@ LOTS = [
     Lot("solana", 88, 5.36, 1.08),
 ]
 STABLECOINS = {"USDC": 486.35, "EURC": 312.80}
+# (tipo, día, cantidad, moneda, origen o destino, nota). Pagan las compras de criptomonedas; las skins se pagan aparte
+CASH = [
+    ("deposit", -400, 1500, "EUR", "bank", None),
+    ("deposit", -260, 1650, "EUR", "bank", None),
+    ("deposit", -45, 700, "USDC", "own_wallet", "Traspaso desde un monedero antiguo"),
+    ("deposit", 44, 1600, "EUR", "bank", None),
+    ("withdrawal", 96, 520, "EUR", "bank", "Parte de lo cobrado en dos ventas"),
+]
 
 
 def movements(lot: Lot) -> list[Movement]:
@@ -170,6 +178,14 @@ def movements(lot: Lot) -> list[Movement]:
         "market_hash_name": lot.key.removesuffix(f" ({label})"), "wear": label}
     purchase = movement("purchase", purchase_id, lot.day, fee_eur=exact(lot.fee), **name)
     return [purchase] if lot.sold_day == DAYS else [purchase, movement("sale", ledger.new_id(), lot.sold_day)]
+
+
+def cash_movement(kind: str, day: int, amount: float, symbol: str, counterparty: str, note: str | None) -> Movement:
+    new_id = ledger.new_id()
+    in_usd = dict(currency="USD", fx_rate=exact(FX_RATE), fx_source="historical") if symbol != "EUR" else dict(currency="EUR")
+    return Movement(id=new_id, kind=kind, lot_id=new_id, recorded_at=day_of(day), operation_on=f"{day_of(day):%Y-%m-%d}", asset_type="cash",
+                    symbol=symbol, quantity=exact(amount), unit_price=exact(1), counterparty=counterparty, location="Exchange de ejemplo",
+                    note=note, **in_usd)
 
 
 def snapshot(index: int) -> PortfolioSnapshot:
@@ -207,6 +223,8 @@ def fill_database() -> None:
         session.add_all(StablecoinBalance(symbol=symbol, amount=amount) for symbol, amount in STABLECOINS.items())
         for lot in LOTS:
             ledger.record(session, *movements(lot))
+        for moved in CASH:
+            ledger.record(session, cash_movement(*moved))
         session.add_all(price_history(key, i) for key in PRICES for i in range(DAYS))
         session.add_all(snapshot(i) for i in range(DAYS))
         session.add_all([

@@ -100,7 +100,7 @@ export function ContributionsModal({ real, isAnonymized, onClose, onChanged }: C
     >
       <div className="overflow-y-auto p-6 space-y-5">
         {errorMessage && <FormMessage kind="error">{errorMessage}</FormMessage>}
-        {warning && <FormMessage kind="success">Guardado. {warning}</FormMessage>}
+        {warning && <FormMessage kind="success">{`Guardado. ${warning}`}</FormMessage>}
 
         {!data && !errorMessage && (
           <p role="status" className="flex items-center gap-2 text-sm text-zinc-400">
@@ -205,7 +205,7 @@ function Totals({ data, real, isAnonymized }: TotalsProps) {
               key={name}
               className={isDetail ? 'text-zinc-400' : name === 'Total' ? 'border-t border-zinc-800 font-bold text-zinc-100' : 'text-zinc-200'}
             >
-              <th scope="row" className={`py-1 text-left font-[inherit] ${isDetail ? 'pl-3' : ''}`}>
+              <th scope="row" className={`py-1 text-left ${name === 'Total' ? 'font-bold' : 'font-normal'} ${isDetail ? 'pl-3' : ''}`}>
                 {name}
               </th>
               <td className={`pl-3 text-right ${mask}`}>{formatMaskedCurrency(put, isAnonymized)}</td>

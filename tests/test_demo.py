@@ -18,6 +18,7 @@ with database.portfolio_session(database.DEFAULT_PORTFOLIO) as s:
     holdings = ledger.load_holdings(s)
     assert holdings and all(h.quote.updated_at for h in holdings), "Hay compras sin precio"
     assert not exchange.load_rate(s).is_emergency
+    assert len(ledger.load_flows(s)) == len(demo.CASH), "Faltan aportaciones"
 database.engine.dispose()
 demo.TEMP.cleanup()
 """
