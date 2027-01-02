@@ -36,7 +36,7 @@ Para enseñarla a alguien que no tiene nada instalado, este comando la deja en u
 npm --prefix frontend run build:demo
 ```
 
-Es la misma página con un servidor simulado dentro del navegador. No exporta ni restaura copias, y lo que se cambia se pierde al recargar.
+Es la misma página con un servidor simulado dentro del navegador. No exporta ni restaura copias, y lo que se cambia se pierde al recargar. Es para abrirla en un ordenador: la vista previa de archivos del iPhone no ejecuta JavaScript y solo enseña un aviso.
 
 ## Instalación (Windows)
 

@@ -6,7 +6,16 @@
     <title>Demo | Investment Tracker</title>
   </head>
   <body class="bg-zinc-950 text-zinc-100 min-h-screen">
-    <div id="root"></div>
+    <!-- React lo sustituye al arrancar. Se queda donde no se ejecuta el script, como en la vista previa de un adjunto -->
+    <div id="root">
+      <div class="mx-auto max-w-md space-y-3 px-6 py-24 text-center">
+        <p class="text-lg font-semibold">Abriendo la demo…</p>
+        <p class="text-sm text-zinc-400">
+          Si no pasa de aquí, la estás viendo en una vista previa que no la ejecuta, como la de los adjuntos en iPhone.
+          Ábrela con un navegador en un ordenador.
+        </p>
+      </div>
+    </div>
     <script type="module" src="./main.tsx"></script>
   </body>
 </html>
