@@ -23,7 +23,7 @@ from dominio.libro import Movement
 from dominio.migracion_v1 import MigrationError, movements_from_v1, quotes_from_v1
 from schemas import CopiaAntigua, CopiaSeguridad
 from services.exchange import refresh_rate, usd_to_eur
-from services.ledger import held, load_flows, load_lots, new_id, replace_ledger
+from services.ledger import held, load_flows, load_lots, load_transfers, new_id, replace_ledger
 
 
 class Restored(NamedTuple):
@@ -67,6 +67,8 @@ def restore_backup(portfolio_id: int, copy: CopiaSeguridad | CopiaAntigua) -> Re
                 warnings.append("Esta copia es anterior a las monedas estables: se han quitado las que tenías. Añádelas si siguen siendo tuyas.")
             if getattr(copy, "format", 1) < 3 and load_flows(session):
                 warnings.append("Esta copia es anterior a las aportaciones: se han quitado las que tenías apuntadas.")
+            if getattr(copy, "format", 1) < 4 and any(not t.undone for t in load_transfers(session)):
+                warnings.append("Esta copia es anterior a los traspasos: se ha quitado dónde estaba cada moneda.")
             replace_ledger(session, movements)
             for model in replaced:
                 session.query(model).delete()

@@ -38,17 +38,19 @@ class AjusteSaldo(BaseModel):
     amount: Cantidad = Field(..., description="Monedas que se restan o se suman")
 
 
+def _empty_is_none(value: Optional[str]) -> Optional[str]:
+    return (value or "").strip() or None
+
+
+Lugar = Annotated[Optional[str], Field(max_length=40), AfterValidator(_empty_is_none)]
+
+
 class SaldoNuevo(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     symbol: StablecoinSymbol
     amount: Cantidad = Field(..., description="Cantidad de monedas")
-    location: Optional[str] = Field(None, max_length=40, description="Dónde está guardada (ej: 'KuCoin')")
-
-    @field_validator("location")
-    @classmethod
-    def _empty_location_is_none(cls, value: Optional[str]) -> Optional[str]:
-        return value or None
+    location: Lugar = Field(None, description="Dónde está guardada (ej: 'KuCoin')")
 
 
 class NuevaInversion(BaseModel):
@@ -70,11 +72,14 @@ class NuevaInversion(BaseModel):
     fee_eur: Importe = Field(Decimal(0), description="Comisión total de la compra en EUR")
     new_money: bool = Field(False, description="Crypto pagada con dinero nuevo y no con saldo de la cuenta: cuenta como aportación")
     balance: Optional[AjusteSaldo] = Field(None, description="Saldo con el que se pagó la crypto: se le resta en la misma operación")
+    location: Lugar = Field(None, description="Dónde queda la crypto (ej: 'KuCoin')")
 
     @model_validator(mode="after")
     def _paid_in_one_way(self):
         if self.balance and (self.new_money or self.tipo == "skin"):
             raise ValueError("Una compra pagada con dinero nuevo no descuenta ningún saldo.")
+        if self.location and self.tipo == "skin":
+            raise ValueError("Una skin no está en ninguna cuenta.")
         return self
 
 
@@ -163,6 +168,25 @@ class EditarAportacion(Aportacion):
     version: Version
 
 
+class NuevoTraspaso(BaseModel):
+    """Monedas que pasan de una cuenta propia a otra. Lo que sale y no llega es la comisión."""
+
+    asset_type: Literal["crypto", "cash"] = Field(..., description="'cash': una moneda estable")
+    asset_key: str = Field(..., min_length=1, max_length=200, description="asset_key de la criptomoneda o símbolo de la estable")
+    sent: Cantidad
+    received: Cantidad
+    origin: Lugar = Field(None, description="null: no se sabía dónde estaba")
+    destination: Annotated[str, Field(max_length=40)]
+    day: Optional[FechaPasada] = Field(None, description="Hoy si se omite")
+
+    @field_validator("destination")
+    @classmethod
+    def _has_a_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Falta el lugar al que llega.")
+        return value.strip()
+
+
 class NuevaAlerta(BaseModel):
     """Precio objetivo de un activo de la cartera."""
 
@@ -193,6 +217,7 @@ class RegistrarVenta(BaseModel):
     balance: Optional[AjusteSaldo | SaldoNuevo] = Field(
         None, description="Saldo en el que se cobró la crypto, ya existente o nuevo: se le suma en la misma operación"
     )
+    location: Lugar = Field(None, description="De dónde sale la crypto vendida; null si no se indica")
 
     @model_validator(mode="after")
     def _collected_in_one_place(self):
@@ -343,7 +368,7 @@ class MovimientoCopia(_BackupRow):
     """Véase Movement en dominio/libro.py, que comprueba además que los movimientos encajen entre sí."""
 
     id: str = Field(min_length=1)
-    kind: Literal["purchase", "sale", "correction", "void", "deposit", "withdrawal"]
+    kind: Literal["purchase", "sale", "correction", "void", "deposit", "withdrawal", "transfer"]
     lot_id: str
     target_id: Optional[str] = None
     group_id: Optional[str] = None
@@ -367,11 +392,15 @@ class MovimientoCopia(_BackupRow):
     counterparty: Optional[Counterparty] = None
     location: Optional[str] = None
     note: Optional[str] = None
+    destination: Optional[str] = None
+    received: Optional[Cantidad] = None
 
     @model_validator(mode="after")
     def _has_its_data(self):
         if self.kind == "void":
             return self
+        if self.kind == "transfer":
+            return self._as_transfer()
         if self.quantity is None or self.unit_price is None or self.currency is None:
             raise ValueError("Falta la cantidad, el precio o la moneda.")
         if self.kind != "correction" and (self.asset_type == "cash") != (self.kind in ("deposit", "withdrawal")):
@@ -393,6 +422,13 @@ class MovimientoCopia(_BackupRow):
                 raise ValueError("Falta el nombre del activo.")
         return self
 
+    def _as_transfer(self):
+        if self.quantity is None or self.asset_type == "skin":
+            raise ValueError("Un traspaso necesita una cantidad de una moneda.")
+        if self.lot_id == self.id and not (self.operation_on and self.received and self.destination and self.symbol and (self.coin_id or self.asset_type == "cash")):
+            raise ValueError("A un traspaso le falta el día, la moneda, el lugar al que llega o lo que llega.")
+        return self
+
 
 class CotizacionCopia(_BackupRow):
     asset_type: Literal["crypto", "skin"]
@@ -410,7 +446,7 @@ class CotizacionCopia(_BackupRow):
 
 
 class CopiaSeguridad(_BackupRow):
-    format: Literal[2, 3]  # desde el 3, con las aportaciones y retiradas
+    format: Literal[2, 3, 4]  # desde el 3, con las aportaciones y retiradas; desde el 4, con los traspasos
     movements: list[MovimientoCopia]
     quotes: list[CotizacionCopia]
     portfolio_snapshots: list[SnapshotBackup]
@@ -422,7 +458,7 @@ class CopiaSeguridad(_BackupRow):
 Copia = Annotated[
     Union[Annotated[CopiaAntigua, Tag("1")], Annotated[CopiaSeguridad, Tag("libro")]],
     Discriminator(
-        lambda copy: {"1": "1", "2": "libro", "3": "libro"}.get(str(copy.get("format", 1))) if isinstance(copy, dict) else None,
+        lambda copy: {"1": "1", "2": "libro", "3": "libro", "4": "libro"}.get(str(copy.get("format", 1))) if isinstance(copy, dict) else None,
         custom_error_type="backup_format",
         custom_error_message="El archivo no es una copia de esta aplicación o es de una versión posterior.",
     ),

@@ -102,6 +102,16 @@ Para calcularlo hay que apuntar en «Aportaciones» lo que has ingresado en tus 
 
 Si tienes muchos movimientos, `importar_aportaciones.py` los lee de un CSV. Sin `--guardar` solo enseña lo que haría; al principio del archivo se explican las columnas.
 
+## Saber dónde está cada moneda
+
+En la pestaña de criptomonedas, la vista «Por lugar» agrupa lo que tienes en cada exchange o monedero, y «DCA» enseña cómo está repartida cada moneda.
+
+- Al empezar todo aparece en «Sin ubicar». Con «Indicar dónde está» se ubica de una vez o moneda a moneda, sin que cambie ninguna cifra.
+- «Mover» apunta un traspaso entre tus cuentas con lo que ha salido y lo que ha llegado. La diferencia es la comisión: esas unidades se restan, pero lo que costaron se conserva, así que baja el PnL. No cuenta como venta ni como retirada.
+- El botón del reloj abre la lista de traspasos, donde se puede deshacer cualquiera si lo que llegó no se ha vendido ni movido después.
+
+La aplicación no se conecta a tus cuentas: solo sabe lo que apuntas.
+
 ## Eliminar una compra
 
 «Eliminar» la manda a la papelera y deja de contar en la cartera. El botón «Papelera», encima de la tabla, permite restaurarla o eliminarla definitivamente; a los 30 días se elimina sola. Las copias de seguridad ya hechas la conservan.
@@ -150,14 +160,15 @@ tailscale serve --bg 8000
 | `importar_aportaciones.py` | Importa aportaciones y retiradas desde un CSV. |
 | `demo.py` | Arranca la aplicación con una cartera inventada. |
 | `routers/` | Rutas de la API, un archivo por área: validan, llaman a un caso de uso o a un servicio y responden. |
-| `casos_de_uso/` | Operaciones que cambian la cartera: registrar, editar, vender, deshacer, apuntar dinero que entra o sale, eliminar y restaurar. |
-| `dominio/` | Reglas de cálculo sin base de datos, red ni reloj: libro de movimientos, coste, venta, valoración, precio de las skins, comisiones y resultado del dinero puesto. |
+| `casos_de_uso/` | Operaciones que cambian la cartera: registrar, editar, vender, deshacer, mover entre cuentas, apuntar dinero que entra o sale, eliminar y restaurar. |
+| `dominio/` | Reglas de cálculo sin base de datos, red ni reloj: libro de movimientos, dónde está cada moneda, coste, venta, valoración, precio de las skins, comisiones y resultado del dinero puesto. |
 | `proveedores/` | Consulta los precios y el cambio USD/EUR en los servicios externos, un archivo por fuente. |
 | `services/exchange.py` | Guarda el cambio USD/EUR y lo renueva cada 12 horas. |
 | `services/skin_prices.py` | Contrasta lo que dice cada mercado y elige el precio de cada skin. |
 | `services/ledger.py` | Lee y escribe el libro de movimientos. |
 | `services/portfolio_service.py` | Actualiza los precios en segundo plano, valora las posiciones y guarda la evolución diaria. |
 | `services/portfolio_view.py` | Prepara lo que enseña la página: cada activo con sus compras, los totales, el reparto y los mayores movimientos, en bruto y en neto. |
+| `services/places.py` | Prepara lo que hay en cada lugar y la lista de traspasos. |
 | `services/contributions.py` | Prepara el resultado real y la lista de aportaciones y retiradas. |
 | `services/price_series.py` | Descarga el histórico de precios de cada ficha y lo guarda en `cache/`. |
 | `services/alerts.py` | Comprueba los precios objetivo y los movimientos bruscos tras cada actualización. |
@@ -172,7 +183,7 @@ tailscale serve --bg 8000
 Cada capa solo usa las que tiene debajo: rutas, casos de uso, servicios, proveedores y dominio. `tests/test_arquitectura.py` lo comprueba.
 
 - **Cambios en la base de datos.** Un cambio en `database.py` necesita su archivo en `migraciones/versions/`; `tests/test_migraciones.py` falla si falta. Al arrancar se aplican los pendientes, con una copia previa: o se completan todos o la base queda como estaba.
-- **Libro de movimientos.** La base no guarda posiciones, solo movimientos: compra, venta, aportación, retirada, corrección y anulación. `dominio/libro.py` calcula con ellos lo que queda de cada compra y el beneficio de cada venta. Un movimiento guardado no se cambia: se corrige o se anula con otro. Solo se borran al vaciar la papelera o al restaurar una copia.
+- **Libro de movimientos.** La base no guarda posiciones, solo movimientos: compra, venta, traspaso, aportación, retirada, corrección y anulación. `dominio/libro.py` calcula con ellos lo que queda de cada compra y el beneficio de cada venta. Un movimiento guardado no se cambia: se corrige o se anula con otro. Solo se borran al vaciar la papelera o al restaurar una copia.
 - **Carteras.** Los datos privados llevan el identificador de su cartera. `portfolio_session` y `write_session` (`database.py`) añaden el filtro a cada consulta, y leerlos sin cartera da error. De momento la aplicación solo usa una. Los precios son comunes.
 - **Copia JSON.** Lleva el libro completo (`"format": 3`). Las copias de versiones anteriores se convierten al restaurarlas.
 - **Importes y cantidades.** Se guardan y se calculan como decimales exactos, no como `float`. `dominio/decimales.py` fija los decimales y el redondeo.

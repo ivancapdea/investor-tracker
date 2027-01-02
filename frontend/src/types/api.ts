@@ -191,6 +191,8 @@ export interface CryptoInvestment {
   buy_price_eur: number;
   buy_date: string | null;
   fee_eur: number;
+  /** Lo que cuestan además del precio: fee_eur y las unidades perdidas en traspasos */
+  added_cost_eur: number;
   prices_updated_at: string | null;
   /** El precio es antiguo porque no se ha podido actualizar */
   price_stale: boolean;
@@ -425,6 +427,23 @@ export interface NuevaInversion {
   new_money?: boolean;
   /** Saldo con el que se pagó la crypto: se le resta en la misma operación */
   balance?: AjusteSaldo | null;
+  /** Dónde queda la crypto (ej: 'KuCoin') */
+  location?: string | null;
+}
+
+/** Monedas que pasan de una cuenta propia a otra. Lo que sale y no llega es la comisión. */
+export interface NuevoTraspaso {
+  /** 'cash': una moneda estable */
+  asset_type: 'crypto' | 'cash';
+  /** asset_key de la criptomoneda o símbolo de la estable */
+  asset_key: string;
+  sent: number;
+  received: number;
+  /** null: no se sabía dónde estaba */
+  origin?: string | null;
+  destination: string;
+  /** Hoy si se omite */
+  day?: string | null;
 }
 
 export interface OutsideBackup {
@@ -455,6 +474,37 @@ export interface PeriodMovers {
   skins: PriceMovers;
 }
 
+/** Exchange o monedero y lo que hay en él. */
+export interface Place {
+  /** null: lo que no se ha indicado dónde está */
+  name: string | null;
+  coins: PlacedCoin[];
+  stablecoins: PlacedStablecoin[];
+  /** Con las monedas estables */
+  gross: PlaceValue;
+  net: PlaceValue;
+}
+
+export interface PlaceValue {
+  value_eur: number;
+}
+
+/** La parte de una criptomoneda que hay en un lugar. */
+export interface PlacedCoin {
+  asset_key: string;
+  asset_name: string;
+  amount: number;
+  total_invested_eur: number;
+  gross: Result;
+  net: Result;
+}
+
+export interface PlacedStablecoin {
+  symbol: StablecoinSymbol;
+  amount: number;
+  value_eur: number;
+}
+
 export interface PortfolioResponse {
   api_version: number;
   /** El servidor está consultando cotizaciones en segundo plano */
@@ -463,6 +513,10 @@ export interface PortfolioResponse {
   skins: SkinInvestment[];
   stablecoins: StablecoinBalance[];
   assets: Asset[];
+  /** De más a menos valor y, al final, lo que está sin ubicar */
+  places: Place[];
+  /** Todos los lugares usados alguna vez, en orden de aparición */
+  known_places: string[];
   summary: Summary;
   real_return: RealReturnModes;
   price_movers: Partial<Record<ChangePeriod, PeriodMovers>>;
@@ -624,6 +678,16 @@ export interface RegistrarVenta {
   to_bank?: boolean;
   /** Saldo en el que se cobró la crypto, ya existente o nuevo: se le suma en la misma operación */
   balance?: AjusteSaldo | SaldoNuevo | null;
+  /** De dónde sale la crypto vendida; null si no se indica */
+  location?: string | null;
+}
+
+/** Lo que vale algo y lo que se gana con ello. */
+export interface Result {
+  /** Sin cotización, el coste */
+  value_eur: number;
+  pnl_eur: number;
+  pnl_percentage: number;
 }
 
 /** Esquema de entrada para crear o actualizar el saldo de una moneda estable. */
@@ -679,6 +743,8 @@ export interface SkinInvestment {
   buy_price_eur: number;
   buy_date: string | null;
   fee_eur: number;
+  /** Lo que cuestan además del precio: fee_eur y las unidades perdidas en traspasos */
+  added_cost_eur: number;
   prices_updated_at: string | null;
   /** El precio es antiguo porque no se ha podido actualizar */
   price_stale: boolean;
@@ -752,6 +818,31 @@ export interface Totals {
   total_invested_eur: number;
   pnl_eur: number;
   pnl_percentage: number;
+}
+
+export interface Transfer {
+  id: string;
+  asset_type: 'crypto' | 'cash';
+  symbol: string;
+  day: string;
+  sent: number;
+  received: number;
+  /** Lo que no llegó */
+  fee: number;
+  /** Al precio actual; null sin cotización */
+  fee_eur: number | null;
+  /** null: no se sabía dónde estaba */
+  origin: string | null;
+  destination: string;
+}
+
+export interface TransferChanged {
+  message: string;
+  id: string;
+}
+
+export interface TransfersResponse {
+  transfers: Transfer[];
 }
 
 export interface TrashChanged {

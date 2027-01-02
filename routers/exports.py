@@ -45,7 +45,7 @@ def export_backup_json(portfolio: CurrentPortfolio):
         today_str = datetime.utcnow().strftime("%Y-%m-%d")
         payload = {
             "exported_at": datetime.utcnow().replace(tzinfo=timezone.utc).isoformat(),
-            "format": 3,
+            "format": 4,
             # En el orden en que se guardaron, también los de la papelera. Sin los campos vacíos
             "movements": [
                 {name: _plain(value) for name, value in asdict(m).items() if value is not None} for m in load_movements(session)

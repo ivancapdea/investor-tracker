@@ -11,6 +11,7 @@ import type {
   FlowSaved,
   NuevaAlerta,
   NuevaInversion,
+  NuevoTraspaso,
   PortfolioResponse,
   PortfolioSnapshot,
   PriceHistoryResponse,
@@ -20,6 +21,8 @@ import type {
   SaldoEstable,
   SaleSaved,
   StablecoinBalance,
+  Transfer,
+  TransfersResponse,
 } from '../types/api';
 import type { NewsResponse } from '../types/api';
 
@@ -28,7 +31,7 @@ export const API_BASE_URL =
   import.meta.env.VITE_API_URL ||
   (import.meta.env.PROD ? '' : `http://${window.location.hostname}:8000`);
 
-const REQUIRED_API_VERSION = 18;
+const REQUIRED_API_VERSION = 19;
 const RELOADED_FOR_KEY = 'investor_app_reloaded_for';
 // Guardar puede esperar a la consulta del cambio USD/EUR. Un corte prematuro mostraría un error
 // aunque la operación se haya registrado.
@@ -214,6 +217,21 @@ export async function saveContribution(
 /** La manda a la papelera. */
 export async function deleteContribution({ id, version }: CashFlow): Promise<void> {
   await apiClient.delete(`/api/aportaciones/${id}`, { params: { version } });
+}
+
+/** Traspasos entre cuentas propias, del más reciente al más antiguo. */
+export async function getTransfers(): Promise<Transfer[]> {
+  const response = await apiClient.get<TransfersResponse>('/api/traspasos');
+  return response.data.transfers;
+}
+
+export async function createTransfer(payload: NuevoTraspaso): Promise<void> {
+  await apiClient.post('/api/traspasos', payload);
+}
+
+/** Devuelve cada unidad adonde estaba, también las de la comisión. */
+export async function undoTransfer(id: string): Promise<void> {
+  await apiClient.post(`/api/traspasos/${id}/deshacer`);
 }
 
 /** Alertas activas, avisos recibidos, ajustes y activos disponibles. */

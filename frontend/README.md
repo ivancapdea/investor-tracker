@@ -7,7 +7,7 @@ Página en React, TypeScript, Vite y Tailwind. La instalación y el uso de la ap
 | Carpeta o archivo | Contenido |
 |---|---|
 | `main.tsx`, `App.tsx` | Arranque, pestañas y carga de la cartera |
-| `features/` | Una carpeta por área: `portfolio` (resumen), `assets` (listas y ficha), `contributions` (aportaciones), `trash` (papelera), `alerts` y `news` |
+| `features/` | Una carpeta por área: `portfolio` (resumen), `assets` (listas y ficha), `contributions` (aportaciones), `transfers` (dónde está cada moneda y traspasos), `trash` (papelera), `alerts` y `news` |
 | `components/` | Piezas comunes: cabecera, tablas, formularios, avisos, la ventana (`Modal.tsx`) y el hueco de los gráficos (`ChartSlot.tsx`) |
 | `services/api.ts` | Llamadas a la API y clave de acceso |
 | `types/api.ts` | Tipos de la API. Los genera `generar_tipos.py`: no se editan a mano |

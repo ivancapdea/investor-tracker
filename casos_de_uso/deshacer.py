@@ -7,7 +7,7 @@ from typing import NamedTuple
 from casos_de_uso.comun import refresh_price
 from database import MovementRow, write_session
 from dominio.decimales import LOSSLESS
-from dominio.errores import NotFound
+from dominio.errores import Conflict, NotFound
 from dominio.libro import Lot, Sale, void
 from services.ledger import load_lot, new_id, record, stamp
 from services.portfolio_service import asset_name
@@ -34,6 +34,8 @@ def forget_sale(portfolio_id: int, sale_id: str) -> None:
     """Quita la venta y también las unidades vendidas: ni la compra ni el beneficio cuentan ya."""
     with write_session(portfolio_id) as session:
         lot, sale = _get_sale(session, sale_id)
+        if sale.carried:
+            raise Conflict("Esta venta carga con parte de la comisión de un traspaso y no se puede borrar sola: deshazla y corrige o elimina su compra.")
         group = new_id()
         undone = void(sale.data, **stamp(), group_id=group)
         with localcontext(LOSSLESS):

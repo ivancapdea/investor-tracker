@@ -55,6 +55,10 @@ class FlowChanged(Message):
     id: str
 
 
+class TransferChanged(Message):
+    id: str
+
+
 class FlowSaved(FlowChanged):
     warning: Optional[str] = Field(description="Algo que revisar, aunque se haya guardado. Ya está dentro de message")
 
@@ -142,6 +146,7 @@ class _Purchase(Response):
     buy_price_eur: Number = Field(description="Precio unitario, sin comisiones")
     buy_date: Optional[str]
     fee_eur: Number
+    added_cost_eur: Number = Field(description="Lo que cuestan además del precio: fee_eur y las unidades perdidas en traspasos")
     prices_updated_at: Optional[str]
     price_stale: bool = Field(description="El precio es antiguo porque no se ha podido actualizar")
     previous_price_eur: Optional[Number] = Field(
@@ -187,6 +192,54 @@ class StablecoinBalance(Response):
     location: Optional[str] = Field(description="Exchange o monedero donde está")
     price_eur: Number
     value_eur: Number
+
+
+class PlaceValue(Response):
+    value_eur: Number
+
+
+class PlacedCoin(Response):
+    """La parte de una criptomoneda que hay en un lugar."""
+
+    asset_key: str
+    asset_name: str
+    amount: Number
+    total_invested_eur: Number
+    gross: Result
+    net: Result
+
+
+class PlacedStablecoin(Response):
+    symbol: StablecoinSymbol
+    amount: Number
+    value_eur: Number
+
+
+class Place(Response):
+    """Exchange o monedero y lo que hay en él."""
+
+    name: Optional[str] = Field(description="null: lo que no se ha indicado dónde está")
+    coins: list[PlacedCoin]
+    stablecoins: list[PlacedStablecoin]
+    gross: PlaceValue = Field(description="Con las monedas estables")
+    net: PlaceValue
+
+
+class Transfer(Response):
+    id: str
+    asset_type: Literal["crypto", "cash"]
+    symbol: str
+    day: str
+    sent: Number
+    received: Number
+    fee: Number = Field(description="Lo que no llegó")
+    fee_eur: Optional[Number] = Field(description="Al precio actual; null sin cotización")
+    origin: Optional[str] = Field(description="null: no se sabía dónde estaba")
+    destination: str
+
+
+class TransfersResponse(Response):
+    transfers: list[Transfer]
 
 
 class RealizedTrade(Response):
@@ -382,6 +435,8 @@ class PortfolioResponse(Response):
     skins: list[SkinInvestment]
     stablecoins: list[StablecoinBalance]
     assets: list[Asset]
+    places: list[Place] = Field(description="De más a menos valor y, al final, lo que está sin ubicar")
+    known_places: list[str] = Field(description="Todos los lugares usados alguna vez, en orden de aparición")
     summary: Summary
     real_return: RealReturnModes
     price_movers: dict[ChangePeriod, PeriodMovers]

@@ -3,6 +3,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, test, vi } from 'vitest';
 import { StablecoinModal } from '../features/assets/StablecoinModal';
 import { FlowForm } from '../features/contributions/FlowForm';
+import { MoveModal, type MoveStart } from '../features/transfers/MoveModal';
+import { PlaceBar } from '../features/transfers/PlaceBar';
+import { TransferRow } from '../features/transfers/TransfersModal';
+import type { MovableCoin } from '../features/transfers/places';
 import type { CashFlow, StablecoinBalance } from '../types/api';
 import { BalanceFields } from './BalanceFields';
 import { AddInvestmentModal } from './AddInvestmentModal';
@@ -12,7 +16,7 @@ import { SellInvestmentModal, type SellableItem } from './SellInvestmentModal';
 vi.mock('../services/api', () => ({})); // aquí no se guarda nada, y pide un navegador
 
 const nothing = () => undefined;
-const purchase = { id: '1', version: 'v1', amount: 7.125, buy_date: '2026-01-02', fee_eur: 0 };
+const purchase = { id: '1', version: 'v1', amount: 7.125, buy_date: '2026-01-02', fee_eur: 0, added_cost_eur: 0 };
 const crypto: EditableItem = { ...purchase, tipo: 'crypto', symbol: 'ADA', buy_price: 0.5, buy_price_eur: 0.4321 };
 const skin: EditableItem = { ...purchase, tipo: 'skin', amount: 3, buy_price: 12, buy_price_eur: 12 };
 const forSale: SellableItem = {
@@ -22,9 +26,13 @@ const forSale: SellableItem = {
   buy_price: 0.5,
   buy_price_eur: 0.4321,
   current_price: 0.6543,
+  places: [
+    { place: 'Ledger', amount: 5.3125 },
+    { place: null, amount: 1.8125 },
+  ],
 };
 
-const add = { isOpen: true, onClose: nothing, onReload: nothing, stablecoins: [], isAnonymized: false };
+const add = { isOpen: true, onClose: nothing, onReload: nothing, stablecoins: [], knownPlaces: [], isAnonymized: false };
 const edit = { onClose: nothing, onReload: nothing, isAnonymized: false };
 const sell = (isAnonymized: boolean) => (
   <SellInvestmentModal item={forSale} stablecoins={[]} onClose={nothing} onReload={nothing} isAnonymized={isAnonymized} />
@@ -48,6 +56,18 @@ const stablecoin = (isAnonymized: boolean, saved: StablecoinBalance | null) => (
   />
 );
 
+const ada: MovableCoin = { type: 'crypto', key: 'ada', symbol: 'ADA', priceEur: 0.5, places: forSale.places! };
+const move = (start: MoveStart, isAnonymized = false, coins = [ada]) => (
+  <MoveModal
+    coins={coins}
+    known={['Ledger', 'KuCoin']}
+    start={start}
+    isAnonymized={isAnonymized}
+    onClose={nothing}
+    onChanged={async () => undefined}
+  />
+);
+
 const windows: [string, ReactElement][] = [
   ['añadir cripto', <AddInvestmentModal {...add} />],
   ['añadir skin', <AddInvestmentModal {...add} preset={{ tipo: 'skin', marketHashName: 'X', wear: '' }} />],
@@ -55,6 +75,8 @@ const windows: [string, ReactElement][] = [
   ['editar skin', <EditInvestmentModal {...edit} item={skin} />],
   ['vender', sell(false)],
   ['moneda estable', stablecoin(false, null)],
+  ['mover', move({ key: 'ada' })],
+  ['indicar dónde está', move({ from: null })],
 ];
 
 const all = (html: string, pattern: RegExp) => [...html.matchAll(pattern)].map((match) => match[1]);
@@ -168,5 +190,51 @@ test('en modo privacidad se tapan los campos ya rellenos hasta entrar en ellos',
       // Empezar en un campo relleno lo destaparía
       expect(field.includes('data-autofocus') && !field.includes('value=""')).toBe(false);
     }
+  }
+});
+
+test('mover propone de dónde y nunca el mismo sitio como destino', () => {
+  const html = renderToStaticMarkup(move({ key: 'ada', from: 'Ledger' }));
+  expect(html).toContain('Mover de cuenta');
+  expect(/<select id="move-to".*?<\/select>/.exec(html)![0]).not.toContain('Ledger');
+  expect(renderToStaticMarkup(move({ key: 'ada', from: null }))).not.toContain('move-received');
+});
+
+test('lo que está sin ubicar se puede indicar de una vez', () => {
+  const both = [ada, { ...ada, key: 'dot', symbol: 'DOT' }];
+  const html = renderToStaticMarkup(move({ from: null }, false, both));
+  expect(html).toContain('Todas las que están sin ubicar (2)');
+  expect(html).not.toContain('move-sent');
+  expect(renderToStaticMarkup(move({ key: 'dot', from: null }, false, both))).toContain('move-sent');
+});
+
+test('en modo privacidad no se enseña cuánto hay en cada sitio', () => {
+  const pieces = (isAnonymized: boolean) =>
+    [
+      move({ key: 'ada' }, isAnonymized),
+      sell(isAnonymized),
+      <PlaceBar places={ada.places} known={['Ledger']} isAnonymized={isAnonymized} />,
+      <TransferRow
+        transfer={{
+          id: 't',
+          asset_type: 'crypto',
+          symbol: 'ADA',
+          day: '2026-01-02',
+          sent: 5.3125,
+          received: 5.25,
+          fee: 0.0625,
+          fee_eur: 0.03,
+          origin: 'Ledger',
+          destination: 'KuCoin',
+        }}
+        isAnonymized={isAnonymized}
+        isBusy={false}
+        onUndo={nothing}
+      />,
+    ].map((piece) => renderToStaticMarkup(piece));
+  for (const html of pieces(false)) expect(html).toContain('5,3125');
+  for (const html of pieces(true)) {
+    expect(html).not.toMatch(/5,3125|0,0625/);
+    expect(html).not.toContain('width:'); // la barra diría la proporción
   }
 });

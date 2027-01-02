@@ -6,6 +6,8 @@ se calculan leyéndolo.
 - sale: una venta de unidades de esa compra.
 - deposit y withdrawal: dinero que entra en las cuentas que sigue la aplicación o que sale de ellas. No es una compra ni
   una venta; su id es también su lot_id.
+- transfer: un traspaso entre cuentas propias; su id es también su lot_id. Con el lot_id de una compra, las unidades de
+  esa compra que se llevó la comisión del traspaso con el que comparte group_id.
 - correction: sustituye todos los datos del movimiento al que apunta. Vale la última.
 - void: anula otro movimiento. Anular una compra la manda a la papelera; anular esa anulación la restaura.
 """
@@ -24,9 +26,9 @@ from dominio.valoracion import percentage
 
 ZERO = Decimal(0)
 FLOW_KINDS = ("deposit", "withdrawal")
-KINDS = ("purchase", "sale", "correction", "void", *FLOW_KINDS)
-# La base ya los admite, para no rehacer la tabla cuando se programen
-RESERVED_KINDS = ("transfer", "swap")
+KINDS = ("purchase", "sale", "correction", "void", *FLOW_KINDS, "transfer")
+# La base ya lo admite, para no rehacer la tabla cuando se programe
+RESERVED_KINDS = ("swap",)
 # De dónde viene o adónde va el dinero: el banco o una tarjeta, una cartera propia que la aplicación no sigue, un pago
 # personal o no se sabe. En una compra o una venta de criptomonedas, vacío es el saldo que ya había en la cuenta
 COUNTERPARTIES = ("bank", "own_wallet", "spending", "unknown")
@@ -57,8 +59,10 @@ class Movement:
     origin: str = "user"
     external_id: Optional[str] = None
     counterparty: Optional[str] = None  # uno de COUNTERPARTIES
-    location: Optional[str] = None  # cuenta en la que entra o de la que sale
+    location: Optional[str] = None  # cuenta en la que entra o de la que sale; en un traspaso, de la que sale
     note: Optional[str] = None
+    destination: Optional[str] = None  # solo en un traspaso: cuenta a la que llega
+    received: Optional[Decimal] = None  # solo en un traspaso: lo que llega de quantity
 
 
 class Result(NamedTuple):
@@ -76,6 +80,7 @@ class Sale:
     data: Movement
     purchase: Movement
     buy_fee: Decimal  # parte de la comisión de compra que le corresponde
+    carried: Decimal  # unidades que se llevó un traspaso anterior y cuyo coste le corresponde
 
     @property
     def id(self) -> str:
@@ -87,9 +92,10 @@ class Sale:
 
     def result(self, current_fx: Decimal) -> Result:
         unit_cost, unit_price = _price_eur(self.purchase, current_fx), _price_eur(self.data, current_fx)
-        cost = unit_cost * self.data.quantity + self.buy_fee
+        added = self.buy_fee + unit_cost * self.carried
+        cost = unit_cost * self.data.quantity + added
         pnl = unit_price * self.data.quantity - self.data.fee_eur - cost
-        return Result(unit_cost, unit_price, self.buy_fee + self.data.fee_eur, pnl, percentage(pnl, cost))
+        return Result(unit_cost, unit_price, added + self.data.fee_eur, pnl, percentage(pnl, cost))
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,8 +105,10 @@ class Lot:
     data: Movement
     version: str  # id de su último movimiento: cambia con cualquier operación sobre ella
     sales: tuple[Sale, ...]
+    spent: tuple[Movement, ...]  # las ventas y lo que se llevaron los traspasos, en el orden en que se guardaron
     amount: Decimal | int
     fee_eur: Decimal
+    carried: Decimal  # unidades que se llevaron los traspasos y cuyo coste pesa sobre las que quedan
     trashed: Optional[Movement]  # la anulación que la tiene en la papelera
 
     @property
@@ -161,14 +169,23 @@ class Lot:
         """Coste unitario, sin comisión."""
         return _price_eur(self.data, current_fx)
 
+    @property
+    def paid_transfer(self) -> bool:
+        """Si un traspaso se llevó como comisión unidades de esta compra."""
+        return any(m.kind == "transfer" for m in self.spent)
+
+    def added_cost_eur(self, current_fx: Decimal) -> Decimal:
+        """Lo que cuestan las unidades que quedan además de su precio: la comisión y las que se perdieron en traspasos."""
+        return self.fee_eur + self.cost_eur(current_fx) * self.carried
+
 
 def read(movements: Iterable[Movement]) -> dict[str, Lot]:
     """Todas las compras del libro por su id, también las de la papelera. movements, en el orden en que se guardaron."""
     state = _resolve(movements)
-    sales = defaultdict(list)
-    for m in state.standing("sale"):
-        sales[m.lot_id].append(m)
-    return {m.id: _lot(m, sales[m.id], state.versions[m.id], state.voids.get(m.id)) for m in state.opened("purchase")}
+    spent = defaultdict(list)
+    for m in state.standing("sale", "transfer"):
+        spent[m.lot_id].append(m)
+    return {m.id: _lot(m, spent[m.id], state.versions[m.id], state.voids.get(m.id)) for m in state.opened("purchase")}
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,6 +213,28 @@ def read_flows(movements: Iterable[Movement]) -> dict[str, CashFlow]:
     """Todas las entradas y salidas de dinero por su id, también las de la papelera."""
     state = _resolve(movements)
     return {m.id: CashFlow(m, state.versions[m.id], state.voids.get(m.id)) for m in state.opened(*FLOW_KINDS)}
+
+
+@dataclass(frozen=True, slots=True)
+class Transfer:
+    """Monedas que pasan de una cuenta propia a otra. Las que no llegan son la comisión."""
+
+    data: Movement
+    undone: Optional[Movement]
+
+    @property
+    def id(self) -> str:
+        return self.data.id
+
+    @property
+    def fee(self) -> Decimal:
+        return LOSSLESS.subtract(self.data.quantity, self.data.received)
+
+
+def read_transfers(movements: Iterable[Movement]) -> dict[str, Transfer]:
+    """Todos los traspasos por su id, también los deshechos."""
+    state = _resolve(movements)
+    return {m.id: Transfer(m, state.voids.get(m.id)) for m in state.opened("transfer") if m.lot_id == m.id}
 
 
 def crossings(lots: Iterable[Lot], flows: Iterable[CashFlow], current_fx: Decimal) -> tuple[list[Crossing], list[Crossing]]:
@@ -231,8 +270,8 @@ class _Resolved(NamedTuple):
         """Los de esos tipos con sus datos actuales, también los anulados."""
         return [self._current(m) for m in self.movements if m.kind in kinds]
 
-    def standing(self, kind: str) -> list[Movement]:
-        return [m for m in self.opened(kind) if m.id not in self.voids]
+    def standing(self, *kinds: str) -> list[Movement]:
+        return [m for m in self.opened(*kinds) if m.id not in self.voids]
 
     def _current(self, m: Movement) -> Movement:
         fixed = self.corrections.get(m.id)
@@ -254,18 +293,26 @@ def _resolve(movements: Iterable[Movement]) -> _Resolved:
     return _Resolved(movements, corrections, voids, versions)
 
 
-def _lot(purchase: Movement, sold: list[Movement], version: str, trashed: Optional[Movement]) -> Lot:
+def _lot(purchase: Movement, spent: list[Movement], version: str, trashed: Optional[Movement]) -> Lot:
+    """spent: sus ventas y las unidades que se llevaron los traspasos, en el orden en que se guardaron."""
     sales = []
     with localcontext(LOSSLESS):
-        gone, taken = ZERO, ZERO
-        for sale in sold:
-            gone += sale.quantity
+        amount, carried, gone, taken = purchase.quantity, ZERO, ZERO, ZERO
+        for m in spent:
+            if m.kind == "transfer":  # se pierden, pero costaron dinero: lo cargan las que quedan
+                amount -= m.quantity
+                carried += m.quantity
+                continue
+            share = exact(carried * m.quantity / amount) if m.quantity < amount else carried
+            amount -= m.quantity
+            carried -= share
+            gone += m.quantity + share
             # Reparto de lo acumulado, no de cada venta: así las partes suman siempre el total
             reached = exact(purchase.fee_eur * gone / purchase.quantity) if gone != purchase.quantity else purchase.fee_eur
-            sales.append(Sale(sale, purchase, reached - taken))
+            sales.append(Sale(m, purchase, reached - taken, share))
             taken = reached
-        amount, fee = purchase.quantity - gone, purchase.fee_eur - taken
-    return Lot(purchase, version, tuple(sales), int(amount) if purchase.asset_type == "skin" else amount, fee, trashed)
+        fee = purchase.fee_eur - taken
+    return Lot(purchase, version, tuple(sales), tuple(spent), int(amount) if purchase.asset_type == "skin" else amount, fee, carried, trashed)
 
 
 def _check_links(movements: list[Movement]) -> None:
@@ -273,24 +320,28 @@ def _check_links(movements: list[Movement]) -> None:
     for m in movements:
         if m.kind not in KINDS:
             raise Invalid(f"El libro tiene un movimiento de un tipo que esta versión no conoce: {m.kind}.")
-        opens = m.kind == "purchase" or m.kind in FLOW_KINDS
+        opens = m.kind == "purchase" or m.kind in FLOW_KINDS or m.kind == "transfer" and m.lot_id == m.id
         if opens:
-            if (m.asset_type == "cash") != (m.kind in FLOW_KINDS):
+            if m.kind != "transfer" and (m.asset_type == "cash") != (m.kind in FLOW_KINDS) or m.asset_type == "skin" and m.kind == "transfer":
                 raise Invalid("El libro tiene un movimiento de un tipo que no corresponde a su activo.")
             opened[m.id, m.asset_type] = m.kind
         origin = opened.get((m.lot_id, m.asset_type))
-        if not origin or opens != (m.lot_id == m.id) or m.kind == "sale" and origin != "purchase":
+        if not origin or opens != (m.lot_id == m.id) or m.kind in ("sale", "transfer") and not opens and origin != "purchase":
             raise Invalid("El libro tiene un movimiento sin su compra.")
         target = known.get((m.lot_id, m.target_id))
-        if m.kind == "void" and not target or m.kind == "correction" and target in (None, "correction", "void"):
+        if m.kind == "void" and not target or m.kind == "correction" and (target in (None, "correction", "void") or origin == "transfer"):
             raise Invalid("El libro corrige o anula un movimiento que no existe.")
         known[m.lot_id, m.id] = m.kind
 
 
-def check(lot: Lot | CashFlow) -> None:
+def check(lot: Lot | CashFlow | Transfer) -> None:
     """Reglas que cumple cualquier compra. Se comprueban con el movimiento nuevo antes de guardarlo."""
     if isinstance(lot, CashFlow):
         return  # sus datos no dependen de otros movimientos
+    if isinstance(lot, Transfer):
+        return _check_transfer(lot)
+    if lot.carried and lot.amount <= 0:
+        raise Invalid("La comisión de un traspaso no puede llevarse todo lo que queda de una compra.")
     if lot.amount < 0:
         raise Invalid("No se pueden vender más unidades de las compradas.")
     if lot.trashed and lot.sales:
@@ -300,6 +351,16 @@ def check(lot: Lot | CashFlow) -> None:
             raise Invalid("Una venta en dólares necesita el cambio de su compra y el suyo: su beneficio no puede variar después.")
         if lot.buy_date and sale.data.operation_on and sale.data.operation_on < lot.buy_date:
             raise Invalid(f"La fecha de compra no puede ser posterior a su venta del {sale.data.operation_on}.")
+
+
+def _check_transfer(transfer: Transfer) -> None:
+    data = transfer.data
+    if not 0 < data.received <= data.quantity:
+        raise Invalid("De un traspaso no puede llegar más de lo que ha salido, ni nada.")
+    if not data.destination or data.destination == data.location:
+        raise Invalid("Un traspaso va de un lugar a otro distinto.")
+    if not data.location and transfer.fee:
+        raise Invalid("Indicar dónde está una moneda no tiene comisión.")
 
 
 def check_disposable(lot: Lot) -> None:
@@ -326,10 +387,14 @@ def whole_purchase(lot: Lot, amount: Decimal, fee_eur: Decimal) -> tuple[Decimal
         return lot.data.quantity, lot.data.fee_eur
     fee_eur = lot.fee_eur if same_fee else fee_eur
     with localcontext(LOSSLESS):
-        sold = lot.data.quantity - lot.amount
+        spent = lot.data.quantity - lot.amount
         amount = lot.amount if same_amount else amount
-        quantity = lot.data.quantity if same_amount else amount + sold
-        return quantity, exact(fee_eur * quantity / amount) if sold else fee_eur
+        quantity = lot.data.quantity if same_amount else amount + spent
+        if not lot.sales:
+            return quantity, fee_eur
+        # De una comisión de 1 € por unidad, lo que no se habrían llevado las ventas
+        left = _lot(replace(lot.data, quantity=quantity, fee_eur=quantity), list(lot.spent), lot.version, None).fee_eur
+        return quantity, exact(fee_eur * quantity / left)
 
 
 class SalesChange(NamedTuple):

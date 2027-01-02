@@ -39,6 +39,8 @@ def edit_purchase(portfolio_id: int, kind: str, lot_id: str, changes: EditarInve
     with write_session(portfolio_id) as session:
         before = get_purchase(session, kind, lot_id, changes.version)
         edited, warning = _edited_coin(before, changes, fx, current_fx) if kind == "crypto" else (_edited_skin(before, changes), None)
+        if before.paid_transfer and asset_key(edited) != asset_key(before):
+            raise Conflict("Un traspaso se llevó parte de esta compra como comisión: deshazlo antes de cambiar la moneda.")
         edited = _edited_units(before, edited, changes)
         if edited == before.data:
             return warning
@@ -79,7 +81,7 @@ def set_buy_dates(portfolio_id: int, changes: FechasCompra) -> DatesSaved:
     return DatesSaved(
         count=len(lots),
         without_rate=sum(lot.buy_fx_estimated for lot in dated),
-        cost_change_eur=sum(((after.cost_eur(current_fx) - before.cost_eur(current_fx)) * before.amount
+        cost_change_eur=sum(((after.cost_eur(current_fx) - before.cost_eur(current_fx)) * (before.amount + before.carried)
                              for before, after in zip(lots, dated)), Decimal(0)),
     )
 

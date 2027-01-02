@@ -1,12 +1,14 @@
 import React, { useRef, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { MoreVertical, ArrowUpRight, Bell, Edit3, Trash2 } from 'lucide-react';
+import { MoreVertical, ArrowLeftRight, ArrowUpRight, Bell, Edit3, Trash2 } from 'lucide-react';
 
 interface InvestmentActionMenuProps {
-  onSell: () => void;
-  onEdit: () => void;
+  /** Vender, editar y eliminar son de una sola compra: no se ofrecen si no se sabe cuál. */
+  onSell?: () => void;
+  onEdit?: () => void;
   onCreateAlert: () => void;
-  onDelete: () => void;
+  onMove?: () => void;
+  onDelete?: () => void;
   itemName: string;
 }
 
@@ -14,6 +16,7 @@ export const InvestmentActionMenu: React.FC<InvestmentActionMenuProps> = ({
   onSell,
   onEdit,
   onCreateAlert,
+  onMove,
   onDelete,
   itemName,
 }) => {
@@ -28,7 +31,7 @@ export const InvestmentActionMenu: React.FC<InvestmentActionMenuProps> = ({
     action();
   };
 
-  const confirmDelete = () => {
+  const confirmDelete = (onDelete: () => void) => {
     if (
       window.confirm(
         `¿Eliminar la compra de "${itemName}"?\n\nDejará de contar en la cartera, como si no se hubiera hecho; no registra una venta. Podrás restaurarla desde la papelera durante 30 días.`
@@ -60,23 +63,38 @@ export const InvestmentActionMenu: React.FC<InvestmentActionMenuProps> = ({
           className="bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl p-1.5 min-w-[160px] z-50 text-xs text-zinc-200 animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0"
         >
           <div className="space-y-1">
-            <button
-              type="button"
-              onClick={() => run(onSell)}
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-emerald-400 hover:text-emerald-300 hover:bg-emerald-950/40 transition-colors"
-            >
-              <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
-              <span>Registrar venta</span>
-            </button>
+            {onSell && (
+              <button
+                type="button"
+                onClick={() => run(onSell)}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-emerald-400 hover:text-emerald-300 hover:bg-emerald-950/40 transition-colors"
+              >
+                <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                <span>Registrar venta</span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => run(onEdit)}
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800/70 transition-colors"
-            >
-              <Edit3 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
-              <span>Editar posición</span>
-            </button>
+            {onMove && (
+              <button
+                type="button"
+                onClick={() => run(onMove)}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800/70 transition-colors"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5 shrink-0 text-sky-400" />
+                <span>Mover de cuenta</span>
+              </button>
+            )}
+
+            {onEdit && (
+              <button
+                type="button"
+                onClick={() => run(onEdit)}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800/70 transition-colors"
+              >
+                <Edit3 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                <span>Editar posición</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -87,16 +105,20 @@ export const InvestmentActionMenu: React.FC<InvestmentActionMenuProps> = ({
               <span>Crear alerta</span>
             </button>
 
-            <div className="h-px bg-zinc-800 my-1" />
+            {onDelete && (
+              <>
+                <div className="h-px bg-zinc-800 my-1" />
 
-            <button
-              type="button"
-              onClick={() => run(confirmDelete)}
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-rose-400 hover:text-rose-300 hover:bg-rose-950/40 transition-colors"
-            >
-              <Trash2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Eliminar</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => run(() => confirmDelete(onDelete))}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-rose-400 hover:text-rose-300 hover:bg-rose-950/40 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Eliminar</span>
+                </button>
+              </>
+            )}
           </div>
         </Popover.Content>
       </Popover.Portal>

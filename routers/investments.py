@@ -19,7 +19,8 @@ from routers.cartera import CurrentPortfolio
 from schemas import NuevaInversion, EditarInversion, FechasCompra, RegistrarVenta
 from services.contributions import build_real_return, flow_name
 from services.exchange import load_rate
-from services.ledger import load_flows, load_lots
+from services.ledger import load_flows, load_lots, load_transfers
+from services.places import build_places
 from services.portfolio_service import (
     asset_name,
     build_active_positions,
@@ -36,7 +37,7 @@ from services.portfolio_view import MIN_SKIN_CHANGE_EUR, build_assets, build_mov
 router = APIRouter(prefix="/api", tags=["Investments"])
 
 # El frontend comprueba esta versión para avisar si el servidor en marcha es antiguo
-API_VERSION = 18
+API_VERSION = 19
 
 # Las correcciones que cambian el beneficio de ventas ya registradas se rechazan hasta que se confirman
 CONFIRM = {status.HTTP_409_CONFLICT: {"model": respuestas.SalesChange}}
@@ -98,6 +99,8 @@ def get_inversiones(portfolio: CurrentPortfolio, force: bool = False, passive: b
             crypto_list, skin_list = build_active_positions(session, fx_rate, references, lots)
             stablecoins = build_stablecoins(session, fx_rate)
             trades = build_closed_sales(session, fx_rate, lots)
+            assets = build_assets(crypto_list, skin_list)
+            places = build_places(session, lots, load_transfers(session), assets, stablecoins)
         summary = build_overview(crypto_list, skin_list, stablecoins, trades)
 
         # Durante un refresco hay precios a medias: el snapshot se guarda al terminar
@@ -111,7 +114,8 @@ def get_inversiones(portfolio: CurrentPortfolio, force: bool = False, passive: b
             "cryptos": crypto_list,
             "skins": skin_list,
             "stablecoins": stablecoins,
-            "assets": build_assets(crypto_list, skin_list),
+            "assets": assets,
+            **places,
             "summary": summary,
             "real_return": build_real_return(lots, flows, summary, trades, stablecoins, fx_rate, date.today()),
             "price_movers": build_movers(crypto_list, skin_list),

@@ -328,7 +328,7 @@ class CopyTests(ContributionsTestCase):
         self.add_flow(note="algo", location="Binance")
         self.add_flow(kind="withdrawal", symbol="USDT", price_currency="USD", counterparty="spending")
         copy, flows = self.client.get("/api/export/json").json(), self.flows()
-        self.assertEqual(copy["format"], 3)
+        self.assertEqual(copy["format"], 4)
         clear_tables(*MODELS[:1])
         r = self.restore(copy)
         self.assertEqual((r.status_code, r.json()["warning"]), (200, None))

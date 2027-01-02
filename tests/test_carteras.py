@@ -81,12 +81,17 @@ class RouteTests(TwoPortfoliosTestCase):
         ids["stable"] = self.client.post("/api/estables", json={"symbol": "USDT", "amount": 7, "location": name}).json()["id"]
         ids["flow"] = self.client.post("/api/aportaciones", json={
             "kind": "deposit", "amount": 100, "counterparty": "bank", "note": name}).json()["id"]
+        ids["transfer"] = self.client.post("/api/traspasos", json=self.transfer(name.lower(), name)).json()["id"]
         ids["alert"] = self.client.post("/api/alertas", json={
             "asset_type": "skin", "asset_key": name, "target_eur": 999}).json()["id"]
         alerts.check_alerts()
         self.client.get("/api/resumen")
         self.wait_idle()
         return ids
+
+    @staticmethod
+    def transfer(key, place):
+        return {"asset_type": "crypto", "asset_key": key, "sent": 2, "received": 2, "destination": place}
 
     def version(self, portfolio_id, item):
         with portfolio_session(portfolio_id) as s:
@@ -138,6 +143,9 @@ class RouteTests(TwoPortfoliosTestCase):
             "POST /api/aportaciones": [("/api/aportaciones", flow, 201)],
             "PUT /api/aportaciones/{flow_id}": [(f"/api/aportaciones/{t['flow']}", {**flow, "version": self.flow_version}, 404)],
             "DELETE /api/aportaciones/{flow_id}": [(f"/api/aportaciones/{t['flow']}?version={self.flow_version}", None, 404)],
+            "GET /api/traspasos": [("/api/traspasos", None, 200)],
+            "POST /api/traspasos": [("/api/traspasos", self.transfer(self.SECRET.lower(), "Otro"), 404)],
+            "POST /api/traspasos/{transfer_id}/deshacer": [(f"/api/traspasos/{t['transfer']}/deshacer", None, 404)],
             "DELETE /api/alertas/{alert_id}": [(f"/api/alertas/{t['alert']}", None, 404)],
             "POST /api/alertas": [("/api/alertas", {"asset_type": "skin", "asset_key": self.SECRET, "target_eur": 5}, 404)],
             "POST /api/inversiones": [("/api/inversiones", {"tipo": "skin", "market_hash_name": "Nueva", **edit}, 201)],

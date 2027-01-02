@@ -35,6 +35,7 @@ try:
     import main
     import proveedores
     import routers.alerts
+    from casos_de_uso.traspasos import move
     from database import (
         DEFAULT_PORTFOLIO, AlertEvent, AppSetting, PortfolioSnapshot, PriceAlert, PriceHistory, StablecoinBalance, write_session,
     )
@@ -42,6 +43,7 @@ try:
     from dominio.libro import Movement
     from proveedores.cliente import Price, Reply
     from proveedores.coingecko import CoinPrice
+    from schemas import NuevoTraspaso
     from services import alerts, ledger, news, news_feeds, portfolio_service, price_series, skin_prices
     from services.news_feeds import Source
 except ImportError as e:
@@ -150,7 +152,25 @@ LOTS = [
     Lot("Glock-18 | Water Elemental (Minimal Wear)", 70, 4),
     Lot("solana", 88, 5.36, 1.08),
 ]
-STABLECOINS = {"USDC": 486.35, "EURC": 312.80}
+# Dónde se compró cada criptomoneda. La que falta está sin ubicar
+PLACES = {
+    "solana": "KuCoin", "uniswap": "KuCoin", "algorand": "KuCoin", "tezos": "KuCoin",
+    "litecoin": "Kraken", "dogecoin": "Kraken", "aave": "Kraken",
+}
+
+
+class Move(NamedTuple):
+    """Un traspaso entre cuentas propias."""
+    key: str
+    day: int
+    sent: float
+    fee: float
+    origin: str
+    destination: str
+
+
+MOVES = [Move("uniswap", 61, 67.6, 0.12, "KuCoin", "Ledger"), Move("solana", 90, 9, 0.01, "KuCoin", "Ledger")]
+STABLECOINS = {"USDC": (486.35, "KuCoin"), "EURC": (312.80, "Kraken")}
 # (tipo, día, cantidad, moneda, origen o destino, nota). Pagan las compras de criptomonedas; las skins se pagan aparte
 CASH = [
     ("deposit", -400, 1500, "EUR", "bank", None),
@@ -176,7 +196,7 @@ def movements(lot: Lot) -> list[Movement]:
 
     name = {"coin_id": lot.key, "symbol": label} if lot.key in COINS else {
         "market_hash_name": lot.key.removesuffix(f" ({label})"), "wear": label}
-    purchase = movement("purchase", purchase_id, lot.day, fee_eur=exact(lot.fee), **name)
+    purchase = movement("purchase", purchase_id, lot.day, fee_eur=exact(lot.fee), location=PLACES.get(lot.key), **name)
     return [purchase] if lot.sold_day == DAYS else [purchase, movement("sale", ledger.new_id(), lot.sold_day)]
 
 
@@ -184,15 +204,16 @@ def cash_movement(kind: str, day: int, amount: float, symbol: str, counterparty:
     new_id = ledger.new_id()
     in_usd = dict(currency="USD", fx_rate=exact(FX_RATE), fx_source="historical") if symbol != "EUR" else dict(currency="EUR")
     return Movement(id=new_id, kind=kind, lot_id=new_id, recorded_at=day_of(day), operation_on=f"{day_of(day):%Y-%m-%d}", asset_type="cash",
-                    symbol=symbol, quantity=exact(amount), unit_price=exact(1), counterparty=counterparty, location="Exchange de ejemplo",
+                    symbol=symbol, quantity=exact(amount), unit_price=exact(1), counterparty=counterparty, location="Kraken",
                     note=note, **in_usd)
 
 
 def snapshot(index: int) -> PortfolioSnapshot:
     """Valor de la cartera ese día, sumado como en compute_portfolio_metrics."""
     held = [lot for lot in LOTS if lot.day <= index < lot.sold_day]
-    stable = sum(round(amount * (FX_RATE if symbol == "USDC" else 1), 2) for symbol, amount in STABLECOINS.items())
+    stable = sum(round(amount * (FX_RATE if symbol == "USDC" else 1), 2) for symbol, (amount, _) in STABLECOINS.items())
     crypto = stable + sum(PRICES[lot.key][index] * lot.amount for lot in held if lot.key in COINS)
+    crypto -= sum(PRICES[m.key][index] * m.fee for m in MOVES if m.day <= index)
     skins = sum(PRICES[lot.key][index] * lot.amount for lot in held if lot.key in SKINS)
     total, intraday = crypto + skins, random.Random(index)
     return PortfolioSnapshot(
@@ -220,7 +241,7 @@ def fill_database() -> None:
     reached = next(i for i in range(105, DAYS) if sol[i] >= 150)
     with write_session(DEFAULT_PORTFOLIO) as session:
         session.add(AppSetting(key="usd_eur_rate", value=str(FX_RATE), updated_at=STARTED.replace(tzinfo=None)))
-        session.add_all(StablecoinBalance(symbol=symbol, amount=amount) for symbol, amount in STABLECOINS.items())
+        session.add_all(StablecoinBalance(symbol=symbol, amount=amount, location=place) for symbol, (amount, place) in STABLECOINS.items())
         for lot in LOTS:
             ledger.record(session, *movements(lot))
         for moved in CASH:
@@ -236,6 +257,9 @@ def fill_database() -> None:
     # Los precios actuales los guarda la propia aplicación, ya con las funciones de replace_network
     portfolio_service.refresh_crypto_prices(force=True)
     portfolio_service.refresh_skin_prices(force=True)
+    for m in MOVES:
+        move(DEFAULT_PORTFOLIO, NuevoTraspaso(asset_type="crypto", asset_key=m.key, sent=m.sent, received=round(m.sent - m.fee, 8),
+                                              origin=m.origin, destination=m.destination, day=f"{day_of(m.day):%Y-%m-%d}"))
 
 
 # ---------------------------------------------------------------- noticias inventadas

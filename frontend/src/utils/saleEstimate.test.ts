@@ -5,7 +5,7 @@ import { estimateSale } from './saleEstimate';
 /** Los mismos casos que tests/test_valoracion.py: lo estimado debe ser lo que se guarda. */
 test.each(cases)('$caso', ({ tipo, amount, buy_price_eur, fee_eur, usd_eur_rate, ...sale }) => {
   const estimate = estimateSale(
-    { tipo: tipo as 'crypto' | 'skin', amount, buy_price_eur, fee_eur },
+    { tipo: tipo as 'crypto' | 'skin', amount, buy_price_eur, added_cost_eur: fee_eur },
     { amount: sale.sold, price: sale.price, feeEur: sale.sell_fee_eur },
     usd_eur_rate
   );

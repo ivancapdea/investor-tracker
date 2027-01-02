@@ -1,5 +1,5 @@
 import { Fragment, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, Layers, Scale, Search, ShieldAlert, type LucideIcon } from 'lucide-react';
+import { ChevronDown, ChevronRight, Layers, MapPin, Scale, Search, ShieldAlert, type LucideIcon } from 'lucide-react';
 import type { Asset, Figures, Totals } from '../types/api';
 import type { ValuationMode } from '../types/investments';
 import { compareSortableValues, toggleSortState, type SortState } from '../utils/sorting';
@@ -79,7 +79,23 @@ interface AssetTableProps<Item extends AssetItem, Label extends AssetLabel<Item>
   onSell: (item: Item) => void;
   onCreateAlert: (item: Item) => void;
   onDelete: (item: Item) => void;
+  onMove?: (item: Item) => void;
+  /** Los mismos activos repartidos por el sitio donde están, para la vista Por lugar. */
+  places?: PlaceGroup<Item>[];
+  /** Junto al selector de vistas. */
+  viewAction?: ReactNode;
 }
+
+interface PlaceGroup<Item> {
+  key: string;
+  header: ReactNode;
+  /** La parte de cada activo que hay allí. */
+  items: Item[];
+  /** La compra a la que corresponde cada parte; null si son varias. */
+  purchaseOf: (item: Item) => Item | null;
+}
+
+type View = 'single' | 'dca' | 'place';
 
 const ACCENTS = {
   amber: {
@@ -99,6 +115,12 @@ const ACCENTS = {
     focus: 'focus:border-purple-500/50',
   },
 };
+
+const VIEWS: { id: View; label: string; title: string; icon?: LucideIcon }[] = [
+  { id: 'single', label: 'Individual', title: 'Cada compra por separado' },
+  { id: 'dca', label: 'DCA', title: 'Las compras de cada activo juntas, con su precio medio', icon: Layers },
+  { id: 'place', label: 'Por lugar', title: 'Lo que hay en cada exchange o monedero', icon: MapPin },
+];
 
 const CELL = 'px-2 xl:px-3 first:pl-4';
 // Fija a la derecha: su fondo opaco debe coincidir siempre con el de la fila
@@ -133,10 +155,15 @@ export function AssetTable<Item extends AssetItem, Label extends AssetLabel<Item
   onSell,
   onCreateAlert,
   onDelete,
+  onMove,
+  places,
+  viewAction,
 }: AssetTableProps<Item, Label>) {
   type Row = AssetRow<Label>;
   const [searchTerm, setSearchTerm] = useState('');
-  const [isGrouped, setIsGrouped] = useState(false);
+  const [view, setView] = useState<View>('single');
+  const isGrouped = view === 'dca';
+  const isByPlace = view === 'place' && places !== undefined;
   const [sortState, setSortState] = useState<SortState<string> | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
@@ -202,6 +229,7 @@ export function AssetTable<Item extends AssetItem, Label extends AssetLabel<Item
   };
 
   const visibleKeys = new Set(visible.map((item) => item.asset_key));
+  const rowOf = (item: Item) => ({ key: item.id, row: buildRow([item], null) });
   const rows = isGrouped
     ? assets
         .filter((asset) => visibleKeys.has(asset.asset_key))
@@ -209,7 +237,11 @@ export function AssetTable<Item extends AssetItem, Label extends AssetLabel<Item
           const lots = items.filter((item) => item.asset_key === asset.asset_key);
           return { key: asset.asset_key, row: buildRow(lots, asset) };
         })
-    : visible.map((item) => ({ key: item.id, row: buildRow([item], null) }));
+    : visible.map(rowOf);
+  // Al buscar, solo los lugares en los que hay algo de lo buscado
+  const groups = (places ?? [])
+    .map((place) => ({ ...place, rows: place.items.filter((item) => visibleKeys.has(item.asset_key)).map(rowOf) }))
+    .filter((place) => place.rows.length > 0 || !term);
 
   if (sortState) {
     const sortValue =
@@ -217,9 +249,11 @@ export function AssetTable<Item extends AssetItem, Label extends AssetLabel<Item
         ? (row: Row) => row.name
         : columns.find((column) => column.id === sortState.key)?.sortValue;
     if (sortValue) {
-      rows.sort((a, b) =>
-        compareSortableValues(sortValue(a.row), sortValue(b.row), sortState.direction)
-      );
+      for (const list of [rows, ...groups.map((group) => group.rows)]) {
+        list.sort((a, b) =>
+          compareSortableValues(sortValue(a.row), sortValue(b.row), sortState.direction)
+        );
+      }
     }
   }
 
@@ -229,14 +263,41 @@ export function AssetTable<Item extends AssetItem, Label extends AssetLabel<Item
   const toggleExpanded = (key: string) =>
     setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
 
-  const actionMenu = (item: Item, label: string) => (
+  /** purchase: la compra que se vende, edita o elimina; null si la fila junta varias. */
+  const actionMenu = (item: Item, label: string, purchase: Item | null = item) => (
     <InvestmentActionMenu
       itemName={label}
-      onSell={() => onSell(item)}
-      onEdit={() => onEdit(item)}
+      onSell={purchase ? () => onSell(purchase) : undefined}
+      onEdit={purchase ? () => onEdit(purchase) : undefined}
       onCreateAlert={() => onCreateAlert(item)}
-      onDelete={() => onDelete(item)}
+      onMove={onMove && (() => onMove(item))}
+      onDelete={purchase ? () => onDelete(purchase) : undefined}
     />
+  );
+
+  const assetCell = (row: Row, badge?: ReactNode) => (
+    <div className="flex items-center gap-2.5">
+      <div
+        className={`w-8 h-8 rounded-full bg-zinc-800 border border-zinc-700/60 flex items-center justify-center font-bold text-2xs shrink-0 ${colors.avatar}`}
+      >
+        {row.avatar}
+      </div>
+      <div className="min-w-0">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onOpen(row.items[0])}
+            title={`${row.name}: ver su ficha`}
+            className="font-bold text-zinc-100 text-left truncate max-w-[180px] xl:max-w-[220px] hover:underline underline-offset-4 decoration-zinc-500 cursor-pointer"
+          >
+            {row.name}
+          </button>
+          <StalePriceMark items={row.items} />
+          {badge}
+        </div>
+        <div className="text-2xs text-zinc-500 whitespace-nowrap">{row.subtitle}</div>
+      </div>
+    </div>
   );
 
   return (
@@ -265,7 +326,7 @@ export function AssetTable<Item extends AssetItem, Label extends AssetLabel<Item
                 </span>
               )}
             </div>
-            <p className="text-xs text-zinc-400 tabular-nums">
+            <p className="text-xs text-zinc-400 tabular-nums xl:whitespace-nowrap">
               {items.length} {items.length === 1 ? 'posición' : 'posiciones'}
               {isGrouped && ` (${rows.length} activos)`} • Inversión:{' '}
               <span className={`font-semibold text-zinc-200 ${mask}`}>
@@ -284,38 +345,38 @@ export function AssetTable<Item extends AssetItem, Label extends AssetLabel<Item
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 xl:min-w-0">
           {actions}
-          <div
-            className="inline-flex items-center p-0.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs font-medium self-start sm:self-auto"
-            title="Alterna entre posiciones sueltas o agrupadas por activo con su precio medio ponderado (DCA)"
-          >
-            <button
-              type="button"
-              aria-pressed={!isGrouped}
-              onClick={() => setIsGrouped(false)}
-              className={`px-2.5 py-1.5 rounded-md transition-colors cursor-pointer ${
-                isGrouped
-                  ? 'text-zinc-400 hover:text-zinc-200'
-                  : 'bg-zinc-800 text-zinc-100 font-semibold'
-              }`}
+          <div className="flex items-center gap-1.5">
+            <div
+              role="group"
+              aria-label="Cómo se agrupan"
+              className="inline-flex items-center p-0.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs font-medium"
             >
-              Individual
-            </button>
-            <button
-              type="button"
-              aria-pressed={isGrouped}
-              onClick={() => setIsGrouped(true)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md whitespace-nowrap transition-colors cursor-pointer ${
-                isGrouped ? colors.toggle : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              Agrupar DCA
-            </button>
+              {VIEWS.filter(({ id }) => id !== 'place' || places).map(({ id, label, title, icon: ViewIcon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  title={title}
+                  aria-pressed={view === id}
+                  onClick={() => setView(id)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                    view !== id
+                      ? 'text-zinc-400 hover:text-zinc-200'
+                      : id === 'single'
+                        ? 'bg-zinc-800 text-zinc-100 font-semibold'
+                        : colors.toggle
+                  }`}
+                >
+                  {ViewIcon && <ViewIcon className="w-3.5 h-3.5" />}
+                  {label}
+                </button>
+              ))}
+            </div>
+            {viewAction}
           </div>
 
-          <div className="relative sm:min-w-[280px]">
+          <div className="relative sm:min-w-[280px] xl:min-w-0 xl:w-[280px] xl:shrink">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
             <input
               type="search"
@@ -371,7 +432,7 @@ export function AssetTable<Item extends AssetItem, Label extends AssetLabel<Item
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-800/60">
-            {rows.length === 0 && (
+            {(isByPlace ? groups : rows).length === 0 && (
               <tr>
                 <td colSpan={columns.length + 2} className="py-12 text-center text-zinc-500 text-xs">
                   {term
@@ -381,7 +442,31 @@ export function AssetTable<Item extends AssetItem, Label extends AssetLabel<Item
               </tr>
             )}
 
-            {rows.map(({ key, row }) => {
+            {isByPlace &&
+              groups.map((group) => (
+                <Fragment key={group.key}>
+                  <tr className="bg-surface-inset">
+                    <th scope="rowgroup" colSpan={columns.length + 2} className="px-4 py-2.5 font-normal">
+                      {group.header}
+                    </th>
+                  </tr>
+                  {group.rows.map(({ key, row }) => (
+                    <tr key={key} className="group hover:bg-surface-hover transition-colors">
+                      <td className={`py-3 ${CELL}`}>{assetCell(row)}</td>
+                      {columns.map((column) => (
+                        <td key={column.id} className={`py-3 text-right whitespace-nowrap ${CELL}`}>
+                          {column.render(row)}
+                        </td>
+                      ))}
+                      <td className={`${ACTION_CELL} bg-surface group-hover:bg-surface-hover`}>
+                        {actionMenu(row.items[0], row.name, group.purchaseOf(row.items[0]))}
+                      </td>
+                    </tr>
+                  ))}
+                </Fragment>
+              ))}
+
+            {!isByPlace && rows.map(({ key, row }) => {
               const isMulti = row.items.length > 1;
               const isExpanded = isMulti && !!expanded[key];
               const Chevron = isExpanded ? ChevronDown : ChevronRight;
@@ -390,38 +475,20 @@ export function AssetTable<Item extends AssetItem, Label extends AssetLabel<Item
                 <Fragment key={key}>
                   <tr className="group hover:bg-surface-hover transition-colors">
                     <td className={`py-3 ${CELL}`}>
-                      <div className="flex items-center gap-2.5">
-                        <div
-                          className={`w-8 h-8 rounded-full bg-zinc-800 border border-zinc-700/60 flex items-center justify-center font-bold text-2xs shrink-0 ${colors.avatar}`}
-                        >
-                          {row.avatar}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => onOpen(row.items[0])}
-                              title={`${row.name}: ver su ficha`}
-                              className="font-bold text-zinc-100 text-left truncate max-w-[180px] xl:max-w-[220px] hover:underline underline-offset-4 decoration-zinc-500 cursor-pointer"
-                            >
-                              {row.name}
-                            </button>
-                            <StalePriceMark items={row.items} />
-                            {isMulti && (
-                              <button
-                                type="button"
-                                aria-expanded={isExpanded}
-                                onClick={() => toggleExpanded(key)}
-                                className={`inline-flex items-center gap-1 px-1.5 rounded-md text-2xs font-semibold border whitespace-nowrap cursor-pointer ${colors.badge}`}
-                              >
-                                {row.items.length} lotes
-                                <Chevron className="w-3 h-3" />
-                              </button>
-                            )}
-                          </div>
-                          <div className="text-2xs text-zinc-500 whitespace-nowrap">{row.subtitle}</div>
-                        </div>
-                      </div>
+                      {assetCell(
+                        row,
+                        isMulti && (
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            onClick={() => toggleExpanded(key)}
+                            className={`inline-flex items-center gap-1 px-1.5 rounded-md text-2xs font-semibold border whitespace-nowrap cursor-pointer ${colors.badge}`}
+                          >
+                            {row.items.length} lotes
+                            <Chevron className="w-3 h-3" />
+                          </button>
+                        )
+                      )}
                     </td>
                     {columns.map((column) => (
                       <td key={column.id} className={`py-3 text-right whitespace-nowrap ${CELL}`}>

@@ -234,6 +234,8 @@ class MovementRow(Private, Base):
     counterparty = Column(String, nullable=True)
     location = Column(String, nullable=True)
     note = Column(String, nullable=True)
+    destination = Column(String, nullable=True)
+    received = Column(Exact, nullable=True)
 
 
 class Quote(Base):

@@ -1,5 +1,6 @@
 """Registrar una compra."""
 
+from dataclasses import replace
 from typing import NamedTuple, Optional
 
 from casos_de_uso.comun import fx_rate_for, fx_warning, refresh_price
@@ -10,6 +11,7 @@ from dominio.errores import MissingData
 from dominio.libro import Movement
 from schemas import NuevaInversion
 from services.ledger import record, stamp
+from services.places import spelled
 
 
 class Registered(NamedTuple):
@@ -25,7 +27,7 @@ def register_purchase(portfolio_id: int, item: NuevaInversion) -> Registered:
         operation_on=item.buy_date.isoformat() if item.buy_date else None,
     )
     with write_session(portfolio_id) as session:
-        lot = record(session, purchase)
+        lot = record(session, replace(purchase, location=spelled(session, item.location)))
         if item.balance:
             spend(session, item.balance)
     refresh_price(lot)

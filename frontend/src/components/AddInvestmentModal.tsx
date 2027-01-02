@@ -13,6 +13,8 @@ import { createInversion, getErrorMessage } from '../services/api';
 import { explainNumber, formatPrice, parseNumber, parseOptionalNumber, parseUnits, todayIso } from '../utils/formatters';
 import { useBalanceChoice } from '../utils/useBalanceChoice';
 import { useDelayedClose } from '../utils/useDelayedClose';
+import { PlaceField } from '../features/transfers/PlaceField';
+import { usePlaceField } from '../features/transfers/usePlaceField';
 import type { NuevaInversion, StablecoinBalance } from '../types/api';
 
 /** Activo con el que se abre el formulario, para añadir otra compra. */
@@ -28,6 +30,8 @@ interface AddInvestmentModalProps {
   usdEurRate?: number;
   /** Saldos con los que se puede pagar. */
   stablecoins: StablecoinBalance[];
+  /** Lugares en los que ya hay algo, para no volver a escribirlos. */
+  knownPlaces: string[];
   isAnonymized: boolean;
 }
 
@@ -67,6 +71,7 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
   onReload,
   usdEurRate,
   stablecoins,
+  knownPlaces,
   isAnonymized,
 }) => {
   const cryptoPreset = preset?.tipo === 'crypto' ? preset : null;
@@ -88,6 +93,10 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
     cryptoCost > 0 ? cryptoCost : null,
     usdEurRate ?? 0
   );
+
+  // Lo comprado con un saldo suele quedarse donde estaba ese saldo
+  const payer = stablecoins.find((coin) => payment === 'balance' && String(coin.id) === balanceChoice.fields.target);
+  const placeField = usePlaceField(knownPlaces, payer?.location ?? '', 'Sin indicar');
 
   // Campos CS Skin
   const [marketHashName, setMarketHashName] = useState(skinPreset?.marketHashName ?? '');
@@ -113,6 +122,7 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
     setCryptoBuyPriceEur('');
     setPayment('');
     balanceChoice.reset();
+    placeField.reset();
     setMarketHashName('');
     setWear('Field-Tested');
     setFloatValue('');
@@ -180,13 +190,17 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
         return;
       }
 
+      if (placeField.isMissing) {
+        setErrorMessage('Escribe el nombre del lugar en el que guardas la compra.');
+        return;
+      }
       if (!payment) {
         setErrorMessage('Indica con qué pagaste la compra.');
         return;
       }
-      const payer = payment === 'balance' ? balanceChoice.read() : { balance: undefined };
-      if ('error' in payer) {
-        setErrorMessage(payer.error);
+      const paid = payment === 'balance' ? balanceChoice.read() : { balance: undefined };
+      if ('error' in paid) {
+        setErrorMessage(paid.error);
         return;
       }
 
@@ -199,7 +213,8 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
         buy_price: priceEurNum,
         buy_currency: 'EUR',
         new_money: payment === 'new',
-        balance: payer.balance as NuevaInversion['balance'],
+        location: placeField.place,
+        balance: paid.balance as NuevaInversion['balance'],
         ...common,
       };
 
@@ -563,6 +578,12 @@ export const AddInvestmentModal: React.FC<AddInvestmentModalProps> = ({
               <BalanceFields id="add-balance" isAnonymized={isAnonymized} {...balanceChoice.fields} />
             )}
           </ChoiceField>
+        )}
+
+        {assetType === 'crypto' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <PlaceField id="add-place" label="¿Dónde queda guardada?" {...placeField.fields} />
+          </div>
         )}
 
         {/* Botones de Acción */}

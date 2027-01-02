@@ -33,6 +33,7 @@ from routers.contributions import router as contributions_router
 from routers.investments import router as investments_router
 from routers.portfolio import router as portfolio_router
 from routers.stablecoins import router as stablecoins_router
+from routers.transfers import router as transfers_router
 from routers.history import router as history_router
 from routers.news import router as news_router
 from routers.exports import router as exports_router
@@ -141,6 +142,7 @@ app.include_router(investments_router)
 app.include_router(portfolio_router)
 app.include_router(stablecoins_router)
 app.include_router(contributions_router)
+app.include_router(transfers_router)
 app.include_router(alerts_router)
 app.include_router(history_router)
 app.include_router(news_router)

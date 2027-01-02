@@ -511,6 +511,11 @@ def _coin_price(quote: Quote, fx_rate: Decimal) -> tuple[Decimal, Decimal]:
     return price_usd, quote.price_eur or price_usd * fx_rate
 
 
+def coin_price_eur(quote: Quote, fx_rate: Decimal) -> Decimal:
+    """0 sin cotización."""
+    return _coin_price(quote, fx_rate)[1]
+
+
 def _skin_price(quote: Quote) -> tuple[Decimal, str]:
     """Precio de valoración y mercado del que sale."""
     return pick_skin_price(
@@ -520,7 +525,7 @@ def _skin_price(quote: Quote) -> tuple[Decimal, str]:
 
 
 def _valuation(lot: Lot, price: Decimal, fx_rate: Decimal) -> Valuation:
-    return value_position(price, lot.cost_eur(fx_rate), lot.amount, lot.fee_eur)
+    return value_position(price, lot.cost_eur(fx_rate), lot.amount, lot.added_cost_eur(fx_rate))
 
 
 def _valuations(lot: Lot, price: Decimal, market: str, fx_rate: Decimal, price_usd: Optional[Decimal] = None) -> dict:
@@ -561,7 +566,7 @@ def build_active_positions(session, fx_rate: Decimal, references: SkinReferences
     for lot, quote in load_holdings(session, lots):
         buy_eur = lot.cost_eur(fx_rate)
         common = {"id": lot.id, "version": lot.version, "amount": lot.amount, "buy_price_eur": buy_eur, "buy_date": lot.buy_date,
-                  "fee_eur": lot.fee_eur, "prices_updated_at": iso_utc(quote.updated_at)}
+                  "fee_eur": lot.fee_eur, "added_cost_eur": lot.added_cost_eur(fx_rate), "prices_updated_at": iso_utc(quote.updated_at)}
         if lot.asset_type == "crypto":
             price_usd, price_eur = _coin_price(quote, fx_rate)
             changes = _crypto_changes(quote)

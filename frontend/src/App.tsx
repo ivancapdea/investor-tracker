@@ -17,6 +17,7 @@ import { AlertsButton } from './features/alerts/AlertsButton';
 import { AlertsPanel } from './features/alerts/AlertsPanel';
 import { useAlerts } from './features/alerts/useAlerts';
 import { ContributionsModal } from './features/contributions/ContributionsModal';
+import { movableCoins } from './features/transfers/places';
 import { HighlightsCard } from './features/news/HighlightsCard';
 import { NewsPage } from './features/news/NewsPage';
 import { useNews } from './features/news/useNews';
@@ -241,7 +242,8 @@ function App() {
     });
   }, []);
 
-  const handleSellCrypto = useCallback((c: CryptoInvestment) => {
+  const coins = useMemo(() => (data ? movableCoins(data) : []), [data]);
+  const handleSellCrypto = useCallback((c: CryptoInvestment, place?: string | null) => {
     setSellingItem({
       id: c.id,
       version: c.version,
@@ -253,9 +255,11 @@ function App() {
       buy_price_eur: c.buy_price_eur,
       current_price: c.gross.price_usd,
       buy_date: c.buy_date,
-      fee_eur: c.fee_eur,
+      added_cost_eur: c.added_cost_eur,
+      places: coins.find((coin) => coin.type === 'crypto' && coin.key === c.asset_key)?.places,
+      place,
     });
-  }, []);
+  }, [coins]);
 
   const handleDeleteCrypto = useCallback(
     async (c: CryptoInvestment) => {
@@ -299,7 +303,7 @@ function App() {
       buy_price_eur: s.buy_price_eur,
       current_price: s.gross.price_eur,
       buy_date: s.buy_date,
-      fee_eur: s.fee_eur,
+      added_cost_eur: s.added_cost_eur,
     });
   }, []);
 
@@ -456,7 +460,7 @@ function App() {
               setAddPreset({ tipo: 'crypto', symbol: c.symbol, coinId: c.coin_id })
             }
             onEdit={handleEditCrypto}
-            onSell={handleSellCrypto}
+            onSell={(c) => handleSellCrypto(c)}
             onDelete={handleDeleteCrypto}
             {...assetPageProps}
           />
@@ -508,6 +512,9 @@ function App() {
                 totals={data.summary[valuationMode].coins}
                 stablecoins={data.stablecoins}
                 stablecoinsEur={data.summary.stablecoins_eur}
+                coins={coins}
+                places={data.places}
+                knownPlaces={data.known_places}
                 trash={data.trash.filter((t) => t.asset_type === 'crypto')}
                 isAnonymized={isAnonymized}
                 valuationMode={valuationMode}
@@ -548,6 +555,7 @@ function App() {
         onReload={() => handleRefresh()}
         usdEurRate={data?.usd_eur_rate}
         stablecoins={data?.stablecoins ?? []}
+        knownPlaces={data?.known_places ?? []}
         isAnonymized={isAnonymized}
       />
       {addPreset && (
@@ -558,6 +566,7 @@ function App() {
           onReload={() => handleRefresh()}
           usdEurRate={data?.usd_eur_rate}
           stablecoins={data?.stablecoins ?? []}
+          knownPlaces={data?.known_places ?? []}
           isAnonymized={isAnonymized}
         />
       )}

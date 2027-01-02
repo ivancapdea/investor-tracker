@@ -57,7 +57,7 @@ PRIVATE = ("stablecoin_balances", "price_alerts", "alert_events", "portfolio_sna
 REPLACED = ("crypto_investments", "skin_investments", "realized_trades")
 
 # Las que Movement ha ganado después: las crean las migraciones siguientes
-LATER = {"counterparty", "location", "note"}
+LATER = {"counterparty", "location", "note", "destination", "received"}
 
 DATES = {"prices_updated_at", "sold_at"}
 NUMBERS = {"amount", "buy_price", "paid_price_eur", "buy_fx_rate", "fee_eur", "last_price_usd", "last_price_eur", "last_csfloat_price",

@@ -7,7 +7,8 @@ from uuid import uuid4
 
 from database import MovementRow, Quote, unlocked_ledger
 from dominio.activos import AssetKey, asset_key
-from dominio.libro import CashFlow, Lot, Movement, Sale, check, read, read_flows
+from dominio.errores import Invalid
+from dominio.libro import CashFlow, Lot, Movement, Sale, Transfer, check, read, read_flows, read_transfers
 
 _COLUMNS = [getattr(MovementRow, field.name) for field in fields(Movement)]
 
@@ -47,6 +48,15 @@ def load_flow(session, flow_id: str) -> Optional[CashFlow]:
     return read_flows(load_movements(session, flow_id)).get(flow_id)
 
 
+def load_transfers(session) -> list[Transfer]:
+    """Todos los traspasos entre cuentas, en el orden en que se registraron. Incluye los deshechos."""
+    return list(read_transfers(load_movements(session)).values())
+
+
+def load_transfer(session, transfer_id: str) -> Optional[Transfer]:
+    return read_transfers(load_movements(session, transfer_id)).get(transfer_id)
+
+
 def held(lots: Iterable[Lot]) -> list[Lot]:
     return [lot for lot in lots if lot.amount and not lot.trashed]
 
@@ -66,17 +76,17 @@ def sold_at(sale: Sale) -> Optional[datetime]:
     return datetime.fromisoformat(f"{data.operation_on}T12:00:00")
 
 
-def preview(session, *movements: Movement) -> Lot | CashFlow:
-    """Cómo quedaría una compra, o una entrada o salida de dinero, con esos movimientos. Rechaza los que incumplen las reglas."""
+def preview(session, *movements: Movement) -> Lot | CashFlow | Transfer:
+    """Cómo quedaría una compra, un traspaso o una entrada o salida de dinero con esos movimientos. Rechaza los que incumplen las reglas."""
     lot_id = movements[0].lot_id
     every = [*load_movements(session, lot_id), *movements]
-    lot = (read_flows(every) if movements[0].asset_type == "cash" else read(every))[lot_id]
+    lot = {**read(every), **read_flows(every), **read_transfers(every)}[lot_id]
     check(lot)
     return lot
 
 
-def record(session, *movements: Movement) -> Lot | CashFlow:
-    """Guarda movimientos de una misma compra, o de una misma entrada o salida, y devuelve cómo queda. Dentro de write_session."""
+def record(session, *movements: Movement) -> Lot | CashFlow | Transfer:
+    """Guarda movimientos de una misma compra, traspaso, entrada o salida, y devuelve cómo queda. Dentro de write_session."""
     lot = preview(session, *movements)
     _add(session, movements)
     return lot
@@ -84,8 +94,11 @@ def record(session, *movements: Movement) -> Lot | CashFlow:
 
 def replace_ledger(session, movements: list[Movement]) -> None:
     """Sustituye el libro entero de la cartera por el de una copia."""
-    for lot in read(movements).values():
-        check(lot)
+    transfers = read_transfers(movements)
+    for entry in (*read(movements).values(), *transfers.values()):
+        check(entry)
+    if any(m.kind == "transfer" and m.id not in transfers and m.group_id not in transfers for m in movements):
+        raise Invalid("El libro tiene la comisión de un traspaso que no está.")
     with unlocked_ledger(session):
         session.query(MovementRow).delete()
         _add(session, movements)

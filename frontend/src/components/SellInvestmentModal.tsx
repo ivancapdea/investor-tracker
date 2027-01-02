@@ -30,6 +30,7 @@ import {
 import { estimateSale } from '../utils/saleEstimate';
 import { useBalanceChoice } from '../utils/useBalanceChoice';
 import { useDelayedClose } from '../utils/useDelayedClose';
+import { placeName, proposedPlace, takesFromElsewhere, type PlacedAmount } from '../features/transfers/places';
 import type { RegistrarVenta, StablecoinBalance } from '../types/api';
 
 const INCOMES = [
@@ -48,7 +49,10 @@ export interface SellableItem {
   buy_price_eur: number; // Coste base unitario en EUR
   current_price: number; // USD para crypto, EUR para skins
   buy_date: string | null;
-  fee_eur: number; // Comisión de compra pendiente de imputar
+  added_cost_eur: number; // Comisiones de compra y de traspasos pendientes de imputar
+  /** Dónde está la moneda, si se sabe, y de dónde se ha pedido vender. */
+  places?: PlacedAmount[];
+  place?: string | null;
 }
 
 interface SellInvestmentModalProps {
@@ -99,6 +103,10 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
     );
     return { parsedAmount, parsedPrice, sellFee, ...estimate };
   }, [item, amountSold, sellPrice, feeEur, usdEurRate]);
+
+  const places = item.places ?? [];
+  const [chosenPlace, setChosenPlace] = useState<string | null | undefined>(item.place);
+  const place = chosenPlace === undefined ? proposedPlace(places, parseNumber(amountSold)) : chosenPlace;
 
   const [income, setIncome] = useState<'balance' | 'bank' | ''>('');
   const received = preview ? preview.receivedEur - preview.sellFee : 0;
@@ -163,6 +171,7 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
       fee_eur: preview.sellFee,
       to_bank: income === 'bank',
       balance: collected.balance,
+      location: place,
     };
 
     setIsSubmitting(true);
@@ -257,6 +266,30 @@ export const SellInvestmentModal: React.FC<SellInvestmentModalProps> = ({
             className={`field ${privateField}`}
           />
         </div>
+
+        {places.length > 1 && (
+          <div>
+            <label htmlFor="sell-place" className="field-label">
+              ¿De dónde sale?
+            </label>
+            <select
+              id="sell-place"
+              className="field cursor-pointer"
+              value={place ?? ''}
+              onChange={(e) => setChosenPlace(e.target.value || null)}
+            >
+              {!places.some((p) => p.place === null) && <option value="">Sin indicar</option>}
+              {places.map(({ place: name, amount }) => (
+                <option key={name} value={name ?? ''}>
+                  {placeName(name)} · {formatMaskedAmount(amount, isAnonymized, 6)}
+                </option>
+              ))}
+            </select>
+            {takesFromElsewhere(places, place, parseNumber(amountSold)) && (
+              <p className="mt-1.5 text-xs text-zinc-400">Lo que falte ahí se descontará de donde más haya.</p>
+            )}
+          </div>
+        )}
 
         {/* Precio de Venta Unitario */}
         <div>
