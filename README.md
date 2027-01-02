@@ -21,7 +21,15 @@ Las capturas son de la demo: la cartera, los precios y las noticias son inventad
 
 ## Probar la demo
 
-Con Python y Node.js instalados y el repositorio clonado (pasos 1 y 2 de la instalación), desde PowerShell y en su carpeta:
+**[Abrir la demo en el navegador](https://ivancapdea.github.io/investor-tracker/)**, también desde el móvil. Es la misma página con datos inventados y un servidor simulado dentro del navegador: no exporta ni restaura copias, y lo que se cambia se pierde al recargar. `.github/workflows/demo.yml` la publica con cada cambio en `main`.
+
+Este comando la deja en un solo archivo, `frontend\dist-demo\demo-investment-tracker.html`, que se abre en un ordenador con doble clic y funciona sin internet:
+
+```
+npm --prefix frontend run build:demo
+```
+
+Para probarla con el servidor de verdad, con Python y Node.js instalados y el repositorio clonado (pasos 1 y 2 de la instalación), desde PowerShell y en su carpeta:
 
 ```
 .\instalar.bat
@@ -29,14 +37,6 @@ venv\Scripts\python demo.py
 ```
 
 Ábrela en `http://localhost:8010` y ciérrala con Ctrl+C. Usa datos inventados y una carpeta temporal: no toca tu cartera ni sale a la red.
-
-Para enseñarla a alguien que no tiene nada instalado, este comando la deja en un solo archivo, `frontend\dist-demo\demo-investment-tracker.html`, que se abre con doble clic y funciona sin internet:
-
-```
-npm --prefix frontend run build:demo
-```
-
-Es la misma página con un servidor simulado dentro del navegador. No exporta ni restaura copias, y lo que se cambia se pierde al recargar. Es para abrirla en un ordenador: la vista previa de archivos del iPhone no ejecuta JavaScript y solo enseña un aviso.
 
 ## Instalación (Windows)
 
