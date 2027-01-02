@@ -66,7 +66,7 @@ export const Header: React.FC<HeaderProps> = ({
       setIsExportOpen(false);
     } catch (err) {
       console.error('Error al exportar datos:', err);
-      alert('No se pudo descargar el archivo de exportación. Verifica que el backend esté activo.');
+      alert(`No se pudo descargar el archivo. ${getErrorMessage(err, 'inténtalo de nuevo.')}`);
     } finally {
       setIsExporting(false);
     }

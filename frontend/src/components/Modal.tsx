@@ -66,7 +66,7 @@ export function Modal({
     };
     // Si se repite, el navegador la cierra sin preguntar: se vuelve a abrir y decide requestClose
     const handleForcedClose = () => {
-      if (element.open) return;
+      if (element.open || !element.isConnected) return; // también avisa al quitarla de la página
       element.showModal();
       requestClose();
     };

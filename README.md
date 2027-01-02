@@ -30,6 +30,14 @@ venv\Scripts\python demo.py
 
 Ábrela en `http://localhost:8010` y ciérrala con Ctrl+C. Usa datos inventados y una carpeta temporal: no toca tu cartera ni sale a la red.
 
+Para enseñarla a alguien que no tiene nada instalado, este comando la deja en un solo archivo, `frontend\dist-demo\demo-investment-tracker.html`, que se abre con doble clic y funciona sin internet:
+
+```
+npm --prefix frontend run build:demo
+```
+
+Es la misma página con un servidor simulado dentro del navegador. No exporta ni restaura copias, y lo que se cambia se pierde al recargar.
+
 ## Instalación (Windows)
 
 1. Instala [Python 3.14](https://www.python.org/downloads/) (marca «Add python.exe to PATH») y [Node.js 24](https://nodejs.org/).
@@ -159,6 +167,7 @@ tailscale serve --bg 8000
 | `importar_datos.py` | Importa la cartera desde un CSV de Google Sheets. |
 | `importar_aportaciones.py` | Importa aportaciones y retiradas desde un CSV. |
 | `demo.py` | Arranca la aplicación con una cartera inventada. |
+| `frontend/demo/` | La misma cartera en un solo archivo, sin servidor. |
 | `routers/` | Rutas de la API, un archivo por área: validan, llaman a un caso de uso o a un servicio y responden. |
 | `casos_de_uso/` | Operaciones que cambian la cartera: registrar, editar, vender, deshacer, mover entre cuentas, apuntar dinero que entra o sale, eliminar y restaurar. |
 | `dominio/` | Reglas de cálculo sin base de datos, red ni reloj: libro de movimientos, dónde está cada moneda, coste, venta, valoración, precio de las skins, comisiones y resultado del dinero puesto. |
